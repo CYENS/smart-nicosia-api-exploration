@@ -15,7 +15,7 @@ import { ago, kindMeta, type Entity, type LocalThing } from "@/lib/entities"
 import { useGeometry } from "@/lib/geometry"
 import { typing, useNow } from "@/lib/hooks"
 import { closeInspector, retryInspector, useInspector } from "@/lib/inspector"
-import { GAP, STRIP_H, openSearch } from "@/lib/layout"
+import { PHONE_GAP, openSearch } from "@/lib/layout"
 import { flyToThing } from "@/lib/map/engine"
 import { sectionsFor } from "@/lib/registries/inspector-sections"
 import { cn } from "@/lib/utils"
@@ -183,8 +183,7 @@ function LocalBody({ thing }: { thing: LocalThing }) {
   )
 }
 
-// The inspector: whatever was clicked, searched or named, in one panel. It takes the map panel's
-// place on the right (the map panel comes back when it closes) and is a sheet on a phone.
+// The inspector overlays the map on the right, or takes the bottom sheet on a phone.
 export function Inspector() {
   const { open, entity, local, note, status, error, target, series, seriesStatus, band, focusAt } = useInspector()
   const g = useGeometry()
@@ -218,8 +217,8 @@ export function Inspector() {
   if (!open) return null
 
   const style = g.desktop
-    ? { top: STRIP_H + GAP, right: GAP, width: g.inspectorW, maxHeight: `calc(100% - ${STRIP_H + 2 * GAP + g.layersBottom}px)` }
-    : { left: 8, right: 8, bottom: 8, height: g.sheetH }
+    ? { top: g.sidePanelTop, right: g.sidePanelRight, width: g.sideW, maxHeight: `calc(100% - ${g.sidePanelTop + g.sidePanelBottom}px)` }
+    : { left: PHONE_GAP, right: PHONE_GAP, bottom: PHONE_GAP, height: g.sheetH }
 
   let body: React.ReactNode
   if (local) {
@@ -294,7 +293,7 @@ export function Inspector() {
       data-inspector
       aria-labelledby={entity || local ? "inspector-title" : undefined}
       aria-label={entity || local ? undefined : "Inspector"}
-      className={cn("panel-float absolute flex flex-col overflow-hidden rounded-xl outline-none", g.desktop ? "z-10" : "z-20")}
+      className="panel-float absolute z-30 flex flex-col overflow-hidden rounded-xl outline-none"
       style={style}
     >
       {body}

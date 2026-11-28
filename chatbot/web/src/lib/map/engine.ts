@@ -1,7 +1,7 @@
 /* The map: MapLibre plus everything the assistant draws on it. Ported from the original
    app.js; React reads what it needs through `useMapUi`, and everything else stays imperative. */
 import maplibregl, {
-  type GeoJSONSource, type LayerSpecification, type Map as MlMap, type VectorTileSource,
+  type GeoJSONSource, type LayerSpecification, type Map as MlMap, type MapGeoJSONFeature, type VectorTileSource,
 } from "maplibre-gl"
 import { LocateFixedIcon, type LucideIcon } from "lucide-react"
 import { create } from "zustand"
@@ -12,9 +12,9 @@ import {
   type AnswerFeature, type GeometryDetails, type Playback,
 } from "@/lib/map/answer-geometry"
 import { lightFor, nicosiaWallToDate, skyAt, skyFor, type Sky } from "@/lib/map/sky"
-import { kindOfId } from "@/lib/entities"
+import { isLocalId, kindOfId, type MapItemRef } from "@/lib/entities"
 import { parsePlotInstant, stepInstant } from "@/lib/plot-time"
-import { clickableLayer, handleEmptyClick, resolveClick, type InspectTarget } from "@/lib/registries/map-clicks"
+import { cityBuildingId, clickableLayer, handleEmptyClick, resolveClick, type InspectTarget } from "@/lib/registries/map-clicks"
 import { WALLS_RING } from "@/lib/walls"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -148,7 +148,7 @@ type MapUi = {
   picking: boolean // the next map click is the user's position ("Pick my spot on the map")
   flying: string | null // the route the camera is flying along
   // The right-click menu, where it was asked for (page pixels) and the point of the map there.
-  menu: { x: number; y: number; at: [number, number]; n: number } | null
+  menu: { x: number; y: number; at: [number, number]; n: number; item: MapItemRef | null } | null
   terrain: boolean // the ground is raised in 3D (lib/map/terrain.ts)
 }
 export type MyLocation = { lat: number; lon: number; accuracy_m: number | null; source: string }
@@ -194,7 +194,7 @@ export type Visual = {
 
 const state = {
   layers: new Map<string, Entry>(),
-  callouts: [] as maplibregl.Marker[],
+  callouts: [] as { marker: maplibregl.Marker; title: string }[],
   pulses: new Set<string>(),
   dashLayers: new Set<string>(),
   hl3d: new Set<string>(),
@@ -273,11 +273,7 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   map.on("click", (e) => {
     if (pickDone) { endPick({ lat: e.lngLat.lat, lon: e.lngLat.lng }); return } // the user's spot
     if (viewFocus) return // in a view, a click is the end of a look about, not a pick
-    const layers = map.getLayersOrder().filter(clickableLayer)
-    const { x, y } = e.point
-    const exact = layers.length ? map.queryRenderedFeatures(e.point, { layers }) : []
-    const near = exact.length || !layers.length ? exact : map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers })
-    const target = resolveClick(near, [e.lngLat.lng, e.lngLat.lat])
+    const target = resolveClick(mapFeaturesAt(e.point), [e.lngLat.lng, e.lngLat.lat])
     clearTimeout(emptyClick.timer)
     if (target) {
       emptyClick.timer = 0
@@ -293,8 +289,14 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   map.on("mousemove", hoverAnswerGeometry)
   map.getCanvas().addEventListener("mouseleave", clearGeometryHover)
   map.getCanvas().addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || viewFocus || pickDone || e.defaultPrevented) return
+    if (viewFocus || pickDone || e.defaultPrevented) return
     const center = map.getCenter()
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault()
+      openMapMenu(center)
+      return
+    }
+    if (e.key !== "Enter") return
     const point = map.project(center)
     const layers = map.getLayersOrder().filter(geometryPart)
     if (!layers.length) return
@@ -352,7 +354,7 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
       }
       return
     }
-    openMapMenu(e.lngLat, e.point)
+    openMapMenu(e.lngLat, e.point, e.originalEvent.target)
   })
   // A page opened in a hidden tab measures a 0-size container; keep the canvas in step.
   new ResizeObserver(() => map.resize()).observe(container)
@@ -796,6 +798,13 @@ export function setInsets(padding: { top: number; right: number; bottom: number;
   again?.fit()
 }
 
+// Overlays affect what is visible without changing the camera's current projection.
+let overlayInsets = { right: 0, bottom: 0 }
+
+export function setOverlayInsets(insets: typeof overlayInsets) {
+  overlayInsets = insets
+}
+
 export function resetView() {
   takeOver()
   framed = null
@@ -832,10 +841,12 @@ export function mapMenuItems() {
 }
 
 // Open the menu at a point of the map (`point`: where on the map, in pixels, if known).
-export function openMapMenu(at: { lng: number; lat: number }, point?: { x: number; y: number }) {
+export function openMapMenu(at: { lng: number; lat: number }, point?: { x: number; y: number }, target?: EventTarget | null) {
   const p = point ?? map.project([at.lng, at.lat])
   const box = map.getContainer().getBoundingClientRect()
-  setUi({ menu: { x: box.left + p.x, y: box.top + p.y, at: [at.lng, at.lat], n: performance.now() } })
+  const { lng, lat } = maplibregl.LngLat.convert([at.lng, at.lat]).wrap()
+  const item = mapItemAt([lng, lat], p, target)
+  setUi({ menu: { x: box.left + p.x, y: box.top + p.y, at: [lng, lat], n: performance.now(), item } })
 }
 
 export function setMyLocation(lat: number, lon: number, accuracy: number, source: string) {
@@ -2401,7 +2412,7 @@ export function scrubTime(ms: number) {
 // Callouts and animation
 
 function clearCallouts() {
-  state.callouts.forEach((m) => m.remove())
+  state.callouts.forEach(({ marker }) => marker.remove())
   state.callouts = []
 }
 
@@ -2415,7 +2426,8 @@ function addCallouts(items: { title: string; text?: string; lon: number; lat: nu
     box.className = "callout"
     box.innerHTML = `<b>${escapeHtml(it.title)}</b>${it.text ? escapeHtml(it.text) : ""}`
     el.appendChild(box)
-    state.callouts.push(new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -14] }).setLngLat([it.lon, it.lat]).addTo(map))
+    const marker = new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -14] }).setLngLat([it.lon, it.lat]).addTo(map)
+    state.callouts.push({ marker, title: it.title })
   }
 }
 
@@ -2645,8 +2657,7 @@ function syncSelection() {
 
 // Fly to one thing, close enough to see it among its neighbours; a building at an angle, with
 // the 3D city on. With reduced motion the camera jumps.
-// Opening the inspector (or the stage) changes the camera padding a moment later, which stops a
-// flight under way; as with a layer's fit, the flight is kept as the framing and flown again.
+// Structural layout changes such as opening the stage keep the destination framed.
 // The zoom a kind is best seen at, where street level isn't (an earthquake, a warning's area).
 export const KIND_ZOOM: Record<string, number> = {}
 
@@ -2661,8 +2672,13 @@ export function flyToThing(center: [number, number], kind?: string) {
     pitch: building ? Math.max(map.getPitch(), 55) : map.getPitch(), essential: true,
   }
   const go = () => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.jumpTo(opts)
-    else map.flyTo({ ...opts, duration: 1600 })
+    const { right = 0, bottom = 0 } = map.getPadding()
+    const offset: [number, number] = [
+      -Math.max(0, overlayInsets.right - right) / 2,
+      -Math.max(0, overlayInsets.bottom - bottom) / 2,
+    ]
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.easeTo({ ...opts, offset, duration: 0 })
+    else map.flyTo({ ...opts, offset, duration: 1600 })
   }
   framed = { ref: "", fit: go }
   go()
@@ -2733,11 +2749,96 @@ export function applyMapUi(ev: any, onError: (text: string) => void) {
   }
 }
 
+function featureMapItem(feature: MapGeoJSONFeature, at: [number, number]): MapItemRef | null {
+  const p = feature.properties ?? {}
+  if (p.cluster) return null
+  const building = cityBuildingId(feature)
+  if (building) return { id: building, name: `Building ${building}`, kind: "building_3d", at }
+  const rawId = typeof p.id === "string" || typeof p.id === "number" ? String(p.id) : ""
+  const ref = feature.layer.id.split("::")[0]
+  const entry = state.layers.get(ref)
+  const name = [p.name, p.label, typeof p.popup === "string" ? p.popup.split("\n", 1)[0] : null, rawId, entry?.spec.title]
+    .find((value): value is string => typeof value === "string" && !!value.trim())
+  const id = rawId && !isLocalId(rawId) ? rawId : undefined
+  if (!name) return null
+  const kind = typeof p.kind === "string" ? p.kind : id ? kindOfId(id) : undefined
+  return { id, kind, name, at, layer: entry ? ref : feature.layer.id }
+}
+
+function featurePoint(feature: MapGeoJSONFeature): [number, number] | null {
+  if (feature.geometry.type !== "Point") return null
+  const { lng, lat } = maplibregl.LngLat.convert(feature.geometry.coordinates as [number, number]).wrap()
+  return [lng, lat]
+}
+
+function htmlMapItems() {
+  const items = state.callouts.map(({ marker, title }) => ({ marker, name: title, kind: "callout" }))
+  if (pin) items.push({ marker: pin, name: "Dropped pin", kind: "spot" })
+  return items.map(({ marker, name, kind }) => {
+    const { lng, lat } = marker.getLngLat().wrap()
+    return { marker, item: { name, kind, at: [lng, lat] } satisfies MapItemRef }
+  })
+}
+
+function mapFeaturesAt({ x, y }: { x: number; y: number }) {
+  if (!styleReady) return []
+  const layers = map.getLayersOrder().filter(clickableLayer)
+  if (!layers.length) return []
+  const exact = map.queryRenderedFeatures([x, y], { layers })
+  return exact.length ? exact : map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers })
+}
+
+function mapItemAt(at: [number, number], point: { x: number; y: number }, target?: EventTarget | null) {
+  if (target instanceof Element) {
+    const marker = htmlMapItems().find(({ marker }) => marker.getElement().contains(target))
+    if (marker) return marker.item
+  }
+  for (const feature of mapFeaturesAt(point)) {
+    const item = featureMapItem(feature, featurePoint(feature) ?? at)
+    if (item) return item
+  }
+  return null
+}
+
+function visibleMarkers() {
+  if (!styleReady) return undefined
+  const { clientWidth, clientHeight } = map.getCanvas()
+  const { top = 0, right = 0, bottom = 0, left = 0 } = map.getPadding()
+  const x2 = clientWidth - Math.max(right, overlayInsets.right)
+  const y2 = clientHeight - Math.max(bottom, overlayInsets.bottom)
+  if (x2 <= left || y2 <= top) return undefined
+  const cx = (left + x2) / 2, cy = (top + y2) / 2
+  const entries = new Map<string, { item: MapItemRef; distance: number }>()
+  const add = (item: MapItemRef) => {
+    const { x, y } = map.project(item.at)
+    if (x < left || x > x2 || y < top || y > y2) return
+    const key = item.id ?? JSON.stringify([item.name, ...item.at])
+    if (!entries.has(key)) entries.set(key, { item, distance: (x - cx) ** 2 + (y - cy) ** 2 })
+  }
+  for (const { item } of htmlMapItems()) add(item)
+  const layers = (map.getStyle()?.layers ?? [])
+    .filter((layer) => (layer.type === "circle" || layer.type === "symbol") && clickableLayer(layer.id))
+    .map((layer) => layer.id)
+  if (layers.length) {
+    const features = map.queryRenderedFeatures([[left, top], [x2, y2]], { layers })
+    for (const feature of features) {
+      const at = featurePoint(feature)
+      if (!at) continue
+      const item = featureMapItem(feature, at)
+      if (item) add(item)
+    }
+  }
+  const limit = 20
+  const items = [...entries.values()].sort((a, b) => a.distance - b.distance).slice(0, limit).map((entry) => entry.item)
+  return { items, truncated: entries.size > limit }
+}
+
 export function mapContext() {
-  const c = map.getCenter()
+  const c = map?.getCenter().wrap()
   return {
-    map_view: { center: [c.lng, c.lat], zoom: map.getZoom() },
+    map_view: c ? { center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() } : undefined,
     layers_on_map: [...state.layers.values()].map((l) => `${l.spec.ref} (${l.spec.title})`),
+    visible_markers: c ? visibleMarkers() : undefined,
     city_3d: CITY.on,
     user_location: useMapUi.getState().me.loc,
     visual_errors: state.visualErrors.splice(0),

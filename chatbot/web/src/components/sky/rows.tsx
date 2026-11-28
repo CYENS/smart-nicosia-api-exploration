@@ -6,7 +6,7 @@ import { FromSources } from "@/components/sources/from-sources"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useClock } from "@/lib/clock"
 import { fmtCount } from "@/lib/readouts"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { setAircraftOn, setItsOn } from "@/lib/sky/map"
 import { useSkyLayers, type ISSPass } from "@/lib/sky/store"
@@ -32,7 +32,7 @@ registerSystemLayer({
   group: ENV_GROUP,
   order: 55,
   label: "Aircraft over Nicosia",
-  useOn: () => useSkyLayers((s) => s.aircraft.on),
+  ...layerToggle(useSkyLayers, (s) => s.aircraft.on),
   setOn: setAircraftOn,
   Summary: function Summary() {
     const ac = useSkyLayers((s) => s.aircraft)
@@ -62,7 +62,7 @@ registerSystemLayer({
   group: "sensors",
   order: 65,
   label: "PWD traffic detectors & CCTV",
-  useOn: () => useSkyLayers((s) => s.its.on),
+  ...layerToggle(useSkyLayers, (s) => s.its.on),
   setOn: setItsOn,
   Summary: function Summary() {
     const its = useSkyLayers((s) => s.its)

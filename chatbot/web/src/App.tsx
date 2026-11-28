@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, type CSSProperties } from "react"
+import { createElement, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react"
 
 import { BaseMapNotice } from "@/components/base-map-notice"
 import { ChatPanel } from "@/components/chat/chat-panel"
@@ -29,7 +29,7 @@ import { parseHash, startDeepLinks } from "@/lib/deeplink"
 import { useGeometry } from "@/lib/geometry"
 import { useLayout } from "@/lib/layout"
 import { startCredits } from "@/lib/map/credits"
-import { initMap, setInsets } from "@/lib/map/engine"
+import { initMap, setInsets, setOverlayInsets } from "@/lib/map/engine"
 import "@/lib/mobility" // buses, stops and road speeds: their workspace, kinds, layers and commands
 import "@/lib/reports" // road reports: closures, jams, accidents and roadworks on the map, the Traffic card and Layers
 import "@/lib/facilities" // car parks, chargers, bike stations, scooter zones and racks: kinds, layers, Parking card
@@ -70,6 +70,7 @@ export function App() {
   const g = useGeometry()
   const chatOpen = useLayout((s) => s.chatOpen)
   const { top, right, bottom, left } = g.insets
+  const { overlayRight, overlayBottom } = g
 
   useEffect(() => {
     // A link brings back its camera and the thing it had open.
@@ -85,11 +86,15 @@ export function App() {
     setInsets({ top, right, bottom, left })
   }, [top, right, bottom, left])
 
+  useLayoutEffect(() => {
+    setOverlayInsets({ right: overlayRight, bottom: overlayBottom })
+  }, [overlayRight, overlayBottom])
+
   // MapLibre's own controls (the scale and the credits) sit just inside the panels.
   const vars = {
     "--inset-left": `${g.left}px`,
     "--inset-right": `${g.controlsRight}px`,
-    "--inset-bottom": `${bottom}px`,
+    "--inset-bottom": `${Math.max(bottom, overlayBottom)}px`,
   } as CSSProperties
 
   return (

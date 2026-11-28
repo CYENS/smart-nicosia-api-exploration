@@ -6,7 +6,7 @@ import type { ComponentType } from "react"
 import { useClock } from "@/lib/clock"
 import { useMapUi } from "@/lib/map/engine"
 import { fmtCount } from "@/lib/readouts"
-import { registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
 import { LIMIT_COLORS, STREET_COLORS, setStreetLayer } from "@/lib/streets/map"
 import { inventoryAge, useStreets, type StreetLayerId } from "@/lib/streets/store"
 
@@ -53,7 +53,7 @@ function useLine(id: StreetLayerId, idleText: string, ready: (by: Record<string,
 function row(id: string, order: number, label: string, layers: StreetLayerId[], Summary: ComponentType, Legend?: ComponentType) {
   registerSystemLayer({
     id: `streets_${id}`, group: STREETS_GROUP, order, label,
-    useOn: () => useStreets((s) => layers.some((l) => s[l].on)),
+    ...layerToggle(useStreets, (s) => layers.some((l) => s[l].on)),
     setOn: (on) => { for (const l of layers) void setStreetLayer(l, on) },
     Summary,
     // The key shows once the layer has drawn something: not while it loads, fails or is empty.

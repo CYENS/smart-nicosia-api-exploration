@@ -97,15 +97,51 @@ def user_location(context: dict | None) -> dict | None:
             "accuracy_m": float(acc) if isinstance(acc, (int, float)) else None}
 
 
+def _context_text(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f<>]+", " ", value[:limit]).strip()
+
+
+def _map_point(value: object) -> tuple[float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    lon, lat = value
+    if (type(lon) in (float, int) and -180 <= lon <= 180
+            and type(lat) in (float, int) and -90 <= lat <= 90):
+        return round(lon, 5), round(lat, 5)
+    return None
+
+
+def _map_item(value: object) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    item = {key: text for key, limit in (("id", 96), ("kind", 48), ("name", 96), ("layer", 64))
+            if (text := _context_text(value.get(key), limit))}
+    if not (item.get("id") or item.get("name")):
+        return None
+    if (point := _map_point(value.get("at"))) is not None:
+        item["at"] = point
+    return item
+
+
+_CONTEXT_ITEM_LIMIT = 20
+
+
+def _context_items(value: object) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    return [item for entry in value[:_CONTEXT_ITEM_LIMIT] if (item := _map_item(entry)) is not None]
+
+
 def _entity_ref(value: object) -> str | None:
     """A thing the page names ({"id", "kind", "name"}) as one short, plain line, or None."""
     if not isinstance(value, dict) or not isinstance(value.get("id"), str):
         return None
 
-    def clean(v: object, n: int) -> str:
-        return re.sub(r"[\x00-\x1f<>]+", " ", str(v or "")).strip()[:n]
-
-    eid, kind, name = clean(value["id"], 64), clean(value.get("kind"), 32), clean(value.get("name"), 80)
+    eid = _context_text(value["id"], 64)
+    kind = _context_text(value.get("kind"), 32)
+    name = _context_text(value.get("name"), 80)
     if not eid:
         return None
     what = ", ".join(x for x in (kind.replace("_", " "), f'"{name}"' if name else "") if x)
@@ -144,16 +180,34 @@ def city_clock(value: object) -> str | None:
 
 
 def format_context(context: dict | None, now: datetime) -> str:
+    context = context or {}
     lines = [f"local_time: {now.astimezone(TZ):%a %Y-%m-%d %H:%M} ({TIMEZONE})"]
-    view = (context or {}).get("map_view") or {}
-    if view.get("center"):
-        lon, lat = view["center"]
-        lines.append(f"map_view: center {lat:.5f}, {lon:.5f}; zoom {view.get('zoom', 0):.1f}")
-    layers = (context or {}).get("layers_on_map")
-    if layers:
-        lines.append(f"layers_on_map: {', '.join(layers)}")
-    if (context or {}).get("city_3d"):
-        lines.append("city_3d: on")
+    view = context.get("map_view")
+    if isinstance(view, dict) and (center := _map_point(view.get("center"))) is not None:
+        lon, lat = center
+        camera = [f"center {lat:.5f}, {lon:.5f}"]
+        for key, low, high in (("zoom", 0, 30), ("pitch", 0, 90), ("bearing", -360, 360)):
+            value = view.get(key)
+            if type(value) in (float, int) and low <= value <= high:
+                camera.append(f"{key} {value:.1f}")
+        lines.append("map_view: " + "; ".join(camera))
+    if isinstance(display := context.get("app_view"), dict):
+        app_view = {key: text for key in ("workspace", "topic", "basemap", "basemap_mode")
+                    if (text := _context_text(display.get(key), 64))}
+        if isinstance(weather := display.get("weather_on"), bool):
+            app_view["weather_on"] = weather
+        if app_view:
+            lines.append("app_view: " + json.dumps(app_view, ensure_ascii=False))
+    for key in ("enabled_system_layers", "layers_on_map"):
+        if isinstance(layers := context.get(key), list):
+            names = [name for entry in layers[:60] if (name := _context_text(entry, 128))]
+            lines.append(f"{key}: " + (", ".join(names) if names else "none"))
+    if isinstance(city_3d := context.get("city_3d"), bool):
+        lines.append(f"city_3d: {'on' if city_3d else 'off'}")
+    if isinstance(markers := context.get("visible_markers"), dict) and isinstance(items := markers.get("items"), list):
+        lines.append("visible_markers: " + json.dumps(_context_items(items), ensure_ascii=False))
+        if markers.get("truncated") is True or len(items) > _CONTEXT_ITEM_LIMIT:
+            lines.append("visible_markers_truncated: true")
     loc = user_location(context)
     if loc:
         how = f", ±{loc['accuracy_m']:.0f} m" if loc.get("accuracy_m") else ""
@@ -161,17 +215,21 @@ def format_context(context: dict | None, now: datetime) -> str:
                      f"({loc.get('source') or 'shared'}{how})")
     else:
         lines.append("user_location: not shared")
-    if inspecting := _entity_ref((context or {}).get("inspecting")):
+    if inspecting := _entity_ref(context.get("inspecting")):
         lines.append(f"inspector_open: {inspecting}")
-    if subject := _entity_ref((context or {}).get("subject")):
+    elif inspecting_item := _map_item(context.get("inspecting_map_item")):
+        lines.append("inspector_map_item: " + json.dumps(inspecting_item, ensure_ascii=False))
+    if subjects := _context_items(context.get("subjects")):
+        lines.append("asking_about: " + json.dumps(subjects, ensure_ascii=False))
+    elif subject := _entity_ref(context.get("subject")):
         lines.append(f"asking_about: {subject}")
-    if clock := city_clock((context or {}).get("clock")):
+    if clock := city_clock(context.get("clock")):
         lines.append(f"city_clock: {clock}")
-    if (seen := (context or {}).get("viewing")) and isinstance(seen, dict) and seen.get("name"):
+    if (seen := context.get("viewing")) and isinstance(seen, dict) and seen.get("name"):
         lines.append(f"viewing: from {str(seen['name'])[:80]} ({seen.get('lat', 0):.5f}, "
                      f"{seen.get('lon', 0):.5f}), {seen.get('eye_m', 0):.0f} m above sea level, "
                      f"looking {seen.get('looking', '?')}")
-    errors = (context or {}).get("visual_errors")
+    errors = context.get("visual_errors")
     if errors:
         lines.append("visual_errors: " + "; ".join(str(e)[:300] for e in errors[:3]))
     return "<context>\n" + "\n".join(lines) + "\n</context>\n\n"

@@ -17,7 +17,7 @@ import {
 } from "@/lib/environment/stations"
 import { inspect } from "@/lib/inspector"
 import { registerInspectorSection, type SectionProps } from "@/lib/registries/inspector-sections"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 
 function ago(min: number | null | undefined) {
@@ -76,7 +76,7 @@ function StationsKey() {
 
 registerSystemLayer({
   id: "env_stations", group: ENV_GROUP, order: 35, label: "Measuring stations",
-  useOn: () => useStations((s) => s.on),
+  ...layerToggle(useStations, (s) => s.on),
   setOn: setStationsOn,
   Summary: function Summary() {
     const st = useStations()

@@ -16,7 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useClock } from "@/lib/clock"
 import { inspect } from "@/lib/inspector"
 import { skyAt } from "@/lib/map/sky"
-import { registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { TONIGHT_COLORS, setTonightLayer } from "@/lib/tonight/map"
 import {
@@ -94,7 +94,7 @@ registerSystemLayer({
   group: "tonight",
   order: 10,
   label: "Tonight in Nicosia",
-  useOn: () => useTonight((s) => s.on),
+  ...layerToggle(useTonight, (s) => s.on),
   setOn: setTonightLayer,
   Summary: function Summary() {
     const status = useTonight((s) => s.status)

@@ -126,11 +126,19 @@ registerClickHandler({
 })
 
 // The DLS 3D city: every building, by its DLS id.
+export function cityBuildingId(feature: MapGeoJSONFeature) {
+  const layer = feature.layer.id
+  return (layer === "city3d::fill" || layer === "city3d::ghost") && feature.id !== undefined ? `B${feature.id}` : undefined
+}
+
 registerClickHandler({
   id: "city-3d",
   priority: 5,
   layers: (l) => l === "city3d::fill" || l === "city3d::ghost",
-  resolve: (f, at) => (f.id !== undefined ? { id: `B${f.id}`, at } : null),
+  resolve: (f, at) => {
+    const id = cityBuildingId(f)
+    return id ? { id, at } : null
+  },
 })
 
 // The street lamps that glow after dark.

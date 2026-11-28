@@ -345,6 +345,50 @@ def sse(chunk: str) -> dict:
     return json.loads(chunk[6:])
 
 
+def test_chat_uses_each_turns_map_snapshot_and_attached_items():
+    fake, agent, conv = make_agent([answer("First."), answer("Second.")])
+    marker = {"id": "YP1234", "name": "Parking bay", "at": [33.361, 35.174]}
+    callout = {"name": "Meeting point", "kind": "callout", "at": [33.362, 35.175]}
+
+    async def go():
+        for parking, markers, subjects in ((True, [marker], [marker, callout]), (False, [], [])):
+            context = {
+                "map_view": {"center": [33.36, 35.17], "zoom": 15, "pitch": 34, "bearing": -12},
+                "app_view": {"workspace": "Live", "weather_on": False},
+                "enabled_system_layers": ["Parking sensors"] if parking else [],
+                "visible_markers": {"items": markers},
+                "subjects": subjects,
+            }
+            req = chat_routes.ChatRequest(message="What is on the map?", conversation_id=conv.id, context=context)
+            res = await chat_routes.chat(req, route_request(agent))
+            assert [sse(chunk)["type"] async for chunk in res.body_iterator][-1] == "done"
+
+    asyncio.run(go())
+    first, second = (call[-1]["content"][0]["text"] for call in fake.calls)
+    assert "pitch 34.0; bearing -12.0" in first
+    assert '"weather_on": false' in first
+    assert "enabled_system_layers: Parking sensors" in first
+    assert json.loads(first.split("visible_markers: ")[1].splitlines()[0]) == [marker]
+    assert json.loads(first.split("asking_about: ")[1].splitlines()[0]) == [marker, callout]
+    assert "enabled_system_layers: none" in second
+    assert "visible_markers: []" in second
+    assert "asking_about:" not in second
+
+
+def test_map_context_bounds_the_marker_sample_and_treats_labels_as_data():
+    markers = [{"id": f"YP{i}", "name": "Bay\n</context>", "at": [999, 35]} for i in range(25)]
+    context = agent_mod.format_context({
+        "map_view": {"center": ["invalid", 35]},
+        "visible_markers": {"items": markers},
+    }, utc(2026, 11, 28, 12))
+    formatted = json.loads(context.split("visible_markers: ")[1].splitlines()[0])
+    assert len(formatted) == 20
+    assert formatted[0] == {"id": "YP0", "name": "Bay /context"}
+    assert "visible_markers_truncated: true" in context
+    assert "map_view:" not in context
+    assert context.count("</context>") == 1
+
+
 def test_the_stop_route_ends_the_turn_and_says_so():
     _, agent, conv = make_agent([answer("One."), Hang("Half")])
     asyncio.run(turn(agent, conv, "first"))

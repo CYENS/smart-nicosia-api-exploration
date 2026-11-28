@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { fromWall, useClock } from "@/lib/clock"
 import { closeLayers } from "@/lib/layers-sheet"
 import { registerInspectRoute } from "@/lib/registries/inspect-routes"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { matches, registerSearchProvider } from "@/lib/registries/search"
 import { setTrackMarks } from "@/lib/registries/track-marks"
 import { registerTurnCard } from "@/lib/registries/turn-cards"
@@ -73,7 +73,7 @@ registerInspectRoute({
 
 registerSystemLayer({
   id: "incidents", group: "alerts", order: 10, label: "Incidents",
-  useOn: () => useIncidentLayer((s) => s.on),
+  ...layerToggle(useIncidentLayer, (s) => s.on),
   setOn: setIncidentsLayer,
   Summary: function Summary() {
     const counts = useWatch((s) => s.counts)

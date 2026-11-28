@@ -92,6 +92,10 @@ export type Band = { points: { t: string; mid: number | null; lo: number | null;
 // What a chip, a search result or the composer knows about a thing before it is fetched.
 export type EntityRef = { id: string; kind?: EntityKind | string; name?: string }
 
+// A rendered map item may have a label and position without a record in the twin.
+export type MapItemRef = { id?: string; kind?: string; name: string; at: [number, number]; layer?: string }
+export type ChatSubject = EntityRef | MapItemRef
+
 // Something on the map the twin has no record for (a route, a stop, a reachable area, "you"):
 // the inspector shows what the layer says about it.
 export type LocalThing = {

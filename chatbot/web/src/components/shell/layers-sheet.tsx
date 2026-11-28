@@ -23,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useClock } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { closeLayers, layersHandedOff, layersOpener, setLayersGroup, useLayersSheet } from "@/lib/layers-sheet"
-import { GAP, PHONE_GAP, STRIP_H, useLayout } from "@/lib/layout"
+import { PHONE_GAP, useLayout } from "@/lib/layout"
 import type { Basemap } from "@/lib/map/basemap"
 import { skyAt } from "@/lib/map/sky"
 import {
@@ -346,7 +346,7 @@ export function LayersSheet() {
   const open = useLayout((s) => s.layersOpen)
   const g = useGeometry()
   const style = g.desktop
-    ? { top: STRIP_H + GAP, right: GAP, bottom: GAP + g.layersBottom, width: g.sideW, height: "auto", maxWidth: "none" }
+    ? { top: g.sidePanelTop, right: g.sidePanelRight, bottom: g.sidePanelBottom, width: g.sideW, height: "auto", maxWidth: "none" }
     : { left: PHONE_GAP, right: PHONE_GAP, bottom: PHONE_GAP, maxHeight: "62%", width: "auto" }
   return (
     <Sheet

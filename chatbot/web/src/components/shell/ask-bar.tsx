@@ -21,7 +21,7 @@ export function AskBar() {
   const busy = useChat((s) => s.busy)
   const g = useGeometry()
   const text = useComposer((s) => s.text)
-  const subject = useComposer((s) => s.subject)
+  const subjects = useComposer((s) => s.subjects)
   const images = useComposer((s) => s.images)
   const reading = useComposer((s) => s.readingImages)
   const input = useRef<HTMLInputElement>(null)
@@ -52,7 +52,7 @@ export function AskBar() {
   }
   const submit = () => {
     if (busy || reading || (!text.trim() && !images.length)) return
-    void send(text, { images, subject })
+    void send(text, { images, subjects })
     clearComposerDraft()
     revealConversation()
   }

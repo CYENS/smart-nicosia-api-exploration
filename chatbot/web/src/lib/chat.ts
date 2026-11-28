@@ -9,14 +9,18 @@ import { ACTIONS, knownActions } from "@/lib/actions"
 import { readImageFile, selectImageFiles, type ChatImage } from "@/lib/chat-images"
 import type { ChartPayload } from "@/lib/charts"
 import { applyClockCommand, clockContext } from "@/lib/clock"
-import type { EntityRef } from "@/lib/entities"
-import { closeInspector, inspectId, inspectingRef } from "@/lib/inspector"
+import type { ChatSubject } from "@/lib/entities"
+import { closeInspector, inspectId, inspectingRef, useInspector } from "@/lib/inspector"
 import { useLayout } from "@/lib/layout"
-import { applyMapUi, mapContext, removeLayer, resetForNewChat } from "@/lib/map/engine"
+import { applyMapUi, mapContext, removeLayer, resetForNewChat, useMapUi } from "@/lib/map/engine"
+import { enabledSystemLayers } from "@/lib/registries/layers"
+import { activeTopic } from "@/lib/registries/topics"
 import { turnCard } from "@/lib/registries/turn-cards"
+import { useWorkspace } from "@/lib/registries/workspaces"
 import { openScenarioRun } from "@/lib/scenarios/open"
 import { applyViewCommand, viewContext } from "@/lib/view"
 import type { VisualPayload } from "@/lib/visual"
+import { useWeatherMap } from "@/lib/weather/map"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -85,7 +89,7 @@ export type Turn = {
   id: string
   question: string
   images?: readonly ChatImage[]
-  subject?: EntityRef // the thing the question was asked about (a chip in the composer)
+  subjects: readonly ChatSubject[]
   parts: Part[]
   status: "running" | "done" | "stopped"
   startedAt: number
@@ -283,23 +287,38 @@ function clearTurn(turn: Turn) {
   })
 }
 
-export async function send(text: string, opts: { subject?: EntityRef | null; replace?: Turn; images?: readonly ChatImage[] } = {}) {
+export async function send(text: string, opts: { subjects?: readonly ChatSubject[]; replace?: Turn; images?: readonly ChatImage[] } = {}) {
   const { busy } = useChat.getState()
   const { replace } = opts
   const images = opts.images ?? replace?.images ?? []
   if (busy || (!text.trim() && !images.length)) return
   if (replace) clearTurn(replace)
   const { conversationId } = useChat.getState()
-  const subject = opts.subject ?? undefined
+  const subjects = opts.subjects ?? replace?.subjects ?? []
   const turn: Turn = {
-    id: replace?.id ?? nextId("t"), question: text.trim(), images, subject, parts: [], status: "running",
+    id: replace?.id ?? nextId("t"), question: text.trim(), images, subjects, parts: [], status: "running",
     startedAt: performance.now(), usage: { input: 0, output: 0, cacheRead: 0 }, layers: [],
   }
   const controller = new AbortController()
   running = { turnId: turn.id, controller }
   useChat.setState((s) => ({ busy: true, turns: [...s.turns.filter((t) => t.id !== replace?.id), turn] }))
   try {
-    const context = { ...mapContext(), clock: clockContext(), inspecting: inspectingRef(), subject: subject ?? null, viewing: viewContext() }
+    const { active, list } = useWorkspace.getState()
+    const { basemap, basemapMode } = useMapUi.getState()
+    const { open, local } = useInspector.getState()
+    const context = {
+      ...mapContext(),
+      app_view: {
+        workspace: list.find((workspace) => workspace.id === active)?.label,
+        topic: activeTopic()?.label, basemap, basemap_mode: basemapMode, weather_on: useWeatherMap.getState().on,
+      },
+      enabled_system_layers: enabledSystemLayers(),
+      clock: clockContext(),
+      inspecting: inspectingRef(),
+      inspecting_map_item: open && local ? { name: local.title, kind: local.kind, at: local.center, layer: local.layerRef } : null,
+      subjects,
+      viewing: viewContext(),
+    }
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -355,7 +374,7 @@ export function stop() {
 
 // Ask the latest question again, in place of its answer.
 export function retry(turn: Turn) {
-  return send(turn.question, { subject: turn.subject, replace: turn })
+  return send(turn.question, { replace: turn })
 }
 
 // An action chip. When it gave the turn what it was missing (the location), the turn's question
@@ -386,8 +405,8 @@ export async function runAction(turnId: string, key: string, opts: { opener?: HT
 }
 
 // Ask a changed question in place of the latest one.
-export function edit(turn: Turn, text: string) {
-  return send(text, { subject: turn.subject, replace: turn })
+export function edit(turn: Turn, text: string, subjects = turn.subjects) {
+  return send(text, { subjects, replace: turn })
 }
 
 // The answer as markdown, for Copy: the text the user read, without the trace or the tags.
@@ -406,9 +425,15 @@ export function newChat() {
   resetForNewChat()
 }
 
-// The composer's chip: the thing the next question is about ("Ask about this" in the inspector).
+export const MAX_CHAT_SUBJECTS = 20
+
+export function subjectKey(ref: ChatSubject) {
+  return ref.id ?? ("at" in ref ? JSON.stringify([ref.layer, ref.name, ...ref.at.map((n) => n.toFixed(5))]) : "")
+}
+
+// Items added to the next question from the map or inspector.
 type ComposerState = {
-  subject: EntityRef | null
+  subjects: ChatSubject[]
   focusAt: number
   text: string
   images: ChatImage[]
@@ -416,13 +441,13 @@ type ComposerState = {
   imageError: string
 }
 export const useComposer = create<ComposerState>(() => ({
-  subject: null, focusAt: 0, text: "", images: [], readingImages: false, imageError: "",
+  subjects: [], focusAt: 0, text: "", images: [], readingImages: false, imageError: "",
 }))
 let imageReadId = 0
 
 export function clearComposerDraft() {
   imageReadId++
-  useComposer.setState({ subject: null, text: "", images: [], readingImages: false, imageError: "" })
+  useComposer.setState({ subjects: [], text: "", images: [], readingImages: false, imageError: "" })
 }
 
 export async function attachImages(files: File[]) {
@@ -451,9 +476,20 @@ export function focusComposer() {
   useComposer.setState({ focusAt: Date.now() })
 }
 
-export function askAbout(ref: EntityRef) {
-  useComposer.setState({ subject: ref, focusAt: Date.now() })
-  useLayout.setState({ chatOpen: true })
-  // A phone has room for one sheet: the conversation takes over from the inspector.
-  if (!window.matchMedia("(min-width: 768px)").matches) closeInspector()
+export function removeSubject(key: string) {
+  useComposer.setState((s) => ({ subjects: s.subjects.filter((subject) => subjectKey(subject) !== key) }))
+}
+
+export function askAbout(ref: ChatSubject) {
+  const key = subjectKey(ref)
+  useComposer.setState((s) => {
+    if (s.subjects.some((subject) => subjectKey(subject) === key)) {
+      return { subjects: s.subjects.map((subject) => subjectKey(subject) === key ? { ...subject, ...ref } : subject) }
+    }
+    return s.subjects.length < MAX_CHAT_SUBJECTS ? { subjects: [...s.subjects, ref] } : s
+  })
+  const desktop = window.matchMedia("(min-width: 768px)").matches
+  useLayout.setState(desktop ? { chatOpen: true } : { chatOpen: true, layersOpen: false })
+  if (!desktop) closeInspector({ returnFocus: false })
+  focusComposer()
 }
