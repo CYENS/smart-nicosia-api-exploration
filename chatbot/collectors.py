@@ -35,6 +35,7 @@ from collector.config import Config, load_config
 from collector.http import Client
 from collector.jobs import JOBS, KNOWN_COUNTS
 from collector.status import TABLES as STATUS_TABLES
+from chatbot.collector_replay import CollectorReplay
 from chatbot.memory import Unavailable
 from chatbot.settings import ROOT
 from chatbot.sources import SOURCES
@@ -141,6 +142,7 @@ class Collectors:
         self.collect_default = collect_default
         self.record_default = record_default
         self.tick_s = tick_s
+        self.replay = CollectorReplay()
         self._client = client
         self._cv = threading.Condition()
         self._queue: list[str] = []  # jobs asked for with Run now, in order

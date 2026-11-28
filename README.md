@@ -142,6 +142,11 @@ endpoints, request timing, retry outcomes, entries returned and rows added by ta
 include repeated results from the API. Rows added count new records in the job's primary tables
 after deduplication. Older runs show the summaries already stored in the database.
 
+Open **Request details** on a call to see the source website, the public request URL and a
+copyable cURL command. Calls logged before URL capture use the saved arguments and the current
+feed settings. **Replay request** sends a single fresh GET to the public feed after you unlock
+the admin page. The response preview is for inspection, separate from collection and storage.
+
 To host it (Docker and Caddy on a free Oracle Cloud VM, with HTTPS and a shared password set by
 `CHATBOT_PASSWORD`), see [deploy/README.md](deploy/README.md).
 

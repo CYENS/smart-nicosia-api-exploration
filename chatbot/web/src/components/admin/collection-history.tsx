@@ -1,6 +1,7 @@
 import { ChevronDownIcon, CircleAlertIcon, RefreshCwIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
+import { CallRequest } from "@/components/admin/call-request"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -50,31 +51,47 @@ function ReadError({ message, retry }: { message: string; retry: () => void }) {
   )
 }
 
-function ApiCall({ call }: { call: CollectionCall }) {
+function ApiCall({ call, runId, index }: { call: CollectionCall; runId: number; index: number }) {
   const outcome = call.outcomes.at(-1) ?? "Interrupted"
   return (
-    <li className="grid gap-2 px-3 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium wrap-anywhere">GET {call.endpoint}</span>
-          <Badge variant={outcome === "OK" ? "secondary" : "destructive"}>{outcome}</Badge>
+    <li>
+      <Collapsible>
+        <div className="grid gap-2 px-3 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-medium wrap-anywhere">GET {call.endpoint}</span>
+              <Badge variant={outcome === "OK" ? "secondary" : "destructive"}>{outcome}</Badge>
+              {call.request && <span className="text-xs text-muted-foreground">{call.request.host}</span>}
+            </div>
+            {Object.keys(call.params).length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+                {Object.entries(call.params).map(([key, value]) => `${key}=${value}`).join(" · ")}
+              </p>
+            )}
+            {call.outcomes.length > 1 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Attempts {call.outcomes.join(" → ")}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+            <time dateTime={call.started}>{CALL_TIME.format(new Date(call.started))}</time>
+            <span>{number(call.duration_ms)} ms</span>
+            {call.entries !== null && <span>{number(call.entries)} entries</span>}
+            {call.request && (
+              <CollapsibleTrigger render={<Button variant="ghost" size="xs" />} className="group">
+                Request details
+                <ChevronDownIcon data-icon="inline-end" className="group-data-[panel-open]:rotate-180" />
+              </CollapsibleTrigger>
+            )}
+          </div>
         </div>
-        {Object.keys(call.params).length > 0 && (
-          <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
-            {Object.entries(call.params).map(([key, value]) => `${key}=${value}`).join(" · ")}
-          </p>
+        {call.request && (
+          <CollapsibleContent>
+            <CallRequest request={call.request} runId={runId} index={index} />
+          </CollapsibleContent>
         )}
-        {call.outcomes.length > 1 && (
-          <p className="mt-1 text-xs text-muted-foreground">
-            Attempts {call.outcomes.join(" → ")}
-          </p>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-        <time dateTime={call.started}>{CALL_TIME.format(new Date(call.started))}</time>
-        <span>{number(call.duration_ms)} ms</span>
-        {call.entries !== null && <span>{number(call.entries)} entries</span>}
-      </div>
+      </Collapsible>
     </li>
   )
 }
@@ -135,7 +152,7 @@ function CallDetails({ id }: { id: number }) {
                 ))}
               </p>
               <ul className="divide-y divide-border rounded-lg border bg-night">
-                {data.calls.map((call, index) => <ApiCall key={index} call={call} />)}
+                {data.calls.map((call, index) => <ApiCall key={index} call={call} runId={id} index={index} />)}
               </ul>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-muted-foreground" role="status">

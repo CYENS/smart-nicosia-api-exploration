@@ -11,10 +11,11 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { unlockChanges } from "@/lib/collectors"
 
-export function UnlockButton({ what, onUnlocked, size = "sm" }: {
+export function UnlockButton({ what, onUnlocked, size = "sm", label = "Unlock changes" }: {
   what: string // what the password unlocks, in a sentence
   onUnlocked?: () => void
   size?: "sm" | "default"
+  label?: string
 }) {
   const [open, setOpen] = useState(false)
   const [password, setPassword] = useState("")
@@ -40,7 +41,7 @@ export function UnlockButton({ what, onUnlocked, size = "sm" }: {
     <>
       <Button variant="outline" size={size} onClick={() => setOpen(true)}>
         <LockIcon data-icon="inline-start" />
-        Unlock changes
+        {label}
       </Button>
       <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setPassword(""); setWrong(false) } }}>
         <DialogContent className="sm:max-w-sm">

@@ -39,6 +39,28 @@ export type CollectionCall = {
   duration_ms: number
   outcomes: string[]
   entries: number | null
+  request: CollectionRequest | null
+}
+
+export type CollectionRequest = {
+  url: string
+  website: string
+  host: string
+  accept: string
+  timeout_s: number
+  custom_ca: boolean
+  curl: string
+  reconstructed: boolean
+}
+
+export type ReplayResponse = {
+  status: number
+  duration_ms: number
+  content_type: string
+  entries: number | null
+  preview: string
+  preview_format: "json" | "text"
+  preview_truncated: boolean
 }
 
 type HistoryPage = { runs: CollectionRun[]; next_before: number | null }
@@ -227,6 +249,10 @@ export function loadCollectionHistory(job: string, status: RunOutcome | "", befo
 
 export function loadCollectionDetails(id: number, offset: number, signal: AbortSignal) {
   return request<CollectionDetails>(`/history/${id}?offset=${offset}`, { signal })
+}
+
+export function replayCollectionCall(id: number, index: number) {
+  return request<ReplayResponse>(`/history/${id}/calls/${index}/replay`, { method: "POST" })
 }
 
 // Unlock changes for this tab: keeps the password only if the server takes it.

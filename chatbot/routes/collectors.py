@@ -17,15 +17,18 @@ import os
 import secrets
 import time
 from contextlib import contextmanager
+from http.client import HTTPException as HTTPClientError
 from typing import Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Body, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 
+from chatbot.collector_replay import ReplayBusy
 from chatbot.collectors import Collectors, TooSoon, UnknownJob
 from chatbot.memory import Unavailable
 from collector import history
+from collector.request_details import describe_call
 
 router = APIRouter()
 
@@ -126,6 +129,14 @@ def collection_details(
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> JSONResponse:
+    body = _run_details(request, run_id, offset=offset, limit=limit)
+    cfg = collectors_of(request).config()
+    for call in body["calls"]:
+        call["request"] = describe_call(call, cfg)
+    return JSONResponse(body, headers=NO_STORE)
+
+
+def _run_details(request: Request, run_id: int, *, offset: int, limit: int) -> dict:
     try:
         with _history_reader(request) as con:
             body = history.run_details(con, run_id, offset=offset, limit=limit)
@@ -133,7 +144,34 @@ def collection_details(
         body = None
     if body is None:
         raise HTTPException(404, "details are unavailable for this run")
-    return JSONResponse(body, headers=NO_STORE)
+    return body
+
+
+@router.post("/api/admin/collectors/history/{run_id}/calls/{index}/replay")
+def replay_collection_call(
+    request: Request,
+    run_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
+    index: Annotated[int, Path(ge=0, le=2**31 - 1)],
+) -> JSONResponse:
+    guard_change(request)
+    c = collectors_of(request)
+    calls = _run_details(request, run_id, offset=index, limit=1)["calls"]
+    if not calls:
+        raise HTTPException(404, "this run has no such API call")
+    call = calls[0]
+    details = describe_call(call, c.config())
+    if details is None:
+        raise HTTPException(422, "this call has no public URL to replay")
+    try:
+        result = c.replay.run(call["endpoint"], details)
+    except ReplayBusy as e:
+        raise HTTPException(429, f"try replaying again in {e.retry_after} s",
+                            headers={"Retry-After": str(e.retry_after)}) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    except (OSError, HTTPClientError):
+        raise HTTPException(502, "the source did not return a readable response") from None
+    return JSONResponse(result, headers=NO_STORE)
 
 
 @router.get("/api/admin/collectors/jobs/{name}/how")

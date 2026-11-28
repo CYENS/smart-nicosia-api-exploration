@@ -24,6 +24,7 @@ from smart_nicosia_api import IncoresoftError
 
 from collector.config import Config
 from collector.parse import count_json_entries
+from collector.request_details import LOG_PARAMS, RequestDetails, public_url
 
 log = logging.getLogger(__name__)
 
@@ -55,14 +56,7 @@ class ApiCall:
     duration_ms: int = 0
     outcomes: list[str] = field(default_factory=list)
     entries: int | None = None
-
-
-# Only query arguments used by the collector's public feeds. Never capture arbitrary
-# arguments, the full URL, headers, response data or raw exception messages.
-LOG_PARAMS = frozenset({
-    "entityType", "keys", "startTs", "endTs", "limit", "state", "va_ids",
-    "group_by", "line_type", "start_date", "end_date",
-})
+    request: RequestDetails | None = None
 
 
 class Client:
@@ -100,16 +94,20 @@ class Client:
             self._calls = None
 
     @contextmanager
-    def _capture_call(self, endpoint: str, params: dict) -> Iterator[ApiCall | None]:
+    def _capture_call(self, url: str, endpoint: str, params: dict,
+                      accept: str) -> Iterator[ApiCall | None]:
         calls = self._calls
         if calls is None:
             yield None
             return
-        args = {k: v for k, v in params.items() if k in LOG_PARAMS}
-        if params.get("entityType") == "DEVICE" and "entityName" in params:
+        safe_url = public_url(endpoint, url)
+        args = {k: v for k, v in params.items() if k in LOG_PARAMS and k != "entityName"}
+        if "entityName" in params and (safe_url or params.get("entityType") == "DEVICE"):
             args["entityName"] = params["entityName"]
         call = ApiCall(endpoint, sn.normalize_params(args),
-                       datetime.now(timezone.utc).isoformat(timespec="milliseconds"))
+                       datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                       request=RequestDetails(safe_url, accept, self.timeout_s,
+                                              self.cfg.insecure, bool(self.cfg.cafile)))
         start = self._clock()
         with self._lock:
             calls.append(call)
@@ -169,7 +167,7 @@ class Client:
     def get_json(self, endpoint: str, **params: Any) -> Any:
         """GET a Smart Nicosia endpoint and return parsed JSON. Raises ApiError."""
         url = sn.build_url(f"{self.cfg.base_url}/{endpoint}", sn.normalize_params(params))
-        with self._capture_call(endpoint, params) as call:
+        with self._capture_call(url, endpoint, params, "application/json") as call:
             body = self._get(url, endpoint, params, "application/json", True, call)
             try:
                 data = json.loads(body)
@@ -190,7 +188,7 @@ class Client:
     def get_text(self, url: str, name: str, accept: str = "application/xml", *,
                  count_entries: Callable[[str], int | None] | None = None) -> str:
         """GET a non-Nicosia URL (the national traffic feed). Raises ApiError."""
-        with self._capture_call(name, {}) as call:
+        with self._capture_call(url, name, {}, accept) as call:
             body = self._get(url, name, {}, accept, False, call)
             if call is not None and count_entries is not None:
                 call.entries = count_entries(body)

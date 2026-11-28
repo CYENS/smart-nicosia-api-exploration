@@ -4,20 +4,24 @@ and the declarations on the job classes, checked against what each job really do
 
 import inspect
 import json
+import shlex
 import urllib.error
 from dataclasses import fields, replace
+from email.message import Message
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from starlette.datastructures import Headers
 
-from collector import controls, db, scheduler
+from collector import controls, db, history, scheduler
 from collector.catalog import COMMON_SETTINGS, JOB_INFO, SETTING_LABELS, UNRECORDED
 from collector.config import DEFAULT_JOBS, Config
-from collector.http import Client
+from collector.http import ApiCall, Client
 from collector.jobs import JOBS, Fetched, Job
 from chatbot.collectors import REPO_URL, Collectors, TooSoon, UnknownJob
+from chatbot import collector_replay
 from chatbot.memory import Memory
 from chatbot.routes import collectors as routes
 from chatbot.sources import SOURCES
@@ -83,8 +87,16 @@ def test_history_shows_legacy_summaries_and_pages_new_runs(cfg, client, api):
     detail = json.loads(routes.collection_details(req, newest["id"]).body)
     assert detail["additions"] == {"devices": 0}
     assert detail["endpoints"] == {"getTenantDevices": 1}
-    assert detail["calls"][0]["params"] == {"entityType": "TENANT"}
-    assert detail["calls"][0]["entries"] == 3
+    call = detail["calls"][0]
+    assert call["params"] == {"entityType": "TENANT", "entityName": cfg.tenant}
+    assert call["entries"] == 3
+    info = call["request"]
+    url = f"{cfg.base_url}/getTenantDevices?entityType=TENANT&entityName={cfg.tenant}"
+    assert info["url"] == url and not info["reconstructed"]
+    assert shlex.split(info["curl"]) == [
+        "curl", "--request", "GET", "--header", "Accept: application/json",
+        "--max-time", "60", "--url", url,
+    ]
     with pytest.raises(HTTPException) as exc:
         routes.collection_details(req, legacy["id"])
     assert exc.value.status_code == 404
@@ -118,6 +130,75 @@ def test_history_pages_threaded_requests_and_preserves_attempt_outcomes(cfg, api
     assert calls["first"]["outcomes"] == ["HTTP 503", "OK"]
     assert calls["second"]["outcomes"] == ["Invalid JSON"]
     assert second["next_offset"] is None
+
+
+def test_replay_uses_an_existing_public_call_and_requires_admin(cfg, client, admin, monkeypatch):
+    with db.session(cfg.db_path) as con, db.transaction(con):
+        history.record_run(
+            con, job="travel_times", started=NOW, finished=NOW, status="ok", requests=1,
+            rows=0, errors=0, message="", additions={},
+            calls=[ApiCall("PredefinedLocationDataPublication", {}, NOW.isoformat())],
+        )
+        (run_id,) = con.execute("SELECT id FROM job_runs").fetchone()
+    c = make(cfg, client)
+    call, = json.loads(routes.collection_details(request(c), run_id).body)["calls"]
+    assert call["request"]["url"] == cfg.nap_url
+    assert call["request"]["reconstructed"]
+    invocations = []
+
+    def fetch(endpoint, details):
+        invocations.append((endpoint, details["url"]))
+        return {"status": 200, "preview": "<root/>"}
+
+    monkeypatch.setattr(collector_replay, "fetch_response", fetch)
+    with pytest.raises(HTTPException) as denied:
+        routes.replay_collection_call(request(c), run_id, 0)
+    assert denied.value.status_code == 403
+    assert not invocations
+    with pytest.raises(HTTPException) as missing:
+        routes.replay_collection_call(request(c, ADMIN), run_id, 1)
+    assert missing.value.status_code == 404
+    result = routes.replay_collection_call(request(c, ADMIN), run_id, 0)
+    assert json.loads(result.body) == {"status": 200, "preview": "<root/>"}
+    assert invocations == [("PredefinedLocationDataPublication", cfg.nap_url)]
+    with pytest.raises(HTTPException) as limited:
+        routes.replay_collection_call(request(c, ADMIN), run_id, 0)
+    assert limited.value.status_code == 429
+    with db.session(cfg.db_path, read_only=True) as con:
+        assert con.execute("SELECT count(*) FROM job_runs").fetchone() == (1,)
+
+
+@pytest.mark.parametrize(
+    ("body", "media_type", "status", "preview_limit", "expected", "kind", "truncated", "entries"),
+    [
+        (b'[{"count":2}]', "application/json", 200, 100, '[\n  {\n    "count": 2\n  }\n]',
+         "json", False, 1),
+        (b'[{"count":2}]', "application/json", 200, 21, '[\n  {\n    "count": 2\n',
+         "json", True, 1),
+        (b'{"detail":"failed"}', "application/problem+json", 400, 100,
+         '{\n  "detail": "failed"\n}', "json", False, None),
+        (b"<html>Unavailable</html>", "text/html", 502, 100, "<html>Unavailable</html>",
+         "text", False, None),
+    ],
+)
+def test_replay_formats_json_preview_before_truncating(
+    cfg, monkeypatch, body, media_type, status, preview_limit, expected, kind, truncated, entries,
+):
+    response = BytesIO(body)
+    response.code = status
+    response.headers = Message()
+    response.headers["Content-Type"] = media_type
+    opener = SimpleNamespace(open=lambda *args, **kwargs: response)
+    monkeypatch.setattr(collector_replay, "build_opener", lambda _: opener)
+    monkeypatch.setattr(collector_replay, "_PREVIEW_BYTES", preview_limit)
+
+    result = collector_replay.fetch_response("getAlarms", {
+        "url": f"{cfg.base_url}/getAlarms", "accept": "application/json", "timeout_s": 60,
+    })
+    assert result["preview"] == expected
+    assert (result["preview_format"], result["preview_truncated"], result["entries"]) == (
+        kind, truncated, entries,
+    )
 
 
 def test_failed_store_rolls_back_data_but_keeps_the_call(cfg, client, api):
