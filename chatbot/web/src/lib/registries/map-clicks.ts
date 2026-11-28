@@ -5,6 +5,7 @@
 import type { MapGeoJSONFeature } from "maplibre-gl"
 
 import { isLocalId, type LocalThing } from "@/lib/entities"
+import { geometryPart, geometryReadout } from "@/lib/map/answer-geometry"
 
 export type InspectTarget =
   | { id: string; at?: [number, number]; fallback?: LocalThing; note?: LocalThing }
@@ -91,6 +92,21 @@ function local(f: MapGeoJSONFeature, at: [number, number]): LocalThing {
     kind: LOCAL_KIND.find(([re]) => re.test(id))?.[1] ?? (f.geometry.type === "Point" ? "place" : "area"),
   }
 }
+
+registerClickHandler({
+  id: "answer-geometry",
+  priority: 15,
+  layers: geometryPart,
+  resolve: (f, at) => {
+    const type = f.geometry.type
+    return { local: {
+      ...geometryReadout(f.properties ?? {}),
+      color: f.properties?.color, center: centerOf(f, at), geometry: f.geometry,
+      kind: type.includes("Point") ? "place" : type.includes("LineString") ? "route" : "area",
+      layerRef: f.layer.id.split("::")[0],
+    } }
+  },
+})
 
 // Everything an answer draws: its layers are named "<ref>::<part>".
 registerClickHandler({

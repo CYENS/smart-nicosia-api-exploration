@@ -6,6 +6,7 @@
 import { create } from "zustand"
 
 import { ACTIONS, knownActions } from "@/lib/actions"
+import { readImageFile, selectImageFiles, type ChatImage } from "@/lib/chat-images"
 import type { ChartPayload } from "@/lib/charts"
 import { applyClockCommand, clockContext } from "@/lib/clock"
 import type { EntityRef } from "@/lib/entities"
@@ -59,6 +60,8 @@ export const TOOL_LABELS: Record<string, string> = {
   heat_exposure: "Reading summer ground heat and exposure",
   accessibility_15min: "Measuring 15-minute and step-free access",
   population_reach: "Counting modelled 2022 residents",
+  draw_geometry: "Preparing map geometry", fetch_geodata: "Importing map geometry",
+  geodesic_buffer: "Computing the distance boundary",
 }
 
 export function toolLabel(name: string) {
@@ -81,6 +84,7 @@ export type Part =
 export type Turn = {
   id: string
   question: string
+  images?: readonly ChatImage[]
   subject?: EntityRef // the thing the question was asked about (a chip in the composer)
   parts: Part[]
   status: "running" | "done" | "stopped"
@@ -121,17 +125,29 @@ type StageState = {
 
 export const useStage = create<StageState>(() => ({ items: [], focusId: null, open: false, expanded: false }))
 
+const isPhone = () => typeof window !== "undefined" && window.innerWidth < 768
+
 export function focusStage(id: string) {
   useStage.setState({ focusId: id, open: true })
+  if (isPhone()) useLayout.setState({ chatOpen: false })
 }
 
 export function setStageOpen(open: boolean) {
   useStage.setState(open ? { open } : { open, expanded: false })
+  if (open && isPhone()) useLayout.setState({ chatOpen: false })
 }
 
 export function toggleStageExpanded() {
   useStage.setState((s) => ({ expanded: !s.expanded, open: true }))
+  if (isPhone()) useLayout.setState({ chatOpen: false })
 }
+
+// On phones, Stage and Conversation share the lower screen as mutually exclusive sheets.
+useLayout.subscribe((s, prev) => {
+  if (s.chatOpen && !prev.chatOpen && isPhone() && useStage.getState().open) {
+    useStage.setState({ open: false, expanded: false })
+  }
+})
 
 let seq = 0
 const nextId = (p: string) => `${p}${++seq}`
@@ -203,6 +219,7 @@ function handleEvent(turnId: string, ev: any) {
             : { visual: ev as VisualPayload }),
         }
         useStage.setState((s) => ({ items: [...s.items, item], focusId: item.id, open: true }))
+        if (isPhone()) useLayout.setState({ chatOpen: false })
         updateTurn(turnId, (t) => ({ ...t, parts: [...t.parts, { kind: "stage", stageId: item.id, title: item.title, visual: item.kind }] }))
       } else if (ev.action === "clock") {
         applyClockCommand(ev)
@@ -266,15 +283,16 @@ function clearTurn(turn: Turn) {
   })
 }
 
-export async function send(text: string, opts: { subject?: EntityRef | null; replace?: Turn } = {}) {
+export async function send(text: string, opts: { subject?: EntityRef | null; replace?: Turn; images?: readonly ChatImage[] } = {}) {
   const { busy } = useChat.getState()
-  if (busy || !text.trim()) return
   const { replace } = opts
+  const images = opts.images ?? replace?.images ?? []
+  if (busy || (!text.trim() && !images.length)) return
   if (replace) clearTurn(replace)
   const { conversationId } = useChat.getState()
   const subject = opts.subject ?? undefined
   const turn: Turn = {
-    id: replace?.id ?? nextId("t"), question: text.trim(), subject, parts: [], status: "running",
+    id: replace?.id ?? nextId("t"), question: text.trim(), images, subject, parts: [], status: "running",
     startedAt: performance.now(), usage: { input: 0, output: 0, cacheRead: 0 }, layers: [],
   }
   const controller = new AbortController()
@@ -285,10 +303,19 @@ export async function send(text: string, opts: { subject?: EntityRef | null; rep
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: turn.question, conversation_id: conversationId, context, replace_turn: replace?.index ?? null }),
+      body: JSON.stringify({
+        message: turn.question, conversation_id: conversationId, context, replace_turn: replace?.index ?? null,
+        ...(images.length ? { images: images.map((image) => ({ media_type: image.mediaType, data: image.data })) } : {}),
+      }),
       signal: controller.signal,
     })
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+    if (!res.ok || !res.body) {
+      const body = await res.json().catch(() => null)
+      const detail = typeof body?.detail === "string" ? body.detail
+        : Array.isArray(body?.detail) ? body.detail[0]?.msg : undefined
+      note(turn.id, detail || (res.status === 413 ? "This message is too large. Attach up to 5 MiB of images in total." : `HTTP ${res.status}`), true)
+      return
+    }
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
     let buf = ""
@@ -374,14 +401,50 @@ export function newChat() {
   if (conversationId) fetch(`/api/reset/${conversationId}`, { method: "POST" })
   useChat.setState({ conversationId: null, turns: [] })
   useStage.setState({ items: [], focusId: null, open: false, expanded: false })
-  useComposer.setState({ subject: null })
+  clearComposerDraft()
   closeInspector()
   resetForNewChat()
 }
 
 // The composer's chip: the thing the next question is about ("Ask about this" in the inspector).
-type ComposerState = { subject: EntityRef | null; focusAt: number }
-export const useComposer = create<ComposerState>(() => ({ subject: null, focusAt: 0 }))
+type ComposerState = {
+  subject: EntityRef | null
+  focusAt: number
+  text: string
+  images: ChatImage[]
+  readingImages: boolean
+  imageError: string
+}
+export const useComposer = create<ComposerState>(() => ({
+  subject: null, focusAt: 0, text: "", images: [], readingImages: false, imageError: "",
+}))
+let imageReadId = 0
+
+export function clearComposerDraft() {
+  imageReadId++
+  useComposer.setState({ subject: null, text: "", images: [], readingImages: false, imageError: "" })
+}
+
+export async function attachImages(files: File[]) {
+  const { images, readingImages } = useComposer.getState()
+  if (!files.length || readingImages || useChat.getState().busy) return
+  const { selected, error } = selectImageFiles(files, images)
+  useComposer.setState({ imageError: error, readingImages: selected.length > 0 })
+  if (!selected.length) return
+  const readId = ++imageReadId
+  const results = await Promise.allSettled(selected.map((file) => readImageFile(file, nextId("image"))))
+  if (readId !== imageReadId) return
+  const attachments = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])
+  useComposer.setState((s) => ({
+    images: [...s.images, ...attachments],
+    readingImages: false,
+    imageError: error || (attachments.length < selected.length ? "An image could not be read. Try attaching it again." : ""),
+  }))
+}
+
+export function removeImage(id: string) {
+  useComposer.setState((s) => ({ images: s.images.filter((image) => image.id !== id), imageError: "" }))
+}
 
 // Put the keyboard in the composer (after a turn the keyboard was in went away).
 export function focusComposer() {

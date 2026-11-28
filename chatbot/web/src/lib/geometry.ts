@@ -80,7 +80,9 @@ export function useGeometry() {
   // The map's controls: just left of the right column, under the now line.
   const controlsRight = desktop ? sideColumn : PHONE_GAP
   const mapH = vh
-  const stageH = desktop ? Math.round(Math.min(440, Math.max(280, vh * 0.4))) : Math.round(mapH * 0.4)
+  const stageH = desktop
+    ? Math.round(Math.min(440, Math.max(280, vh * 0.4)))
+    : Math.round(Math.min(310, Math.max(230, mapH * 0.36)))
   const sheetH = Math.round(mapH * 0.52)
 
   // A phone's rows at the top.
@@ -94,13 +96,14 @@ export function useGeometry() {
 
   // One sheet at a time on a phone; the newest wins. The conversation's is 56% of the page.
   const phoneSheet = !desktop && (inspecting || wsSide || layersOpen)
-  const cardShown = topic && !viewing && (desktop ? !stage.expanded : !(chatOpen || phoneSheet))
+  const cardShown = topic && !viewing && (desktop ? !stage.expanded : !(chatOpen || phoneSheet || stage.open))
   const chatBottom = !desktop && (chatOpen || phoneSheet) ? (phoneSheet ? sheetH : Math.round(vh * 0.56)) + PHONE_GAP : 0
+  const stageBottom = !desktop && stage.open && !stage.expanded ? stageH + PHONE_GAP : 0
   const cardH = useLayout((s) => s.cardH)
   const cardBottom = !desktop && (cardShown || viewing) ? (cardH || Math.round(vh * 0.34)) + PHONE_GAP : 0
   // The topic card sits over the stage (or its button) at the bottom left of the open map.
   const cardOffset = desktop ? (stage.open && !stage.expanded ? stageH + GAP : stage.any && !stage.open ? ROW_H + GAP : 0) : 0
-  const bottomInset = Math.max(chatBottom, cardBottom, stage.open && !stage.expanded && desktop ? stageH + GAP : 0)
+  const bottomInset = Math.max(chatBottom, cardBottom, stageBottom, stage.open && !stage.expanded && desktop ? stageH + GAP : 0)
   return {
     desktop,
     vw,

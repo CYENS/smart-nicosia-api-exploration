@@ -27,7 +27,7 @@ import { GAP, PHONE_GAP, STRIP_H, useLayout } from "@/lib/layout"
 import type { Basemap } from "@/lib/map/basemap"
 import { skyAt } from "@/lib/map/sky"
 import {
-  RAMP, REGISTERS_REF, flyRoute, fmt, forgetMyLocation, locateMe, nicosiaTime, removeLayer, setBasemapMode,
+  RAMP, REGISTERS_REF, fitAnswerLayer, flyRoute, fmt, forgetMyLocation, locateMe, nicosiaTime, removeLayer, setBasemapMode,
   stopFlight, useMapUi, type LayerSummary,
 } from "@/lib/map/engine"
 import { cap } from "@/lib/readouts"
@@ -288,6 +288,18 @@ function OnTheMap() {
               </div>
               {Own ? <Own layer={l} /> : <Keys layer={l} />}
               <FromSources ids={l.sources} />
+              {l.geometryDetails && (
+                <>
+                  <div className="space-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    <p><span className="font-medium text-foreground">Source</span> {l.geometryDetails.source}</p>
+                    <p><span className="font-medium text-foreground">Precision</span> {l.geometryDetails.precision}</p>
+                  </div>
+                  <Button variant="outline" size="sm" className="self-start"
+                    aria-label={`Fit ${l.title} on the map`} onClick={() => fitAnswerLayer(l.ref)}>
+                    Fit on map
+                  </Button>
+                </>
+              )}
               {l.style === "route" && (
                 <Button variant="outline" size="sm" className="self-start" aria-pressed={flying === l.ref} onClick={() => (flying === l.ref ? stopFlight() : flyRoute(l.ref))}>
                   {flying === l.ref ? <SquareIcon data-icon="inline-start" /> : <NavigationIcon data-icon="inline-start" />}

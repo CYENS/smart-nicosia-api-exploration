@@ -2,9 +2,9 @@
    the readouts the strip across the top used to show (lamps lit, free parking, full bins, air,
    the registers, buses and the slowest road), at the clock's moment. */
 import { DotLegend } from "@/components/topics/builtin"
-import { RoadLegend } from "@/components/mobility/parts"
+import { RoadLegend, TrafficCountsLegend } from "@/components/mobility/parts"
 import { cityHeights, cityOsmGrey, setCity3d, setNightLights, showRegisters, useMapUi } from "@/lib/map/engine"
-import { setBusesOn, setRoadsOn } from "@/lib/mobility/map"
+import { setBusesOn, setRoadsOn, setTrafficCountsOn } from "@/lib/mobility/map"
 import { stalledShort } from "@/lib/mobility/stalled"
 import { useMobility } from "@/lib/mobility/store"
 import { AIR_WORDS, airWords, fmtCount, parkingWord, useSky, useStrip } from "@/lib/readouts"
@@ -144,6 +144,27 @@ registerSystemLayer({
     return <>Main roads against their free-flow speed</>
   },
   Legend: () => <RoadLegend />,
+})
+
+registerSystemLayer({
+  id: "traffic_counts", group: "sensors", order: 65, label: "Traffic counts",
+  useOn: () => useMobility((s) => s.counts.on),
+  setOn: setTrafficCountsOn,
+  Summary: function Summary() {
+    const c = useMobility((s) => s.counts)
+    const { past } = useStrip()
+    if (c.on && (c.status === "loading" || c.status === "idle")) return <>Reading the city's traffic cameras</>
+    if (c.on && c.status === "unavailable") {
+      return <>{past ? "The twin's memory has no camera counts for that day" : "Smart Nicosia cameras aren't answering right now"}</>
+    }
+    if (c.on && c.status === "no_data") return <>{past ? "No camera counts recorded for that day" : "No camera counts reported today yet"}</>
+    if (c.on && c.cameras > 0) {
+      const speed = c.speedKmh !== null ? `, city speed ${Math.round(c.speedKmh)} km/h` : ""
+      return <>{fmtCount(c[c.metric])} crossings across {fmtCount(c.cameras)} cameras{speed}</>
+    }
+    return <>Vehicle and pedestrian counts from Smart Nicosia cameras</>
+  },
+  Legend: () => <TrafficCountsLegend />,
 })
 
 // -- Buildings ------------------------------------------------------------------------------------

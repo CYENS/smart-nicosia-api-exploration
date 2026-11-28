@@ -329,7 +329,8 @@ def _adsb(agent) -> dict:
 
 def _iss(agent) -> dict:
     sky = getattr(agent, "sky", None)
-    hit = sky.iss.health() if sky is not None else None
+    tracker = sky.iss if sky is not None else getattr(agent, "iss", None)
+    hit = tracker.health() if tracker is not None else None
     if hit is None:
         return status("waiting", note="read for the Outside card and City Clock ISS marks")
     if hit.get("error"):

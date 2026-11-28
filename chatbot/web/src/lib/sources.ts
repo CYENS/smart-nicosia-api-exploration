@@ -99,6 +99,7 @@ export function activeSourceIds(): string[] {
   if (ui.registers.on) ids.push("registers", "dls")
   if (mob.buses.on) ids.push("bus_live", "bus_timetable")
   if (mob.roads.on) ids.push("road_speeds")
+  if (mob.counts.on) ids.push("smart_nicosia")
   for (const fn of extra) ids.push(...fn())
   return [...new Set(ids)]
 }
@@ -112,6 +113,7 @@ export function useActiveSourceIds(): string[] {
   useMapUi((s) => s.registers.on)
   useMobility((s) => s.buses.on)
   useMobility((s) => s.roads.on)
+  useMobility((s) => s.counts.on)
   useExtraSources((s) => s.n)
   return activeSourceIds()
 }

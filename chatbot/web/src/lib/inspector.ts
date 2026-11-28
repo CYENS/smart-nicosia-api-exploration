@@ -8,7 +8,7 @@ import {
   EntityError, cachedEntity, fetchBand, fetchEntity, fetchSeries, kindOfId, placeholderEntity, type Band, type Entity,
   type EntityRef, type LocalThing, type Series,
 } from "@/lib/entities"
-import { flyToThing, onInspect, setSelection } from "@/lib/map/engine"
+import { flyToThing, onInspect, setSelection, useMapUi } from "@/lib/map/engine"
 import { routeFor } from "@/lib/registries/inspect-routes"
 import type { InspectTarget } from "@/lib/registries/map-clicks"
 
@@ -190,6 +190,11 @@ function followClock() {
   }, 300)
 }
 useClock.subscribe((s, prev) => { if (s.at !== prev.at) followClock() })
+useMapUi.subscribe((s, prev) => {
+  if (s.layers === prev.layers) return
+  const ref = useInspector.getState().local?.layerRef
+  if (ref && !s.layers.some((layer) => layer.ref === ref)) closeInspector({ returnFocus: false })
+})
 
 function showLocal(thing: LocalThing, opts: InspectOptions) {
   set({ open: true, target: null, local: thing, note: null, entity: null, status: "ready", error: null, series: null, seriesStatus: "idle" })
@@ -227,4 +232,4 @@ export function inspectingRef(): EntityRef | null {
 }
 
 // A click on the map opens what is under it.
-onInspect((t) => inspect(t))
+onInspect((t, keyboard) => inspect(t, { focus: keyboard }))

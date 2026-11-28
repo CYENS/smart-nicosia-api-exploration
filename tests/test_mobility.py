@@ -22,7 +22,7 @@ from chatbot.mobility.gtfs import FEEDS, NIGHT, TZ, Feed, Timetable, contrast, l
 from chatbot.mobility.realtime import RT_URL, delay_text
 from chatbot.mobility.roads import (LIVE_URL, PATHS_URL, SITES_URL, band, parse_moment, parse_paths,
                                     parse_sites, road_name)
-from chatbot.routes import mobility as mobility_routes
+from chatbot.routes import entities as entity_routes, mobility as mobility_routes
 from chatbot.settings import Settings
 from chatbot.store import SessionStore
 from chatbot.tools import ToolContext, run_tool
@@ -605,3 +605,439 @@ def test_a_road_at_a_past_moment_of_the_city_clock(tmp_path, monkeypatch):
     assert not unknown["moment"]["known"] and unknown["state"]["label"] == "No reading recorded then"
     series = ents.series("road-1", end=then)
     assert series and series["to"] <= "2026-10-18T09:00" and series["threshold"]["value"] == 55.0
+
+
+def test_traffic_counts_endpoint_now_and_at(tmp_path, monkeypatch):
+    mem = Memory(tmp_path / "traffic.duckdb")
+    then = datetime(2026, 10, 18, 10, 0, tzinfo=TZ)
+    day_start = parse.local_midnight(then.date(), TZ)
+    with mem.writing() as con:
+        from collector.jobs import store_speeds, store_traffic
+        con.execute(
+            """INSERT INTO traffic_cameras (analytics_id, name, status, lat, lon, device_name)
+               VALUES (101, 'Makariou cam', 'started', 35.168, 33.359, 'CAM-1'),
+                      (102, 'Ledras cam', 'started', 35.171, 33.361, NULL)"""
+        )
+        store_traffic(con, [
+            parse.TrafficRow("day", day_start, 101, "L1", 2, 100, 120, 220),  # car
+            parse.TrafficRow("day", day_start, 101, "L1", 4, 10, 10, 20),     # bus
+            parse.TrafficRow("day", day_start, 102, "L2", 0, 300, 200, 500),  # people
+        ], ROAD_NOW)
+        store_speeds(con, [
+            parse.SpeedRow(then, then, "10/18/2026 - 10:00", 37.5),
+        ], "FIVE_MIN", "AVERAGE_SPEED", ROAD_NOW)
+
+    cams = [
+        {"analytics_id": 101, "name": "Makariou cam", "lat": 35.168, "lon": 33.359, "device_name": "CAM-1"},
+        {"analytics_id": 102, "name": "Ledras cam", "lat": 35.171, "lon": 33.361, "device_name": None},
+    ]
+    fake_city = SimpleNamespace(
+        now=lambda: ROAD_NOW,
+        traffic_cameras=lambda: cams,
+        cached_traffic_cameras=lambda: cams,
+        client=SimpleNamespace(get_json=lambda *a, **kw: [{"label": "10/19/2026 - 09:25", "time": 0, "value": "41.2"}]),
+    )
+    monkeypatch.setattr(
+        mobility_routes.context, "traffic",
+        lambda city, period, group_by, cam: {
+            "rows": [
+                {"camera": "Makariou cam", "lat": 35.168, "lon": 33.359, "car": 150, "bus": 15, "total": 165},
+                {"camera": "Ledras cam", "lat": 35.171, "lon": 33.361, "people": 400, "total": 400},
+                {"camera": "Unlocated", "lat": None, "lon": None, "car": 50, "total": 50},
+            ]
+        },
+    )
+    m, _ = make_mobility(tmp_path, now=ROAD_NOW, memory=mem)
+    agent = SimpleNamespace(settings=Settings(), city=fake_city, mobility=m, memory=mem)
+    monkeypatch.setattr(server.app.state, "agent", agent, raising=False)
+    overview._cache.clear()
+
+    live = json.loads(mobility_routes.traffic_counts(REQUEST, at=None).body)
+    assert live["meta"]["status"] == "live"
+    assert live["meta"]["cameras"] == 2
+    assert live["meta"]["total"] == 565
+    assert live["meta"]["vehicles"] == 165
+    assert live["meta"]["people"] == 400
+    assert live["meta"]["busiest"]["camera"] == "Ledras cam"
+    assert live["meta"]["speed_kmh"] == 41.2
+    assert live["features"][0]["properties"]["id"] == "CAM-1"
+
+    past = json.loads(mobility_routes.traffic_counts(REQUEST, at="2026-10-18T10:00").body)
+    assert past["meta"]["status"] == "recorded"
+    assert past["meta"]["cameras"] == 2
+    assert past["meta"]["vehicles"] == 240
+    assert past["meta"]["people"] == 500
+    assert past["meta"]["speed_kmh"] == 37.5
+
+    empty = json.loads(mobility_routes.traffic_counts(REQUEST, at="2026-10-01T10:00").body)
+    assert empty["meta"]["status"] == "no_data" and empty["features"] == []
+    assert past["meta"]["granularity"] == "day"
+
+
+def test_traffic_hours_endpoint_and_hourly_traffic_counts(tmp_path, monkeypatch):
+    mem = Memory(tmp_path / "traffic_hours.duckdb")
+    h9 = datetime(2026, 10, 18, 9, 0, tzinfo=TZ)
+    h14 = datetime(2026, 10, 18, 14, 0, tzinfo=TZ)
+    with mem.writing() as con:
+        from collector.jobs import store_traffic
+        con.execute(
+            """INSERT INTO traffic_cameras (analytics_id, name, status, lat, lon, device_name)
+               VALUES (101, 'Makariou cam', 'started', 35.168, 33.359, 'CAM-1'),
+                      (102, 'Ledras cam', 'started', 35.171, 33.361, 'CAM-2')"""
+        )
+        store_traffic(con, [
+            parse.TrafficRow("hour", h9, 101, "L1", 2, 10, 15, 25),   # car
+            parse.TrafficRow("hour", h9, 102, "L2", 0, 40, 30, 70),   # people
+            parse.TrafficRow("hour", h14, 101, "L1", 2, 30, 40, 70),  # car
+            parse.TrafficRow("hour", h14, 102, "L2", 0, 120, 90, 210),  # people
+        ], ROAD_NOW)
+
+    cams = [
+        {"analytics_id": 101, "name": "Makariou cam", "lat": 35.168, "lon": 33.359, "device_name": "CAM-1"},
+        {"analytics_id": 102, "name": "Ledras cam", "lat": 35.171, "lon": 33.361, "device_name": "CAM-2"},
+    ]
+    fake_city = SimpleNamespace(
+        now=lambda: ROAD_NOW,
+        traffic_cameras=lambda: cams,
+        cached_traffic_cameras=lambda: cams,
+    )
+    m, _ = make_mobility(tmp_path, now=ROAD_NOW, memory=mem)
+    agent = SimpleNamespace(settings=Settings(), city=fake_city, mobility=m, memory=mem)
+    monkeypatch.setattr(server.app.state, "agent", agent, raising=False)
+    overview._cache.clear()
+
+    hours_body = json.loads(mobility_routes.traffic_hours(REQUEST, day="2026-10-18").body)
+    assert hours_body["hours"] == ["2026-10-18T09:00", "2026-10-18T14:00"]
+    assert hours_body["cameras"]["Ledras cam"]["2026-10-18T14:00"]["people"] == 210
+    assert hours_body["max"]["people"] == 210
+    assert hours_body["max"]["vehicles"] == 70
+
+    at_9 = json.loads(mobility_routes.traffic_counts(REQUEST, at="2026-10-18T09:15").body)
+    at_14 = json.loads(mobility_routes.traffic_counts(REQUEST, at="2026-10-18T14:30").body)
+    assert at_9["meta"]["granularity"] == "hour"
+    assert at_9["meta"]["people"] == 70 and at_9["meta"]["vehicles"] == 25
+    assert at_14["meta"]["granularity"] == "hour"
+    assert at_14["meta"]["people"] == 210 and at_14["meta"]["vehicles"] == 70
+
+
+def test_camera_entity_merges_counting_lines_now_and_at(tmp_path, monkeypatch):
+    mem = Memory(tmp_path / "lines.duckdb")
+    then = datetime(2026, 10, 18, 10, 0, tzinfo=TZ)
+    day_start = parse.local_midnight(then.date(), TZ)
+    day_end = parse.local_midnight(then.date() + timedelta(days=1), TZ)
+    lines_json = json.dumps([
+        {"id": 0, "name": "Ledras Start", "direction": 0, "types": [0]},
+        {"id": 1, "name": "Rigenis Start", "direction": 1, "types": [2, 3]},
+    ])
+    with mem.writing() as con:
+        from collector.jobs import store_traffic
+        store_traffic(con, [
+            parse.TrafficRow("day", day_start, 102, "Ledras Start", 0, 180, 220, 400),
+            parse.TrafficRow("day", day_start, 102, "Rigenis Start", 2, 75, 0, 75),
+        ], ROAD_NOW)
+
+    assert len(mem.traffic_by_line(day_start, day_end, [102])) == 2
+
+    cams = [{
+        "analytics_id": 102, "name": "Ledras Square", "stream_name": "Ledras Square",
+        "status": "started", "lat": 35.1703, "lon": 33.36105,
+        "device_name": None, "location_source": "manual", "lines": lines_json,
+    }]
+    live_stream = {
+        "data": {"group_by": {"19-10-2026": {"102": {
+            "Ledras Start": {"0": {"1": 110, "2": 140, "total": 250}},
+            "Rigenis Start": {"2": {"1": 40, "2": 0, "total": 40}},
+        }}}}
+    }
+    fake_city = SimpleNamespace(
+        now=lambda: ROAD_NOW,
+        traffic_cameras=lambda: cams,
+        cached_traffic_cameras=lambda: cams,
+        devices=lambda: [],
+        cached_devices=lambda: [],
+        client=SimpleNamespace(get_json=lambda endpoint, **kw: live_stream if endpoint == "getTrafficReports" else []),
+    )
+    m, _ = make_mobility(tmp_path, now=ROAD_NOW, memory=mem)
+    ents = Entities(fake_city, memory=mem, mobility=m)
+    agent = SimpleNamespace(settings=Settings(), city=fake_city, mobility=m, memory=mem, entities=ents)
+    monkeypatch.setattr(server.app.state, "agent", agent, raising=False)
+    overview._cache.clear()
+
+    live = entity_routes.entity("Ledras Square", REQUEST, series=False, at=None)
+    assert live["counting_lines_day"] == "2026-10-19"
+    by_name = {l["name"]: l for l in live["counting_lines"]}
+    assert by_name["Ledras Start"]["dir1"] == 110 and by_name["Ledras Start"]["dir2"] == 140
+    assert by_name["Ledras Start"]["total"] == 250 and by_name["Ledras Start"]["people"] == 250
+    assert by_name["Rigenis Start"]["vehicles"] == 40 and by_name["Rigenis Start"]["direction_label"] == "One-way"
+
+    past = entity_routes.entity("Ledras Square", REQUEST, series=False, at="2026-10-18T10:00")
+    assert past["counting_lines_day"] == "2026-10-18"
+    past_by_name = {l["name"]: l for l in past["counting_lines"]}
+    assert past_by_name["Ledras Start"]["dir1"] == 180 and past_by_name["Ledras Start"]["dir2"] == 220
+    assert past_by_name["Rigenis Start"]["total"] == 75
+
+
+def test_update_camera_location_endpoint_validation_and_save(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from chatbot.city import CityData
+    from collector.jobs import write_camera_csv
+
+    csv_path = tmp_path / "camera_locations.csv"
+    write_camera_csv(csv_path, {
+        108: {"analytics_id": 108, "name": "CYENS Centre", "stream_name": "CYENS Centre",
+              "status": "started", "line_names": "CYENS A", "lat": "35.173689",
+              "lon": "33.365034", "note": "centroid"},
+    })
+    analytics = {"analytics": [
+        {"id": 108, "name": "CYENS Centre", "status": "started",
+         "stream": {"id": 1, "name": "CYENS Centre"},
+         "module": {"lines": [{"id": 0, "name": "CYENS A", "direction": 0, "count_type": 1, "types": [0]}]}},
+        {"id": 55, "name": "Stasikratous cam39", "status": "started",
+         "stream": {"id": 2, "name": "Stasikratous cam39"},
+         "module": {"lines": [{"id": 0, "name": "ST Entrance IN V", "direction": 1, "count_type": 0, "types": [2]}]}},
+    ]}
+    fake_client = SimpleNamespace(
+        get_json=lambda ep, **kw: analytics if ep == "analytics" else [],
+        list_devices=lambda *a, **kw: [],
+    )
+    city = CityData(Settings(), client=fake_client, now=lambda: ROAD_NOW)
+    city.camera_csv = csv_path
+    city._devices = [SimpleNamespace(name="Stasikratous cam39", type="Camera", lat=35.164518, lon=33.363473)]
+    city._devices_at = 1e18
+
+    ents = Entities(city)
+    agent = SimpleNamespace(settings=Settings(), city=city, entities=ents)
+    monkeypatch.setattr(server.app.state, "agent", agent, raising=False)
+    monkeypatch.setenv("CHATBOT_ADMIN_PASSWORD", "secret")
+    overview._cache.clear()
+
+    client = TestClient(server.app)
+
+    cyens = ents.get("CYENS Centre")
+    assert cyens["location_edit"] == {"analytics_ids": [108], "source": "manual", "note": "centroid"}
+
+    unauth = client.put("/api/cameras/location", json={"analytics_ids": [108], "lat": 35.17395, "lon": 33.36482})
+    assert unauth.status_code == 403
+
+    bad_coords = client.put(
+        "/api/cameras/location",
+        headers={"X-Admin-Password": "secret"},
+        json={"analytics_ids": [108], "lat": 33.36, "lon": 35.17},
+    )
+    assert bad_coords.status_code == 400
+
+    dev_cam = client.put(
+        "/api/cameras/location",
+        headers={"X-Admin-Password": "secret"},
+        json={"analytics_ids": [55], "lat": 35.1645, "lon": 33.3635},
+    )
+    assert dev_cam.status_code == 400
+
+    ok = client.put(
+        "/api/cameras/location",
+        headers={"X-Admin-Password": "secret"},
+        json={"analytics_ids": [108], "lat": 35.17395, "lon": 33.36482, "note": "NW facade corner"},
+    )
+    assert ok.status_code == 200 and ok.json()["lat"] == 35.17395
+
+    from collector.jobs import read_camera_csv
+    saved = read_camera_csv(csv_path)[108]
+    assert saved["lat"] == "35.173950" and saved["lon"] == "33.364820"
+    assert saved["note"] == "NW facade corner"
+
+    refreshed = ents.get("CYENS Centre")
+    assert refreshed["center"] == [33.36482, 35.17395]
+    assert refreshed["location_edit"]["note"] == "NW facade corner"
+
+
+def test_camera_photos_upload_serve_and_hide(tmp_path, monkeypatch):
+    import base64
+    from fastapi.testclient import TestClient
+    from chatbot.city import CityData
+
+    photos_dir = tmp_path / "camera_photos"
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\rIDATx\x9cc````\x00\x00\x00"
+        b"\x05\x00\x01\xa5\xf6E@\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    data_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
+
+    fake_client = SimpleNamespace(get_json=lambda *a, **kw: [], list_devices=lambda *a, **kw: [])
+    city = CityData(Settings(), client=fake_client, now=lambda: ROAD_NOW)
+    city.camera_photos_dir = photos_dir
+    ents = Entities(city)
+    agent = SimpleNamespace(settings=Settings(), city=city, entities=ents)
+    monkeypatch.setattr(server.app.state, "agent", agent, raising=False)
+    monkeypatch.setenv("CHATBOT_ADMIN_PASSWORD", "cam-secret")
+    client = TestClient(server.app)
+
+    unauth = client.post("/api/cameras/photos", json={"camera_id": "CYENS Centre", "data_url": data_url})
+    assert unauth.status_code == 403
+
+    bad_type = client.post(
+        "/api/cameras/photos",
+        headers={"X-Admin-Password": "cam-secret"},
+        json={"camera_id": "CYENS Centre", "data_url": "data:image/gif;base64,R0lGODlh"},
+    )
+    assert bad_type.status_code == 400
+
+    res = client.post(
+        "/api/cameras/photos",
+        headers={"X-Admin-Password": "cam-secret"},
+        json={"camera_id": "CYENS Centre", "data_url": data_url, "caption": "On corner pole"},
+    )
+    assert res.status_code == 200
+    photo = res.json()["photo"]
+    assert photo["caption"] == "On corner pole"
+    assert photo["url"].startswith("/api/cameras/photos/")
+
+    served = client.get(photo["url"])
+    assert served.status_code == 200 and served.content == png_bytes
+
+    listed = mobility_routes.camera_photos_for(agent, ["CYENS Centre"])
+    assert len(listed) == 1 and listed[0]["id"] == photo["id"]
+
+    # Hiding removes from UI without deleting the image file on disk.
+    unauth_hide = client.post(f"/api/cameras/photos/{photo['id']}/hide", json={})
+    assert unauth_hide.status_code == 403
+
+    hidden = client.post(
+        f"/api/cameras/photos/{photo['id']}/hide",
+        headers={"X-Admin-Password": "cam-secret"},
+        json={},
+    )
+    assert hidden.status_code == 200
+    assert mobility_routes.camera_photos_for(agent, ["CYENS Centre"]) == []
+    filename = photo["url"].rsplit("/", 1)[-1]
+    assert (photos_dir / filename).is_file()
+
+    assert client.get("/api/cameras/photos/..secret.png").status_code == 400
+    assert client.get("/api/cameras/photos/missing_123.png").status_code == 404
+
+
+def test_camera_lines_index_and_location_cache_invalidation(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from chatbot.city import CityData
+    from collector.jobs import write_camera_csv
+
+    csv_path = tmp_path / "camera_locations.csv"
+    write_camera_csv(csv_path, {
+        108: {"analytics_id": 108, "name": "CYENS Centre", "stream_name": "CYENS Centre",
+              "status": "started", "line_names": "CYENS A", "lat": "35.173689",
+              "lon": "33.365034", "note": "centroid"},
+    })
+    analytics = {"analytics": [
+        {"id": 108, "name": "CYENS Centre", "status": "started",
+         "stream": {"id": 1, "name": "CYENS Centre", "resolution": {"width": 3200, "height": 1800}},
+         "module": {"lines": [
+             {"id": 0, "name": "CYENS A", "direction": 0, "count_type": 1, "types": [0],
+              "x1": 0.2, "y1": 0.5, "x2": 0.8, "y2": 0.5},
+         ]}},
+        {"id": 109, "name": "No Geo Camera", "status": "started",
+         "stream": {"id": 2, "name": "No Geo Camera"},
+         "module": {"lines": [{"id": 0, "name": "Plain", "direction": 0, "count_type": 1, "types": [0]}]}},
+        {"id": 55, "name": "Stasikratous cam39 [Dir]", "status": "started",
+         "stream": {"id": 3, "name": "Stasikratous cam39", "resolution": {"width": 2592, "height": 1944}},
+         "module": {"lines": [
+             {"id": 0, "name": "ST Entrance IN V", "direction": 1, "count_type": 0, "types": [2],
+              "x1": 0.1, "y1": 0.4, "x2": 0.9, "y2": 0.6},
+         ]}},
+    ]}
+    fake_client = SimpleNamespace(
+        get_json=lambda ep, **kw: analytics if ep == "analytics" else [],
+        list_devices=lambda *a, **kw: [],
+    )
+    city = CityData(Settings(), client=fake_client, now=lambda: ROAD_NOW)
+    city.camera_csv = csv_path
+    city._devices = [SimpleNamespace(name="Stasikratous cam39", type="Camera", lat=35.164518, lon=33.363473)]
+    city._devices_at = 1e18
+
+    ents = Entities(city)
+    agent = SimpleNamespace(settings=Settings(), city=city, entities=ents)
+    monkeypatch.setattr(server.app.state, "agent", agent, raising=False)
+    monkeypatch.setenv("CHATBOT_ADMIN_PASSWORD", "secret")
+    overview._cache.clear()
+
+    client = TestClient(server.app)
+
+    res = client.get("/api/cameras/lines")
+    assert res.status_code == 200
+    cams = {c["id"]: c for c in res.json()["cameras"]}
+    assert "No Geo Camera" not in cams
+    assert cams["CYENS Centre"]["center"] == [33.365034, 35.173689]
+    assert cams["CYENS Centre"]["lines"][0]["w"] == 3200
+    assert "CYENS Centre" in cams["CYENS Centre"]["aliases"]
+    assert cams["Stasikratous cam39"]["center"] == [33.363473, 35.164518]
+    assert "Stasikratous cam39 [Dir]" in cams["Stasikratous cam39"]["aliases"]
+
+    upd = client.put(
+        "/api/cameras/location",
+        headers={"X-Admin-Password": "secret"},
+        json={"analytics_ids": [108], "lat": 35.174111, "lon": 33.365222, "note": "moved"},
+    )
+    assert upd.status_code == 200
+
+    res2 = client.get("/api/cameras/lines")
+    assert res2.status_code == 200
+    cams2 = {c["id"]: c for c in res2.json()["cameras"]}
+    assert cams2["CYENS Centre"]["center"] == [33.365222, 35.174111]
+
+
+def test_camera_streetview_meta_and_proxy(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"JPEGDATA" * 16
+    calls: list[str] = []
+
+    overview._cache.clear()
+    mobility_routes._SV_MEM_CACHE.clear()
+    client = TestClient(server.app)
+
+    # Unconfigured API key
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+    r_unconf = client.get("/api/cameras/streetview/meta?lat=35.1669&lon=33.3611")
+    assert r_unconf.status_code == 200
+    assert r_unconf.json() == {"available": False, "reason": "unconfigured"}
+    assert client.get("/api/cameras/streetview?lat=35.1669&lon=33.3611").status_code == 503
+
+    # Out-of-Nicosia coords rejected
+    assert client.get("/api/cameras/streetview/meta?lat=40.0&lon=33.3611").status_code == 400
+    assert client.get("/api/cameras/streetview?lat=40.0&lon=33.3611").status_code == 400
+
+    # Configured key with fallback from outdoor -> default on ZERO_RESULTS
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "dummy-test-key")
+
+    def fake_fetch(url: str, timeout: float = 10.0):
+        calls.append(url)
+        if "/streetview/metadata?" in url:
+            if "source=outdoor" in url:
+                return 200, b'{"status":"ZERO_RESULTS"}', "application/json"
+            return 200, rb'{"status":"OK","date":"2024-06","copyright":"\u00a9 Google","location":{"lat":35.167,"lng":33.361}}', "application/json"
+        return 200, fake_jpg, "image/jpeg"
+
+    monkeypatch.setattr(mobility_routes, "_sv_fetch", fake_fetch)
+
+    meta = client.get("/api/cameras/streetview/meta?lat=35.1669&lon=33.3611")
+    assert meta.status_code == 200
+    mj = meta.json()
+    assert mj["available"] is True and mj["source"] == "default" and mj["date"] == "2024-06"
+    assert len(calls) == 2
+    assert all("solution_id=gmp_git_agentskills_v1" in u for u in calls)
+
+    img = client.get("/api/cameras/streetview?lat=35.1669&lon=33.3611&heading=180&pitch=-12&fov=73&source=default")
+    assert img.status_code == 200 and img.headers["content-type"].startswith("image/jpeg")
+    assert img.content == fake_jpg
+    assert "private" in img.headers["cache-control"]
+    assert "return_error_code=true" in calls[-1]
+    assert "solution_id=gmp_git_agentskills_v1" in calls[-1]
+
+    # Second identical image request is served from short-lived memory cache
+    img2 = client.get("/api/cameras/streetview?lat=35.1669&lon=33.3611&heading=180&pitch=-12&fov=73&source=default")
+    assert img2.status_code == 200 and len(calls) == 3
+
+    # 404 propagation when upstream reports missing imagery
+    monkeypatch.setattr(mobility_routes, "_sv_fetch", lambda url, timeout=10.0: (404, b"not found", "text/plain"))
+    assert client.get("/api/cameras/streetview?lat=35.1675&lon=33.3620&heading=90").status_code == 404

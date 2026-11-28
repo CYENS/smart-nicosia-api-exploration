@@ -333,6 +333,19 @@ SOURCES: tuple[Source, ...] = (
         refresh="Read again once a day, with a saved copy when a register can't be read",
         credit="Registers: ΕΟΑ"),
     Source(
+        "celestrak_iss", "International Space Station orbit", "CelesTrak",
+        "CelesTrak, from US Space Force Two-Line Elements",
+        "Orbital elements for ISS visible passes and predicted ground tracks",
+        "Weather", url="https://celestrak.org/NORAD/elements/",
+        refresh="Elements cached for 12 hours. Predictions computed locally.",
+        credit="ISS orbit: CelesTrak"),
+    Source(
+        "nasa_eclipses", "NASA solar eclipse predictions", "NASA GSFC",
+        "Fred Espenak, NASA's Goddard Space Flight Center",
+        "Published Besselian elements underlying the sampled solar eclipse paths and shadows in the geodata catalog",
+        "Weather", url="https://eclipse.gsfc.nasa.gov/SEcat5/beselm.html",
+        credit="Eclipse predictions: Fred Espenak, NASA GSFC"),
+    Source(
         "twin_memory", "The twin's memory", "the twin's memory", "This twin",
         "History, the usual for each hour, and the city clock: what the sources above reported, "
         "kept as it arrived",
@@ -556,6 +569,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "heat_exposure": ("landsat_lst", "kontur_population", "overture_base", "dls"),
     "accessibility_15min": ("openstreetmap", "overture", "overture_base", "bus_timetable", "cynap_gradients", "kontur_population"),
     "population_reach": ("kontur_population", "overture_base"),
+    "geodesic_buffer": ("geocoding", "openstreetmap", "overture"),
 }
 
 _tool: ContextVar[str | None] = ContextVar("source_tool", default=None)

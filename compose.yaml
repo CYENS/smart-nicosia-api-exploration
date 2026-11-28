@@ -1,17 +1,29 @@
-# The hosted chatbot: the app behind Caddy (automatic HTTPS). See deploy/README.md.
-#   docker compose up -d --build
-# Reads .env: ANTHROPIC_API_KEY, CHATBOT_PASSWORD and DOMAIN.
+# The hosted twin: chatbot (with in-process collector & /admin) behind Caddy (automatic HTTPS).
+#   docker compose up -d
+# Reads .env: ANTHROPIC_API_KEY, CHATBOT_USERS (or CHATBOT_PASSWORD), CHATBOT_SESSION_SECRET, DOMAIN.
 name: nicosia
 
 services:
   chatbot:
+    image: ${CHATBOT_IMAGE:-ghcr.io/cyens/smart-nicosia-chatbot:latest}
     build:
       context: .
       dockerfile: deploy/chatbot.Dockerfile
+      args:
+        CHATBOT_COMMIT: ${CHATBOT_COMMIT:-}
     env_file: .env
+    environment:
+      CHATBOT_TRUST_PROXY: "1"
     volumes:
       - chatbot_cache:/app/data/chatbot_cache
-      - twin_memory:/app/data/memory  # the twin's memory (COLLECTOR_DB in the image)
+      - twin_memory:/app/data/memory  # smart_nicosia.duckdb + collector_controls.json
+    stop_grace_period: 35s
+    mem_limit: ${CHATBOT_MEM_LIMIT:-6g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     restart: unless-stopped
 
   caddy:
@@ -27,7 +39,14 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - chatbot
+      chatbot:
+        condition: service_healthy
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     restart: unless-stopped
 
 volumes:

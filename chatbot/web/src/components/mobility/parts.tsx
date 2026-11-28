@@ -4,7 +4,9 @@ import type { ReactNode } from "react"
 
 import { UsualLegend } from "@/components/mobility/stalled"
 import { Item, ItemGroup } from "@/components/ui/item"
-import { ROAD_BANDS, ROAD_COLORS } from "@/lib/mobility/map"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { COUNT_COLORS, ROAD_BANDS, ROAD_COLORS, setTrafficCountsMetric } from "@/lib/mobility/map"
+import { useMobility, type TrafficMetric } from "@/lib/mobility/store"
 import { useMapUi } from "@/lib/map/engine"
 import { useMobility } from "@/lib/mobility/store"
 import { useRovingList } from "@/lib/roving"
@@ -110,5 +112,36 @@ export function RoadLegend({ className }: { className?: string }) {
         <span>No reading in the last 30 minutes</span>
       </li>
     </ul>
+  )
+}
+
+export function TrafficCountsLegend({ className }: { className?: string }) {
+  const metric = useMobility((s) => s.counts.metric)
+  const base = useMapUi((s) => s.basemap)
+  const color = COUNT_COLORS[base === "day" ? "day" : "night"][metric]
+  return (
+    <div className={cn("flex flex-col gap-2", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ToggleGroup
+          variant="outline"
+          size="sm"
+          aria-label="Traffic count metric"
+          value={[metric]}
+          onValueChange={(v) => {
+            if (v[0]) setTrafficCountsMetric(v[0] as TrafficMetric)
+          }}
+        >
+          <ToggleGroupItem value="total">All</ToggleGroupItem>
+          <ToggleGroupItem value="vehicles">Vehicles</ToggleGroupItem>
+          <ToggleGroupItem value="people">People</ToggleGroupItem>
+        </ToggleGroup>
+        <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <span className="size-2 rounded-full border border-night opacity-95" style={{ background: color }} aria-hidden="true" />
+          <span className="size-3 rounded-full border border-night opacity-95" style={{ background: color }} aria-hidden="true" />
+          <span className="size-4 rounded-full border border-night opacity-95" style={{ background: color }} aria-hidden="true" />
+          <span>Day crossings</span>
+        </div>
+      </div>
+    </div>
   )
 }

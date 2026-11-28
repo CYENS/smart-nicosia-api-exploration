@@ -21,7 +21,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from chatbot.collectors import Collectors, TooSoon, UnknownJob
+from chatbot.collectors import BackfillBusy, Collectors, TooSoon, UnknownJob
 
 router = APIRouter()
 
@@ -159,3 +159,28 @@ def run_job_now(name: str, request: Request) -> JSONResponse:
     except TooSoon as e:
         raise HTTPException(429, str(e), headers={"Retry-After": str(e.seconds)}) from None
     return _report(c, request, 202)
+
+
+@router.post("/api/admin/collectors/backfill")
+def start_backfill(request: Request, body: Any = Body(None)) -> JSONResponse:
+    """Start a gentle history backfill in the background."""
+    guard_change(request)
+    c = collectors_of(request)
+    if not isinstance(body, dict):
+        raise HTTPException(400, "send backfill options as a JSON object")
+    try:
+        c.start_backfill(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    except BackfillBusy as e:
+        raise HTTPException(409, str(e)) from None
+    return _report(c, request, 202)
+
+
+@router.post("/api/admin/collectors/backfill/stop")
+def stop_backfill(request: Request) -> JSONResponse:
+    """Ask a running backfill to stop and save its progress."""
+    guard_change(request)
+    c = collectors_of(request)
+    c.stop_backfill()
+    return _report(c, request, 200)

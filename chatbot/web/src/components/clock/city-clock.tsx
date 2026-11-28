@@ -12,7 +12,7 @@ import { ClockTrack } from "@/components/clock/track"
 import { CLOCK_ID } from "@/components/shell/now-line"
 import { Button } from "@/components/ui/button"
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
@@ -37,6 +37,7 @@ function nothingRecorded(strip: ReturnType<typeof useClock.getState>["strip"]) {
 function MomentLabel() {
   const at = useClock((s) => s.at)
   const now = useClock((s) => s.now)
+  const forecast = useClock((s) => !!s.range?.geometry && s.range.end > s.now)
   const loading = useClock((s) => s.loading)
   const strip = useClock((s) => s.strip)
   const empty = at !== null && !loading && nothingRecorded(strip)
@@ -50,7 +51,7 @@ function MomentLabel() {
       ) : (
         <span className={cn("flex items-center gap-1 truncate text-[12px]", empty ? "text-signal" : "text-muted-foreground")}>
           <HistoryIcon className="size-3.5 shrink-0" aria-hidden="true" />
-          {empty ? "No record of this moment" : loading ? "Reading the twin's memory" : ago(at, now)}
+          {forecast ? "Forecast" : empty ? "No record of this moment" : loading ? "Reading the twin's memory" : ago(at, now)}
         </span>
       )}
       <span className={cn("truncate font-readout text-[17px] font-semibold", at !== null && "text-sodium")}>
@@ -158,18 +159,23 @@ function CompareMenu() {
 function MoreMenu() {
   const span = useClock((s) => s.span)
   const speed = useClock((s) => s.speed)
+  const geometry = useClock((s) => s.range?.geometry)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More clock settings" className="@[640px]:hidden" />}>
         <EllipsisIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuGroup>
+        {geometry ? (
+          <DropdownMenuItem onClick={() => { clearRange(); goLive(); focusClock("play") }}>
+            Close playback range
+          </DropdownMenuItem>
+        ) : <DropdownMenuGroup>
           <DropdownMenuLabel>The track shows</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={span} onValueChange={(v) => setSpan(v as Span)}>
             {SPANS.map((s) => <DropdownMenuRadioItem closeOnClick key={s.id} value={s.id}>{s.label === "6 h" ? "6 hours" : `A ${s.label.toLowerCase()}`}</DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+        </DropdownMenuGroup>}
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>Playback speed</DropdownMenuLabel>
@@ -276,7 +282,7 @@ export function CityClock() {
                 <TooltipContent>Playback speed</TooltipContent>
               </Tooltip>
             )}
-            <SpanToggle className="hidden @[640px]:flex" />
+            {!range?.geometry && <SpanToggle className="hidden @[640px]:flex" />}
             <CompareMenu />
             {/* On a desktop the now line keeps its Live button beside it; a phone's console stands in for the now line. */}
             {!g.desktop && <LiveButton />}

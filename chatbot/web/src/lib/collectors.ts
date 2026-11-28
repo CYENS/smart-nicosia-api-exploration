@@ -45,6 +45,73 @@ export type CollectorJob = JobSettings & {
   next_due: string | null
 }
 
+export type BackfillWhat = "traffic" | "speed" | "events" | "telemetry"
+
+export type BackfillTypeProgress = {
+  type: string
+  label: string
+  done: number
+  total: number
+  oldest: string | null
+}
+
+export type BackfillRequest = {
+  what: BackfillWhat[]
+  types?: string[]
+  since_days?: number
+  since?: string
+  max_requests: number
+  concurrency: 1 | 2
+  reset: boolean
+}
+
+export type BackfillReport = {
+  status: "idle" | "running" | "stopping" | "done" | "stopped" | "error"
+  started_at: string | null
+  finished_at: string | null
+  options: {
+    what: BackfillWhat[]
+    types: string[]
+    since_days: number | null
+    since: string
+    max_requests: number
+    concurrency: 1 | 2
+    reset: boolean
+  } | null
+  step: string | null
+  requests: number
+  max_requests: number
+  rows: Record<string, number>
+  devices_done: number
+  devices_pending: number
+  stopped_by_budget: boolean
+  errors: string[]
+  recent_log: string[]
+  elsewhere_now: boolean
+  last_run: {
+    status: string
+    started: string | null
+    seconds: number | null
+    requests: number | null
+    rows: number | null
+    message: string | null
+  } | null
+  progress: {
+    devices_done: number
+    devices_total: number
+    by_type: BackfillTypeProgress[]
+  }
+  defaults: {
+    since_days: number
+    what: BackfillWhat[]
+    types: string[]
+    max_requests: number
+    min_requests: number
+    max_requests_limit: number
+    concurrency: 1 | 2
+  }
+}
+
 export type CollectorsReport = {
   now: string
   collecting: boolean
@@ -72,6 +139,7 @@ export type CollectorsReport = {
   changed_at: string | null
   // configured: the server has an admin password; unlocked: this page sent the right one.
   admin: { configured: boolean; unlocked: boolean }
+  backfill: BackfillReport
 }
 
 // One job in depth: GET /api/admin/collectors/jobs/{name}/how (chatbot/collectors.py, how()).
@@ -250,13 +318,25 @@ export const resetJob = (name: string) =>
 export const runJobNow = (name: string) =>
   change(name, `/jobs/${encodeURIComponent(name)}/run`, { method: "POST" })
 
-// Keeps the report fresh while the page is visible: every 5 s, every 1.5 s while a job runs.
+export const startBackfill = (req: BackfillRequest) =>
+  change("backfill", "/backfill", { method: "POST", body: json(req) })
+
+export const stopBackfill = () =>
+  change("backfill_stop", "/backfill/stop", { method: "POST", body: json({}) })
+
+// Keeps the report fresh while the page is visible: every 5 s, every 1.5 s while a job or backfill runs.
 export function startPolling(): () => void {
   let timer: number | undefined
   const tick = async () => {
     if (document.visibilityState === "visible") await loadCollectors()
     const r = useCollectors.getState().report
-    const busy = !!r && (r.running !== null || r.queued.length > 0)
+    const busy = !!r && (
+      r.running !== null ||
+      r.queued.length > 0 ||
+      r.backfill.status === "running" ||
+      r.backfill.status === "stopping" ||
+      r.backfill.elsewhere_now
+    )
     timer = window.setTimeout(tick, busy ? 1500 : 5000)
   }
   const onVisible = () => { if (document.visibilityState === "visible") void loadCollectors() }

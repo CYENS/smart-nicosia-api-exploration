@@ -8,31 +8,32 @@ export const QUESTION_GROUPS: QuestionGroup[] = [
     title: "Live now",
     icon: Radio,
     questions: [
-      "Which street lights are on right now?",
+      "How busy is Nicosia today?",
       "Where can I park near Ledras Street?",
-      "Which bins are full? Show them in 3D",
-      "How are air quality and noise across the city?",
+      "Which bins are full?",
+      "How are air quality and noise right now?",
       "Is it a good afternoon for a walk?",
       "Which pharmacies are on duty tonight near Eleftheria Square?",
       "What events and places are open tonight in Nicosia?",
     ],
   },
   {
-    title: "Replays",
+    title: "Through the day",
     icon: Clock3,
     questions: [
-      "Replay the street lights over the last 24 hours as a time-lapse, with a chart of lit lamps",
-      "Show me where people walked the most yesterday",
-      "Draw a radial 24-hour clock of how parking occupancy changed since yesterday",
+      "Compare Ledras and CYENS today",
+      "How did the street lights behave last night?",
+      "Where did people walk the most yesterday?",
+      "How did parking change since yesterday?",
     ],
   },
   {
     title: "The 3D city",
     icon: Building2,
     questions: [
-      "Show the dangerous buildings in the old town in 3D",
-      "Which communities have the most dangerous buildings? Chart it and map it",
-      "How tall are the buildings around Eleftheria Square? Show the skyline in 3D",
+      "Show the dangerous buildings in the old town",
+      "Which areas have the most dangerous buildings?",
+      "How tall are the buildings around Eleftheria Square?",
       "Are there dangerous high-rise buildings in Strovolos?",
     ],
   },
@@ -48,6 +49,6 @@ export const QUESTION_GROUPS: QuestionGroup[] = [
   },
 ]
 
-// One question per group opens the empty conversation: the ones that land best in a demo.
-const STARTER_PICKS = [2, 0, 0, 3]
+// One question per group opens the empty conversation: simple everyday prompts with rich visual output.
+const STARTER_PICKS = [0, 0, 0, 3]
 export const STARTERS = QUESTION_GROUPS.map((g, i) => ({ icon: g.icon, group: g.title, question: g.questions[STARTER_PICKS[i]] }))

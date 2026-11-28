@@ -241,6 +241,21 @@ class Memory:
         return [TrafficRow(g, b.astimezone(self.tz), a, ln, o, d1, d2, tot)
                 for g, b, a, ln, o, d1, d2, tot in rows]
 
+    def traffic_by_line(self, start: dt.datetime, end: dt.datetime,
+                        analytics_ids: list[int]) -> list[tuple]:
+        """(analytics_id, line_name, object_type, dir1, dir2, total) summed over [start, end)."""
+        if not analytics_ids:
+            return []
+        with self.reading() as con:
+            return con.execute(
+                """SELECT analytics_id, line_name, object_type,
+                          sum(coalesce(dir1, 0)), sum(coalesce(dir2, 0)), sum(coalesce(total, 0))
+                   FROM traffic_counts
+                   WHERE granularity = 'day' AND list_contains(?, analytics_id)
+                     AND bucket_start >= ? AND bucket_start < ?
+                   GROUP BY 1, 2, 3""",
+                [list(analytics_ids), start, end]).fetchall()
+
     def speeds(self, start: dt.datetime, end: dt.datetime) -> list[tuple]:
         """City-wide average speed per hour: the mean of the 5-minute buckets where the
         collector stored them, else the hourly ones the chatbot recorded."""

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "solar-eclipse-2027-08-02",
+    "title": "Solar eclipse of 2 August 2027",
+    "date": "2027-08-02",
+    "description": "Solar eclipse umbra, penumbra, totality centreline and limits; partial in Cyprus; totality passes south of Cyprus. Includes an obscuration curve for Nicosia.",
+    "source": "Eclipse Predictions by Fred Espenak, NASA's GSFC (https://eclipse.gsfc.nasa.gov/SEbeselm/SEbeselm2001/SE2027Aug02Tbeselm.html)",
+    "sources": [
+      "nasa_eclipses"
+    ],
+    "precision": "Predicted shadow boundaries on the WGS84 ellipsoid, sampled every four minutes. Earth rotation and the lunar limb affect the estimates.",
+    "legend": {
+      "Penumbra (partial)": "#7870e4",
+      "Umbra (totality)": "#3b176f",
+      "Totality path": "#ff9345"
+    },
+    "series_title": "Solar obscuration in Nicosia, Cyprus",
+    "series_value_label": "Sun covered (%)"
+  },
+  {
+    "id": "solar-eclipse-2060-04-30",
+    "title": "Solar eclipse of 30 April 2060",
+    "date": "2060-04-30",
+    "description": "Solar eclipse umbra, penumbra, totality centreline and limits; totality crosses Cyprus, including Nicosia. Includes an obscuration curve for Nicosia.",
+    "source": "Eclipse Predictions by Fred Espenak, NASA's GSFC (https://eclipse.gsfc.nasa.gov/SEbeselm/SEbeselm2051/SE2060Apr30Tbeselm.html)",
+    "sources": [
+      "nasa_eclipses"
+    ],
+    "precision": "Predicted shadow boundaries on the WGS84 ellipsoid, sampled every four minutes. Earth rotation and the lunar limb affect the estimates.",
+    "legend": {
+      "Penumbra (partial)": "#7870e4",
+      "Umbra (totality)": "#3b176f",
+      "Totality path": "#ff9345"
+    },
+    "series_title": "Solar obscuration in Nicosia, Cyprus",
+    "series_value_label": "Sun covered (%)"
+  }
+]

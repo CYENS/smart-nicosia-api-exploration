@@ -23,13 +23,15 @@ import subprocess
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import duckdb
 
 from collector import controls, db, scheduler, sun
+from collector.backfill import DEFAULT_TYPES, WHAT, BackfillOptions, run_backfill
 from collector.catalog import COMMON_SETTINGS, GROUPS, JOB_INFO, SETTING_LABELS, UNRECORDED
 from collector.config import Config, load_config
 from collector.http import Client
@@ -52,9 +54,113 @@ RUN_NOW_EVERY_S = 60.0  # Run now, once a minute per job at most
 REPO_URL = "https://github.com/CYENS/smart-nicosia-api-exploration"
 TIME_COLUMNS = {table: col for table, col in STATUS_TABLES if col}
 
+BACKFILL_MIN_REQUESTS = 10
+BACKFILL_MAX_REQUESTS = 10_000
+BACKFILL_DEFAULT_REQUESTS = 500
+BACKFILL_EARLIEST = datetime(2022, 12, 1, tzinfo=timezone.utc)
+BACKFILL_ORDER = ("traffic", "speed", "events", "telemetry")
+TYPE_LABELS = {
+    "Parking": "Parking bays",
+    "Lighting": "Street lights",
+    "Wastebin": "Waste bins",
+    "smartsense": "Air stations",
+    "InfoPoints": "Info screens",
+    "Camera": "Traffic cameras",
+}
+
 
 class UnknownJob(KeyError):
     pass
+
+
+class BackfillBusy(Exception):
+    pass
+
+
+def parse_backfill_options(body: dict[str, Any], now: datetime, tz_name: str
+                           ) -> tuple[BackfillOptions, dict[str, Any]]:
+    """Validate backfill request options from /admin and return (BackfillOptions, summary)."""
+    raw_what = body.get("what")
+    if raw_what is None:
+        raw_what = ["traffic", "speed", "events"]
+    if not isinstance(raw_what, list) or not raw_what or not all(
+        isinstance(w, str) and w in WHAT for w in raw_what
+    ):
+        raise ValueError(f"what must be a non-empty list from {', '.join(WHAT)}")
+    what = tuple(w for w in BACKFILL_ORDER if w in raw_what)
+
+    raw_types = body.get("types")
+    if raw_types is None:
+        types = DEFAULT_TYPES
+    else:
+        if not isinstance(raw_types, list) or not all(
+            isinstance(t, str) and t in DEFAULT_TYPES for t in raw_types
+        ):
+            raise ValueError(f"types must be chosen from {', '.join(DEFAULT_TYPES)}")
+        if "telemetry" in what and not raw_types:
+            raise ValueError("pick at least one sensor type for telemetry backfill")
+        types = tuple(t for t in DEFAULT_TYPES if t in raw_types) if raw_types else DEFAULT_TYPES
+
+    raw_since = body.get("since")
+    if raw_since not in (None, ""):
+        if not isinstance(raw_since, str):
+            raise ValueError("since must be a YYYY-MM-DD date")
+        try:
+            d = date.fromisoformat(raw_since.strip())
+        except ValueError:
+            raise ValueError("since must be a valid YYYY-MM-DD date") from None
+        since_dt = datetime(d.year, d.month, d.day, tzinfo=ZoneInfo(tz_name)).astimezone(timezone.utc)
+        if since_dt >= now:
+            raise ValueError("start date must be in the past")
+        if since_dt < BACKFILL_EARLIEST:
+            raise ValueError("history starts in December 2022")
+        since_days: int | None = None
+        since_label = d.isoformat()
+    else:
+        days = body.get("since_days", 30)
+        if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 1500:
+            raise ValueError("since_days must be an integer between 1 and 1500")
+        since_dt = now - timedelta(days=days)
+        if since_dt < BACKFILL_EARLIEST:
+            raise ValueError("history starts in December 2022")
+        since_days = days
+        since_label = f"{days}d"
+
+    max_req = body.get("max_requests", BACKFILL_DEFAULT_REQUESTS)
+    if isinstance(max_req, bool) or not isinstance(max_req, int) or not (
+        BACKFILL_MIN_REQUESTS <= max_req <= BACKFILL_MAX_REQUESTS
+    ):
+        raise ValueError(
+            f"max_requests must be between {BACKFILL_MIN_REQUESTS} and {BACKFILL_MAX_REQUESTS}"
+        )
+
+    conc = body.get("concurrency", 1)
+    if isinstance(conc, bool) or conc not in (1, 2):
+        raise ValueError("concurrency must be 1 or 2")
+
+    reset = body.get("reset", False)
+    if not isinstance(reset, bool):
+        raise ValueError("reset must be true or false")
+
+    opts = BackfillOptions(
+        since=since_dt,
+        until=now,
+        what=what,
+        types=types,
+        max_requests=max_req,
+        concurrency=conc,
+        reset=reset,
+    )
+    summary = {
+        "what": list(what),
+        "types": list(types),
+        "since_days": since_days,
+        "since": since_label,
+        "max_requests": max_req,
+        "concurrency": conc,
+        "reset": reset,
+    }
+    return opts, summary
 
 
 class TooSoon(Exception):
@@ -154,6 +260,10 @@ class Collectors:
         self.last_pass: dict = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._bf_lock = threading.Lock()
+        self._bf_thread: threading.Thread | None = None
+        self._bf_stop: threading.Event | None = None
+        self._bf_state: dict[str, Any] | None = None
 
     # -- state -------------------------------------------------------------------------------
 
@@ -189,12 +299,19 @@ class Collectors:
             self._thread = threading.Thread(target=self._run, name="twin-collector", daemon=True)
             self._thread.start()
 
-    def stop(self, timeout: float = 5.0) -> None:
+    def stop(self, timeout: float = 20.0) -> None:
         self._stop.set()
+        with self._bf_lock:
+            bf_stop = self._bf_stop
+            bf_thread = self._bf_thread
+        if bf_stop is not None:
+            bf_stop.set()
         with self._cv:
             self._cv.notify_all()
         if self._thread is not None:
             self._thread.join(timeout)
+        if bf_thread is not None:
+            bf_thread.join(min(timeout, 15.0))
 
     def _run(self) -> None:
         next_pass = time.monotonic()
@@ -329,6 +446,142 @@ class Collectors:
         if name not in JOBS or name not in self.base.jobs:
             raise UnknownJob(name)
 
+    # -- history backfill --------------------------------------------------------------------
+
+    def start_backfill(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start a gentle history backfill on a background thread under the backfill file lock."""
+        now = db.utcnow()
+        cfg = self.config()
+        opts, summary = parse_backfill_options(body, now, cfg.timezone)
+        with self._bf_lock:
+            if self._bf_thread is not None and self._bf_thread.is_alive():
+                raise BackfillBusy("A backfill is already running.")
+            lock = scheduler.FileLock(scheduler.lock_path(self.base, "backfill"))
+            if not lock.acquire():
+                raise BackfillBusy("Another backfill is already running on this database.")
+            stop = threading.Event()
+            self._bf_stop = stop
+            state: dict[str, Any] = {
+                "status": "running",
+                "started_at": _iso(now),
+                "finished_at": None,
+                "options": summary,
+                "step": opts.what[0],
+                "requests": 0,
+                "max_requests": opts.max_requests,
+                "rows": {},
+                "devices_done": 0,
+                "devices_pending": 0,
+                "stopped_by_budget": False,
+                "errors": [],
+                "recent_log": [],
+            }
+            self._bf_state = state
+
+            def on_progress(p: dict[str, Any]) -> None:
+                with self._bf_lock:
+                    state["step"] = p.get("step")
+                    state["requests"] = p.get("requests", state["requests"])
+                    state["rows"] = p.get("rows", state["rows"])
+                    state["devices_done"] = p.get("devices_done", state["devices_done"])
+                    state["devices_pending"] = p.get("devices_pending", state["devices_pending"])
+                    msg = (p.get("message") or "").strip()
+                    if msg and (not state["recent_log"] or state["recent_log"][-1] != msg):
+                        state["recent_log"] = [*state["recent_log"][-5:], msg]
+
+            def worker() -> None:
+                try:
+                    report = run_backfill(
+                        cfg, opts, client=self._client, stop=stop, on_progress=on_progress,
+                        log_fn=lambda m: log.info("backfill: %s", m),
+                    )
+                    with self._bf_lock:
+                        state["finished_at"] = _iso(db.utcnow())
+                        state["requests"] = report.requests
+                        state["rows"] = dict(report.rows)
+                        state["devices_done"] = report.devices_done
+                        state["devices_pending"] = report.devices_pending
+                        state["stopped_by_budget"] = report.stopped_by_budget
+                        state["errors"] = list(report.errors[:8])
+                        if report.stopped:
+                            state["status"] = "stopped"
+                        elif report.errors and not sum(report.rows.values()):
+                            state["status"] = "error"
+                        else:
+                            state["status"] = "done"
+                except Exception as e:  # noqa: BLE001
+                    log.exception("backfill failed")
+                    with self._bf_lock:
+                        state["finished_at"] = _iso(db.utcnow())
+                        state["status"] = "error"
+                        state["errors"] = [f"{type(e).__name__}: {e}"]
+                finally:
+                    lock.release()
+
+            t = threading.Thread(target=worker, name="twin-backfill", daemon=True)
+            self._bf_thread = t
+            t.start()
+            return dict(state)
+
+    def stop_backfill(self) -> bool:
+        """Ask the running backfill thread to stop and save its progress."""
+        with self._bf_lock:
+            if self._bf_thread is not None and self._bf_thread.is_alive() and self._bf_stop:
+                self._bf_stop.set()
+                if self._bf_state is not None and self._bf_state["status"] == "running":
+                    self._bf_state["status"] = "stopping"
+                return True
+        return False
+
+    def _backfill_report(
+        self, last_run: dict[str, Any] | None, progress: dict[str, Any]
+    ) -> dict[str, Any]:
+        with self._bf_lock:
+            alive = self._bf_thread is not None and self._bf_thread.is_alive()
+            state = dict(self._bf_state) if self._bf_state is not None else {
+                "status": "idle",
+                "started_at": None,
+                "finished_at": None,
+                "options": None,
+                "step": None,
+                "requests": 0,
+                "max_requests": 0,
+                "rows": {},
+                "devices_done": 0,
+                "devices_pending": 0,
+                "stopped_by_budget": False,
+                "errors": [],
+                "recent_log": [],
+            }
+            if state.get("rows") is not None:
+                state["rows"] = dict(state["rows"])
+            if state.get("errors") is not None:
+                state["errors"] = list(state["errors"])
+            if state.get("recent_log") is not None:
+                state["recent_log"] = list(state["recent_log"])
+        elsewhere = False
+        if not alive:
+            lock = scheduler.FileLock(scheduler.lock_path(self.base, "backfill"))
+            if not lock.acquire():
+                elsewhere = True
+            else:
+                lock.release()
+        return {
+            **state,
+            "elsewhere_now": elsewhere,
+            "last_run": last_run,
+            "progress": progress,
+            "defaults": {
+                "since_days": 30,
+                "what": ["traffic", "speed", "events"],
+                "types": list(DEFAULT_TYPES),
+                "max_requests": BACKFILL_DEFAULT_REQUESTS,
+                "min_requests": BACKFILL_MIN_REQUESTS,
+                "max_requests_limit": BACKFILL_MAX_REQUESTS,
+                "concurrency": 1,
+            },
+        }
+
     # -- one job in depth ("How it's collected") ---------------------------------------------
 
     def how(self, name: str, now: datetime | None = None) -> dict:
@@ -434,6 +687,8 @@ class Collectors:
         counts: dict[str, int] = {}
         errors: list[dict] = []
         newest_run = None
+        bf_last: dict[str, Any] | None = None
+        bf_progress: dict[str, Any] = {"devices_done": 0, "devices_total": 0, "by_type": []}
         try:
             store["size_mb"] = round(self.memory.path.stat().st_size / 1e6, 1)
             with self.memory.reading(timeout=2.0) as con:
@@ -456,10 +711,46 @@ class Collectors:
                         "_last_ok": last_ok, "_started": started,
                     }
                     per_job_24h[name] = int(req or 0)
-                    newest_run = max(filter(None, (newest_run, started)), default=None)
+                    if name != "backfill":
+                        newest_run = max(filter(None, (newest_run, started)), default=None)
                 counts = dict(con.execute(
                     "SELECT type, count(*) FROM devices WHERE in_inventory GROUP BY type"
                 ).fetchall())
+                if "backfill" in last:
+                    b = last["backfill"]
+                    bf_last = {k: b[k] for k in (
+                        "status", "started", "seconds", "requests", "rows", "message"
+                    )}
+                try:
+                    prog_rows = con.execute(
+                        """SELECT d.type, count(DISTINCT bp.device) FILTER (WHERE bp.done),
+                                  min(bp.oldest_ms)
+                           FROM backfill_progress bp JOIN devices d ON d.name = bp.device
+                           GROUP BY d.type"""
+                    ).fetchall()
+                except duckdb.CatalogException:
+                    prog_rows = []
+                prog_by_type = {t: (int(done or 0), old) for t, done, old in prog_rows}
+                by_type = []
+                for dt in DEFAULT_TYPES:
+                    total = counts.get(dt, 0)
+                    done, old_ms = prog_by_type.get(dt, (0, None))
+                    oldest = (
+                        _iso(datetime.fromtimestamp(old_ms / 1000, tz=timezone.utc))
+                        if old_ms is not None else None
+                    )
+                    by_type.append({
+                        "type": dt,
+                        "label": TYPE_LABELS.get(dt, dt),
+                        "done": done,
+                        "total": total,
+                        "oldest": oldest,
+                    })
+                bf_progress = {
+                    "devices_done": sum(x["done"] for x in by_type),
+                    "devices_total": sum(x["total"] for x in by_type),
+                    "by_type": by_type,
+                }
                 errors = [
                     {"at": _iso(ts), "job": job, "kind": kind, "message": msg,
                      "title": JOB_INFO[job].title if job in JOB_INFO else job}
@@ -551,6 +842,7 @@ class Collectors:
             "recent_errors": errors,
             "cadences": list(controls.CADENCES),
             "changed_at": page.changed_at,
+            "backfill": self._backfill_report(bf_last, bf_progress),
         }
 
 

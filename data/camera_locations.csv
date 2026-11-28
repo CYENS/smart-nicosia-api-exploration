@@ -38,3 +38,5 @@ analytics_id,name,stream_name,status,line_names,lat,lon,note
 117,Stasikratous (Mnasiadou crosspoint),Stasikratous (Mnasiadou crosspoint),started,Stasikratous (Mnasiadou crosspoint),35.166099,33.360401,intersection Stasikratous x Mnasiadou (shared OSM node). high
 118,Trikoupi Cam11,Trikoupi Cam11,started,Trikoupi (cam 11 from OXI),35.169666,33.364507,Trikoupi at OXI market junction ('from OXI'). medium
 119,Trikoupi Cam17,Trikoupi Cam17,started,Trikoupi (cam17 from car park),35.174000,33.364150,Trikoupi next to public car park (OSM) in the northern block. low
+121,Archiepiskopou Makariou 2_LPR_Outbound,Archiepiskopou Makariou 2_LPR_Outbound,started,A. Makariou Outbound,,,
+128,Pily Pafou inbound,Pily Pafou inbound,stopped,Pily Pafou,,,

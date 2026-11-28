@@ -6,6 +6,7 @@ import {
 import { marked } from "marked"
 import { createElement, memo, useEffect, useMemo, useRef, useState } from "react"
 
+import { ImagePreviews } from "@/components/chat/attachments"
 import { SubjectChip } from "@/components/chat/composer"
 import { Trace, seconds } from "@/components/chat/trace"
 import { WallsMark } from "@/components/walls-mark"
@@ -321,6 +322,7 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
   const editButton = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const open = editing && editable
+  const images = turn.images ?? []
 
   useEffect(() => {
     if (open) {
@@ -338,7 +340,7 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
     setEditing(false)
   }
   const submit = () => {
-    if (!draft.trim()) return
+    if (!draft.trim() && !images.length) return
     setEditing(false)
     void edit(turn, draft)
     focusComposer()
@@ -349,6 +351,11 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
       <Message align="end">
         <form className="w-full" onSubmit={(e) => { e.preventDefault(); submit() }}>
           <InputGroup className="rounded-xl bg-night/70 dark:bg-night/70">
+            {images.length > 0 && (
+              <InputGroupAddon align="block-start">
+                <ImagePreviews images={images} />
+              </InputGroupAddon>
+            )}
             <InputGroupTextarea
               ref={area}
               value={draft}
@@ -366,7 +373,7 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
                 <Kbd>Enter</Kbd> asks, <Kbd>Esc</Kbd> cancels
               </InputGroupText>
               <InputGroupButton variant="ghost" size="sm" className="ml-auto" onClick={cancel}>Cancel</InputGroupButton>
-              <InputGroupButton type="submit" variant="default" size="sm" disabled={!draft.trim()}>Ask</InputGroupButton>
+              <InputGroupButton type="submit" variant="default" size="sm" disabled={!draft.trim() && !images.length}>Ask</InputGroupButton>
             </InputGroupAddon>
           </InputGroup>
         </form>
@@ -378,9 +385,12 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
     <Message align="end">
       <MessageContent>
         {turn.subject && <div className="flex justify-end"><SubjectChip subject={turn.subject} /></div>}
-        <Bubble variant="secondary" align="end">
-          <BubbleContent className="text-[14.5px] whitespace-pre-wrap">{turn.question}</BubbleContent>
-        </Bubble>
+        {images.length > 0 && <ImagePreviews images={images} />}
+        {turn.question && (
+          <Bubble variant="secondary" align="end">
+            <BubbleContent className="text-[14.5px] whitespace-pre-wrap">{turn.question}</BubbleContent>
+          </Bubble>
+        )}
         {editable && (
           <MessageFooter className="-mr-1.5 px-0">
             <ActionButton

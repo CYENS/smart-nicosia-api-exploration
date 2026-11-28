@@ -21,8 +21,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import anthropic
+from anthropic.types import ImageBlockParam
 
 from chatbot import history
+from chatbot.chat_images import check_conversation_images
 from chatbot.city import CityData
 from chatbot.dls import DLS
 from chatbot.energy import Grid
@@ -129,7 +131,10 @@ def city_clock(value: object) -> str | None:
             return None
 
     at = wall(value.get("at"))
-    parts = [f"viewing {at} (the map, the strip and the inspector show this moment)" if at else "live"]
+    if at and value.get("forecast") is True:
+        parts = [f"viewing a geometry forecast at {at}"]
+    else:
+        parts = [f"viewing {at} (the map, the strip and the inspector show this moment)" if at else "live"]
     rng = value.get("range")
     if isinstance(rng, list) and len(rng) == 2 and (a := wall(rng[0])) and (b := wall(rng[1])):
         parts.append(f"{'playing' if value.get('playing') else 'paused on'} the range {a} to {b}")
@@ -225,6 +230,7 @@ class Agent:
         # Living sky (aircraft, ISS visible passes) and CyNAP PWD ITS sites + bus archive.
         self.sky = SkyService(settings, memory=memory, mobility=self.mobility)
         self.entities.sky = self.sky
+        self.iss = self.sky.iss
         self.tools = TOOL_DEFS + ([WEB_SEARCH] if settings.web_search else [])
         self.conversations: dict[str, Conversation] = {}
 
@@ -244,23 +250,26 @@ class Agent:
         return conv
 
     async def run_turn(self, conv: Conversation, text: str, context: dict | None,
-                       emit: Emit, replace: int | None = None) -> None:
+                       emit: Emit, replace: int | None = None, images: list[ImageBlockParam] | None = None) -> None:
         """One question and its answer. `replace` (a turn number) asks it in place of that turn
         and every turn after it (Retry, Edit). A turn that is cancelled (Stop) or fails comes out
         of the history whole, so the next one starts from the last finished turn."""
+        if images:
+            end = conv.turns[replace] if replace is not None and 0 <= replace < len(conv.turns) else len(conv.messages)
+            check_conversation_images(conv.messages[:end], images)
         if replace is not None:
             conv.rewind(replace)
         turn = len(conv.turns)
         conv.turns.append(len(conv.messages))
         emit({"type": "turn", "index": turn})
         try:
-            await self._turn(conv, text, context, emit)
+            await self._turn(conv, text, context, emit, images or [])
         except BaseException:  # CancelledError included: that is Stop
             conv.rewind(turn)
             raise
 
     async def _turn(self, conv: Conversation, text: str, context: dict | None,
-                    emit: Emit) -> None:
+                    emit: Emit, images: list[ImageBlockParam]) -> None:
         loop = asyncio.get_running_loop()
 
         def emit_threadsafe(event: dict) -> None:
@@ -275,9 +284,10 @@ class Agent:
                                terrain=self.terrain,
                                scenarios=self.scenarios, lidar=self.lidar,
                                streets=self.streets, tonight=self.tonight, sky=self.sky,
-                               fabric=self.fabric)
+                               iss=self.iss, fabric=self.fabric)
+        question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
-            {"type": "text", "text": format_context(context, self.city.now()) + text}]})
+            {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})
 
         json_retries = 0
         offered: list[str] = []  # actions the tools asked the page to offer (share_location...)

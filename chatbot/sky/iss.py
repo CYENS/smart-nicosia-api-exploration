@@ -626,3 +626,18 @@ class ISSTracker:
             "upcoming": upcoming[:6],
             "recent": recent,
         }
+    def ground_track(self, start: datetime, end: datetime, step: timedelta) -> tuple[TLE, list[dict]]:
+        """Propagate the same cached elements as visible-pass predictions."""
+        tle = self.tle()
+        if abs(start - tle.epoch) > timedelta(days=7) or abs(end - tle.epoch) > timedelta(days=7):
+            raise ValueError("the orbital elements are more than seven days from the requested track")
+        propagator = _SGP4(tle)
+        positions = []
+        at = start
+        while True:
+            teme, _ = propagator.propagate(at)
+            lat, lon, _ = _ecef_to_geodetic(_teme_to_ecef(teme, _gmst(_julian_day(at))))
+            positions.append({"at": at.isoformat(), "coordinates": [round(lon, 5), round(lat, 5)]})
+            if at == end:
+                return tle, positions
+            at = min(at + step, end)

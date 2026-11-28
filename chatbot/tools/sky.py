@@ -3,12 +3,14 @@ cameras and urban loop detectors)."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from chatbot.geo import haversine_m
+from chatbot.geodata import save_geometry
 from chatbot.moments import OutOfRange, parse_at
 from chatbot.sky.aircraft import COVERAGE_NOTE
 from chatbot.sky.entities import AC_COLOR, AC_GROUND_COLOR
+from chatbot.sky.iss import TLE_URL
 from chatbot.sky.its import CCTV_COLOR, DETECTOR_CYCLE_COLOR, DETECTOR_VEH_COLOR
 from chatbot.store import point
 from chatbot.tools.base import NEAR, ToolContext, ToolError, ToolSet, obj, resolve_point
@@ -40,10 +42,47 @@ def _sky(ctx: ToolContext):
                  "description": "Past local ISO moment (e.g. 2026-11-27T19:00) for recorded aircraft and ISS."},
           "days": {"type": "integer", "minimum": 1, "maximum": 7,
                    "description": "Days ahead to look for visible ISS passes (default 4)."},
+          "ground_track_minutes": {"type": "integer", "minimum": 1, "maximum": 180,
+                                   "description": "Ground track duration from now, in minutes, returned as a geometry layer."},
       }))
 def h_get_sky(ctx: ToolContext, a: dict) -> dict:
-    sky = _sky(ctx)
     what = a.get("what") or "all"
+    minutes = a.get("ground_track_minutes")
+    sky = getattr(ctx, "sky", None)
+    iss_tracker = (sky.iss if sky is not None else None) or getattr(ctx, "iss", None)
+    if minutes is not None:
+        if iss_tracker is None:
+            raise ToolError("The ISS orbit service is unavailable.")
+        if a.get("at"):
+            raise ToolError("ground_track_minutes is a forecast from now. Omit at to draw it.")
+        start = ctx.city.now().replace(microsecond=0)
+        end = start + timedelta(minutes=minutes)
+        try:
+            tle, samples = iss_tracker.ground_track(start, end, timedelta(seconds=60))
+        except (ToolError, WebError, OSError, ValueError) as error:
+            raise ToolError(f"ISS ground track unavailable: {error}. Try again when fresh CelesTrak elements are available.") from None
+        positions = [s["coordinates"] for s in samples]
+        path = {"type": "Feature", "geometry": {"type": "LineString", "coordinates": positions},
+                "properties": {"name": "Predicted ISS ground track", "color": "#38bdf8"}}
+        marker = {"type": "Feature", "geometry": {"type": "Point", "coordinates": positions[0]},
+                  "properties": {"name": "Predicted ISS position", "label": "ISS", "color": "#ffae45"},
+                  "when": {"samples": samples}}
+        source = f"CelesTrak ISS two-line elements, epoch {tle.epoch.isoformat()} ({TLE_URL})"
+        result = save_geometry(ctx, {"type": "FeatureCollection", "features": [path, marker]},
+                               title="ISS ground track", source=source,
+                               precision="SGP4 forecast at one-minute intervals. Position uncertainty grows with element age.",
+                               playback={"start": start.isoformat(), "end": end.isoformat(), "step_seconds": 60})
+        return {**result, "tle_epoch": tle.epoch.isoformat(), "sample_count": len(samples)}
+    if what == "iss" and sky is None and iss_tracker is not None:
+        at = None
+        if a.get("at"):
+            try:
+                at = parse_at(a["at"], ctx.city.now())
+            except OutOfRange as e:
+                raise ToolError(str(e)) from None
+        iss = iss_tracker.summary(at=at, look_ahead_days=int(a.get("days") or 4))
+        return {"iss": iss, "_summary": "ISS position and visible passes"}
+    sky = _sky(ctx)
     at = None
     if a.get("at"):
         try:

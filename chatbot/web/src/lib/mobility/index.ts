@@ -7,7 +7,7 @@ import { BusFrontIcon, GaugeIcon } from "lucide-react"
 import "@/components/mobility/sections"
 import { MobilityPanel } from "@/components/mobility/workspace"
 import { KINDS } from "@/lib/entities"
-import { enterMobilityView, leaveMobilityView, setBusesOn, setRoadsOn, startMobilityMap } from "@/lib/mobility/map"
+import { enterMobilityView, leaveMobilityView, setBusesOn, setRoadsOn, setTrafficCountsOn, startMobilityMap } from "@/lib/mobility/map"
 import { useMobility } from "@/lib/mobility/store"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
 import { registerWorkspace } from "@/lib/registries/workspaces"
@@ -28,12 +28,14 @@ registerSearchProvider({
   heading: "Commands",
   order: 21,
   search: (q) => {
-    const { buses, roads } = useMobility.getState()
+    const { buses, roads, counts } = useMobility.getState()
     const items: (SearchItem & { words: string })[] = [
       { key: "cmd:buses", icon: BusFrontIcon, group: "Commands", title: buses.on ? "Hide the buses" : "Show the buses",
         detail: "Live, gliding along their routes", run: () => setBusesOn(!buses.on), words: "bus buses transit live map" },
       { key: "cmd:roads", icon: GaugeIcon, group: "Commands", title: roads.on ? "Hide road speeds" : "Show road speeds",
         detail: "Main roads against their free flow", run: () => setRoadsOn(!roads.on), words: "traffic congestion speed roads" },
+      { key: "cmd:traffic-counts", icon: GaugeIcon, group: "Commands", title: counts.on ? "Hide traffic counts" : "Show traffic counts",
+        detail: "Smart Nicosia cameras counting vehicles and people", run: () => setTrafficCountsOn(!counts.on), words: "traffic cameras counts pedestrians cars footfall" },
     ]
     return q ? items.filter((c) => matches(q, c.title, c.detail, c.words)) : []
   },

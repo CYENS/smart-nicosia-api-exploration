@@ -1,10 +1,11 @@
 import { ArrowUpIcon, SearchIcon, SquareIcon, XIcon } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 
+import { AttachImagesButton, ImagePreviews } from "@/components/chat/attachments"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { send, stop, useChat, useComposer } from "@/lib/chat"
+import { attachImages, clearComposerDraft, removeImage, send, stop, useChat, useComposer } from "@/lib/chat"
 import { kindMeta, type EntityRef } from "@/lib/entities"
 import { openSearch, useLayout } from "@/lib/layout"
 
@@ -37,7 +38,10 @@ export function Composer() {
   const busy = useChat((s) => s.busy)
   const subject = useComposer((s) => s.subject)
   const focusAt = useComposer((s) => s.focusAt)
-  const [text, setText] = useState("")
+  const text = useComposer((s) => s.text)
+  const images = useComposer((s) => s.images)
+  const reading = useComposer((s) => s.readingImages)
+  const imageError = useComposer((s) => s.imageError)
   const ref = useRef<HTMLTextAreaElement>(null)
 
   // "/" anywhere outside a field jumps to the composer.
@@ -60,24 +64,39 @@ export function Composer() {
   }, [focusAt])
 
   const submit = () => {
-    if (busy || !text.trim()) return
-    send(text, { subject })
-    setText("")
-    useComposer.setState({ subject: null })
+    if (busy || reading || (!text.trim() && !images.length)) return
+    void send(text, { subject, images })
+    clearComposerDraft()
   }
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); submit() }}>
+    <form
+      onSubmit={(e) => { e.preventDefault(); submit() }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault() }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        void attachImages(Array.from(e.dataTransfer.files))
+      }}
+    >
       <InputGroup className="rounded-xl bg-night/70 dark:bg-night/70">
-        {subject && (
-          <InputGroupAddon align="block-start" className="pt-2.5 pb-0">
-            <SubjectChip subject={subject} onRemove={() => { useComposer.setState({ subject: null }); ref.current?.focus() }} />
+        {(subject || images.length > 0 || reading || imageError) && (
+          <InputGroupAddon align="block-start" className="min-w-0 flex-col items-start gap-1.5 pt-2.5 pb-0">
+            {subject && <SubjectChip subject={subject} onRemove={() => { useComposer.setState({ subject: null }); ref.current?.focus() }} />}
+            {images.length > 0 && <ImagePreviews images={images} onRemove={(id) => { removeImage(id); ref.current?.focus() }} />}
+            {reading && <span role="status" className="text-xs">Reading images</span>}
+            {imageError && <p role="alert" className="text-xs text-signal">{imageError}</p>}
           </InputGroupAddon>
         )}
         <InputGroupTextarea
           ref={ref}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => useComposer.setState({ text: e.target.value })}
+          onPaste={(e) => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            void attachImages(Array.from(e.clipboardData.files))
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
             if (e.key === "Backspace" && !text && subject) useComposer.setState({ subject: null })
@@ -88,16 +107,19 @@ export function Composer() {
           className="max-h-40 min-h-12 px-3.5 pt-3 text-[15px]"
         />
         <InputGroupAddon align="block-end" className="justify-between pb-2">
-          <InputGroupButton
-            variant="ghost"
-            size="xs"
-            className="text-muted-foreground"
-            onClick={() => openSearch()}
-          >
-            <SearchIcon />
-            Search
-            <Kbd className="max-md:hidden">{MOD_KEY} K</Kbd>
-          </InputGroupButton>
+          <div className="flex items-center gap-1">
+            <AttachImagesButton onPick={(files) => void attachImages(files)} disabled={busy || reading} />
+            <InputGroupButton
+              variant="ghost"
+              size="xs"
+              className="text-muted-foreground"
+              onClick={() => openSearch()}
+            >
+              <SearchIcon />
+              Search
+              <Kbd className="max-md:hidden">{MOD_KEY} K</Kbd>
+            </InputGroupButton>
+          </div>
           {busy ? (
             // While it answers, Send becomes Stop; the keyboard stays in the field to ask again.
             <Tooltip>
@@ -122,7 +144,7 @@ export function Composer() {
               variant="default"
               size="icon-sm"
               className="rounded-lg"
-              disabled={!text.trim()}
+              disabled={reading || (!text.trim() && !images.length)}
               aria-label="Send"
             >
               <ArrowUpIcon />

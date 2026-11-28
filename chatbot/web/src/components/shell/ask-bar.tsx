@@ -2,15 +2,16 @@
    the assistant and opens the conversation; Ctrl K searches; once there is a conversation, a
    button brings it back. "/" anywhere outside a field puts the keyboard here. */
 import { ArrowUpIcon, MessageSquareTextIcon, SearchIcon } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 
+import { AttachImagesButton } from "@/components/chat/attachments"
 import { MOD_KEY } from "@/components/chat/composer"
 import { Kbd } from "@/components/ui/kbd"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WallsMark } from "@/components/walls-mark"
-import { send, useChat } from "@/lib/chat"
+import { attachImages, clearComposerDraft, send, useChat, useComposer } from "@/lib/chat"
 import { useGeometry } from "@/lib/geometry"
 import { GAP, PHONE_GAP, PHONE_ROW, ROW_H, STRIP_H, openSearch, setChatOpen, useLayout } from "@/lib/layout"
 
@@ -19,7 +20,10 @@ export function AskBar() {
   const turns = useChat((s) => s.turns.length)
   const busy = useChat((s) => s.busy)
   const g = useGeometry()
-  const [text, setText] = useState("")
+  const text = useComposer((s) => s.text)
+  const subject = useComposer((s) => s.subject)
+  const images = useComposer((s) => s.images)
+  const reading = useComposer((s) => s.readingImages)
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -37,12 +41,20 @@ export function AskBar() {
 
   if (open) return null
 
-  const submit = () => {
-    if (busy || !text.trim()) return
-    void send(text)
-    setText("")
+  const revealConversation = () => {
     // The conversation opens; on a phone it takes over from the Layers sheet.
     useLayout.setState(g.desktop ? { chatOpen: true } : { chatOpen: true, layersOpen: false })
+  }
+  const pickImages = (files: File[]) => {
+    if (busy || reading) return
+    revealConversation()
+    void attachImages(files)
+  }
+  const submit = () => {
+    if (busy || reading || (!text.trim() && !images.length)) return
+    void send(text, { images, subject })
+    clearComposerDraft()
+    revealConversation()
   }
 
   const place = g.desktop
@@ -56,6 +68,12 @@ export function AskBar() {
       className="absolute z-20"
       style={place}
       onSubmit={(e) => { e.preventDefault(); submit() }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault() }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        pickImages(Array.from(e.dataTransfer.files))
+      }}
     >
       <InputGroup className="panel-float h-full rounded-xl bg-console dark:bg-console has-[[data-slot=input-group-control]:focus-visible]:ring-3">
         <InputGroupAddon align="inline-start" className="pl-3">
@@ -64,15 +82,21 @@ export function AskBar() {
         <InputGroupInput
           ref={input}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => useComposer.setState({ text: e.target.value })}
+          onPaste={(e) => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            pickImages(Array.from(e.clipboardData.files))
+          }}
           placeholder="Ask about Nicosia"
           aria-label="Ask about Nicosia"
           enterKeyHint="send"
           className="text-[15px] placeholder:text-muted-foreground"
         />
         <InputGroupAddon align="inline-end" className="gap-1 pr-1.5">
-          {text.trim() ? (
-            <InputGroupButton type="submit" variant="default" size="icon-sm" className="rounded-lg" disabled={busy} aria-label={busy ? "Working" : "Ask"}>
+          <AttachImagesButton onPick={pickImages} disabled={busy || reading} />
+          {text.trim() || images.length ? (
+            <InputGroupButton type="submit" variant="default" size="icon-sm" className="rounded-lg" disabled={busy || reading} aria-label={busy ? "Working" : "Ask"}>
               {busy ? <Spinner /> : <ArrowUpIcon />}
             </InputGroupButton>
           ) : (
