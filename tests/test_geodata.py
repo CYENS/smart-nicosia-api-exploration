@@ -297,7 +297,7 @@ def test_agent_chat_to_layer_endpoint(tmp_path, monkeypatch):
                 assert len(samples) == 91 and "frames" not in result
                 assert abs((datetime.fromisoformat(samples[-1]["at"]) - datetime.fromisoformat(samples[0]["at"])).total_seconds()) == 5400
                 assert any(abs(a["coordinates"][0] - b["coordinates"][0]) > 180 for a, b in zip(samples, samples[1:]))
-                assert "CelesTrak" in result["meta"]["geometry_details"]["source"]
+                assert "CelesTrak ISS two-line elements, epoch 2026-11-27T09:29:" in result["meta"]["geometry_details"]["source"]
             if tool == "draw_geometry":
                 answer = "".join(e["text"] for e in events if e["type"] == "text")
                 assert answer.startswith("Totality misses Cyprus.")

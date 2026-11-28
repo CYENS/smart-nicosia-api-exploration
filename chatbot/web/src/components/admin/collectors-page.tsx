@@ -7,7 +7,7 @@
    it's collected" (how-sheet.tsx). Changes need the admin password: without it the page reads
    but can't change anything. The data and the changes go through lib/collectors.ts. */
 import { ArrowLeftIcon, ArrowRightIcon, CircleAlertIcon, CircleCheckIcon, HistoryIcon, LockIcon, LockOpenIcon, TriangleAlertIcon } from "lucide-react"
-import { Fragment, useEffect, useState, type FormEvent } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { BackfillDialog, BackfillStatusCard } from "@/components/admin/backfill-panel"
@@ -27,12 +27,13 @@ import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   ago, clockTime, loadCollectors, lockChanges, number, setCollecting, setRecording, startPolling,
-  unlockChanges, useCollectors, type BackfillReport, type CollectorsReport,
+  useCollectors, type BackfillReport, type CollectorsReport,
 } from "@/lib/collectors"
 
 // Changes need the admin password. Locked: a button to enter it (kept for this tab only).

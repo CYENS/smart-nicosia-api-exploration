@@ -170,5 +170,3 @@ def h_geodesic_buffer(ctx: ToolContext, a: dict) -> dict:
                            precision="Computed radius. The boundary is approximate and depends on the centre location.",
                            sources=sources)
     return {**result, "center": center, "center_name": name, "radius_m": radius}
-
-

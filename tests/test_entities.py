@@ -140,7 +140,7 @@ def test_a_counting_camera_has_its_last_24_hours_of_people(city, api, monkeypatc
     monkeypatch.setattr(city, "traffic_cameras", lambda: [
         {"name": "Ledras Square", "analytics_id": 102, "lat": 35.1703, "lon": 33.36105,
          "device_name": None, "status": "started", "location_source": "manual",
-         "lines": json.dumps([{"id": 0, "name": "Ledras Start", "direction": 0, "types": [0],
+         "lines": json.dumps([{"id": 0, "name": "Ledras Start", "direction": 0, "count_type": 1, "types": [0],
                                "color": "#586CF5", "x1": 0.82, "y1": 0.24, "x2": 0.54, "y2": 0.12,
                                "w": 3200, "h": 1800}])}])
     days = {"2026-10-18": {"20:00": 300, "08:00": 999}, "2026-10-19": {"12:00": 450}}
@@ -151,7 +151,7 @@ def test_a_counting_camera_has_its_last_24_hours_of_people(city, api, monkeypatc
         if not n:
             return {"data": {"group_by": {}}}
         return {"data": {"group_by": {start.strftime("%d-%m-%Y"): {
-            "102": {"Ledras Square": {"0": {"1": n, "2": 0, "total": n}}}}}}}
+            "102": {"Ledras Start": {"0": {"1": n, "2": 0, "total": n}}}}}}}
 
     api.on("getTrafficReports", reports)
     ents = Entities(city)

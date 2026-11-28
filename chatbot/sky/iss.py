@@ -626,6 +626,7 @@ class ISSTracker:
             "upcoming": upcoming[:6],
             "recent": recent,
         }
+
     def ground_track(self, start: datetime, end: datetime, step: timedelta) -> tuple[TLE, list[dict]]:
         """Propagate the same cached elements as visible-pass predictions."""
         tle = self.tle()

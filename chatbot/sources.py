@@ -333,13 +333,6 @@ SOURCES: tuple[Source, ...] = (
         refresh="Read again once a day, with a saved copy when a register can't be read",
         credit="Registers: ΕΟΑ"),
     Source(
-        "celestrak_iss", "International Space Station orbit", "CelesTrak",
-        "CelesTrak, from US Space Force Two-Line Elements",
-        "Orbital elements for ISS visible passes and predicted ground tracks",
-        "Weather", url="https://celestrak.org/NORAD/elements/",
-        refresh="Elements cached for 12 hours. Predictions computed locally.",
-        credit="ISS orbit: CelesTrak"),
-    Source(
         "nasa_eclipses", "NASA solar eclipse predictions", "NASA GSFC",
         "Fred Espenak, NASA's Goddard Space Flight Center",
         "Published Besselian elements underlying the sampled solar eclipse paths and shadows in the geodata catalog",
@@ -443,10 +436,10 @@ SOURCES: tuple[Source, ...] = (
     Source(
         "celestrak_iss", "International Space Station orbit (CelesTrak)", "CelesTrak",
         "CelesTrak, from US Space Force Two-Line Elements",
-        "ISS orbital elements used to compute upcoming visible twilight passes over Nicosia",
+        "ISS orbital elements used to compute visible twilight passes over Nicosia and forecast ground tracks",
         "Sky",
         url="https://celestrak.org/NORAD/elements/",
-        refresh="TLE cached for 12 hours; passes computed locally",
+        refresh="Orbital elements cached for 12 hours. Predictions computed locally.",
         credit="ISS orbit: CelesTrak"),
     Source(
         "cynap_its", "PWD CCTV & traffic detector sites (CyNAP)", "CyNAP ITS sites",

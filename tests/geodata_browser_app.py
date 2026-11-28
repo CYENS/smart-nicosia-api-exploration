@@ -79,8 +79,8 @@ def fixture_app(cache_dir, web_root=None):
     city = SimpleNamespace(now=lambda: NOW)
     places = SimpleNamespace(ready=False, geocode=lambda text: [CENTER] if text == CENTER["name"] else [])
     agent = Agent(Settings(web_search=False), city, places, None, client=FixtureModel())
-    agent.iss = ISSTracker(lambda _: (FIXTURES / "iss_tle.txt").read_text(encoding="utf-8"),
-                          cache_dir=cache_dir, now=city.now)
+    agent.iss = agent.sky.iss = ISSTracker(
+        lambda _: (FIXTURES / "iss_tle.txt").read_text(encoding="utf-8"), cache_dir=cache_dir, now=city.now)
     app = FastAPI()
     app.state.agent = agent
     app.include_router(chat.router)
