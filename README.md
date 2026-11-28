@@ -136,6 +136,12 @@ The collectors have an admin page at `/admin`: what each job records and from wh
 collected (from the code itself), and its controls. Changing anything there needs
 `CHATBOT_ADMIN_PASSWORD`; without it the page is read only.
 
+Open **Collection history** at `/admin?view=history` to browse past polling jobs and backfills
+that write to the database. Filter by collector or outcome, then open a run to see its API
+endpoints, request timing, retry outcomes, entries returned and rows added by table. Entries
+include repeated results from the API. Rows added count new records in the job's primary tables
+after deduplication. Older runs show the summaries already stored in the database.
+
 To host it (Docker and Caddy on a free Oracle Cloud VM, with HTTPS and a shared password set by
 `CHATBOT_PASSWORD`), see [deploy/README.md](deploy/README.md).
 

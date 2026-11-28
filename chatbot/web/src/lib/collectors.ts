@@ -15,6 +15,42 @@ export type JobRun = {
   errors_24h: number
 }
 
+export type RunOutcome = "ok" | "partial" | "error"
+
+export type CollectionRun = {
+  id: number
+  job: string
+  started: string | null
+  finished: string | null
+  status: RunOutcome
+  seconds: number | null
+  requests: number | null
+  rows: number | null
+  errors: number | null
+  message: string | null
+  entries: number | null
+  added: number | null
+}
+
+export type CollectionCall = {
+  endpoint: string
+  params: Record<string, string>
+  started: string
+  duration_ms: number
+  outcomes: string[]
+  entries: number | null
+}
+
+type HistoryPage = { runs: CollectionRun[]; next_before: number | null }
+
+export type CollectionDetails = {
+  additions: Record<string, number>
+  endpoints: Record<string, number>
+  calls: CollectionCall[]
+  total_calls: number
+  next_offset: number | null
+}
+
 export type JobSource = {
   id: string; name: string; short?: string; publisher?: string; gives?: string; url?: string | null
   licence?: string | null; licence_url?: string | null
@@ -180,6 +216,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const call = (path: string, init?: RequestInit) => request<CollectorsReport>(path, init)
 
 export const loadHow = (name: string) => request<HowItsCollected>(`/jobs/${encodeURIComponent(name)}/how`)
+
+export function loadCollectionHistory(job: string, status: RunOutcome | "", before: number | null, signal: AbortSignal) {
+  const query = new URLSearchParams()
+  if (job) query.set("job", job)
+  if (status) query.set("status", status)
+  if (before !== null) query.set("before", String(before))
+  return request<HistoryPage>(`/history?${query}`, { signal })
+}
+
+export function loadCollectionDetails(id: number, offset: number, signal: AbortSignal) {
+  return request<CollectionDetails>(`/history/${id}?offset=${offset}`, { signal })
+}
 
 // Unlock changes for this tab: keeps the password only if the server takes it.
 export async function unlockChanges(password: string): Promise<boolean> {

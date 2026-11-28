@@ -6,7 +6,7 @@ import gzip
 import json
 from datetime import timedelta
 
-from collector import archive, db
+from collector import archive, db, history
 from collector.backfill import BackfillOptions, run_backfill
 from conftest import load, sample, utc
 
@@ -89,3 +89,9 @@ def test_archive_only_leaves_the_database_alone_and_loads_later(cfg, client, api
     assert api.count("getTrafficReports") == asked  # loading asks nothing
     assert report.rows == {"traffic_line_hours": 3, "traffic_counts": 3}
     assert [r[0] for r in stored(cfg)] == ["12:00", "13:00", "14:00"]
+    with db.session(cfg.db_path, read_only=True) as con:
+        run, = history.list_runs(con, job="backfill", status=None, before=None, limit=1)["runs"]
+        assert (run["requests"], run["entries"], run["rows"], run["added"]) == (0, 0, 3, 3)
+        detail = history.run_details(con, run["id"], offset=0, limit=1)
+        assert detail["calls"] == []
+        assert detail["additions"] == {"traffic_counts": 3}

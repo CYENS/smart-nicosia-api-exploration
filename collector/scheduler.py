@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from collector import controls, db, sun
+from collector import controls, db, history, sun
 from collector.config import Config
 from collector.http import ApiError, Client
 from collector.jobs import JOBS, KNOWN_COUNTS, Context, Fetched, Job
@@ -135,40 +135,49 @@ def run_job(cfg: Config, job: Job, client: Client, now: datetime) -> RunSummary:
     status = "error"
     rows = 0
     message = ""
-    try:
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            plan = job.prepare(con, ctx)
-        fetched = job.fetch(client, plan, ctx)
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            stored = job.store(con, fetched, ctx)
-            db.add_coverage(con, job.coverage(fetched, ctx))
-        rows, message = stored.rows, stored.message
-        status = "partial" if fetched.errors else "ok"
-        if fetched.errors:
-            message += f"; {len(fetched.errors)} request(s) failed: {fetched.errors[0]}"
-    except ApiError as e:
-        fetched.errors.append(e)
-        message = str(e)
-    except Exception as e:  # keep the pass going; the error is recorded and shown in status
-        log.exception("job %s failed", job.name)
-        message = f"{type(e).__name__}: {e}"
+    def record(con, additions):
+        history.record_run(
+            con, job=job.name, started=now, finished=db.utcnow(), status=status,
+            requests=client.stats.requests - before, rows=rows,
+            errors=max(len(fetched.errors), int(status == "error")),
+            message=message, calls=calls, additions=additions,
+        )
+        for e in fetched.errors[:50]:
+            db.record_error(con, job.name, e.endpoint, e.params, e.kind, e.message)
+        if status == "error" and not fetched.errors:
+            db.record_error(con, job.name, "", None, "internal", message)
+
+    with client.capture_calls() as calls:
+        try:
+            with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
+                plan = job.prepare(con, ctx)
+            fetched = job.fetch(client, plan, ctx)
+            with (
+                db.session(cfg.db_path, timezone_name=cfg.timezone) as con,
+                db.transaction(con),
+                db.track_additions() as additions,
+            ):
+                stored = job.store(con, fetched, ctx)
+                db.add_coverage(con, job.coverage(fetched, ctx))
+                rows, message = stored.rows, stored.message
+                status = "partial" if fetched.errors else "ok"
+                if fetched.errors:
+                    message += f"; {len(fetched.errors)} request(s) failed: {fetched.errors[0]}"
+                record(con, additions)
+        except ApiError as e:
+            fetched.errors.append(e)
+            status, rows, message = "error", 0, str(e)
+        except Exception as e:  # keep the pass going; the error is recorded and shown in status
+            log.exception("job %s failed", job.name)
+            status, rows, message = "error", 0, f"{type(e).__name__}: {e}"
+        if status == "error":
+            try:
+                with db.session(cfg.db_path, timezone_name=cfg.timezone) as con, db.transaction(con):
+                    record(con, {})
+            except Exception:
+                log.exception("could not record the run of %s", job.name)
     requests = client.stats.requests - before
     seconds = time.monotonic() - started
-    try:
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            con.execute(
-                """INSERT INTO job_runs (job, started_at, finished_at, status, requests,
-                                         rows_written, errors, message)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                [job.name, now, db.utcnow(), status, requests, rows, len(fetched.errors),
-                 message[:2000]],
-            )
-            for e in fetched.errors[:50]:
-                db.record_error(con, job.name, e.endpoint, e.params, e.kind, e.message)
-            if status == "error" and not fetched.errors:
-                db.record_error(con, job.name, "", None, "internal", message)
-    except Exception:
-        log.exception("could not record the run of %s", job.name)
     level = logging.INFO if status == "ok" else logging.WARNING
     log.log(level, "%-14s %-7s %4d req %6d rows %5.1fs  %s", job.name, status, requests, rows,
             seconds, message)

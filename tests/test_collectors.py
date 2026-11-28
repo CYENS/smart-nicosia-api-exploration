@@ -4,7 +4,8 @@ and the declarations on the job classes, checked against what each job really do
 
 import inspect
 import json
-from dataclasses import fields
+import urllib.error
+from dataclasses import fields, replace
 from types import SimpleNamespace
 
 import pytest
@@ -14,16 +15,18 @@ from starlette.datastructures import Headers
 from collector import controls, db, scheduler
 from collector.catalog import COMMON_SETTINGS, JOB_INFO, SETTING_LABELS, UNRECORDED
 from collector.config import DEFAULT_JOBS, Config
-from collector.jobs import JOBS, Job
+from collector.http import Client
+from collector.jobs import JOBS, Fetched, Job
 from chatbot.collectors import REPO_URL, Collectors, TooSoon, UnknownJob
 from chatbot.memory import Memory
 from chatbot.routes import collectors as routes
 from chatbot.sources import SOURCES
+from conftest import load
 from test_jobs import NOW, city  # noqa: F401 - the fake city API fixture
 
 PASSWORD = "a long admin password"
 ADMIN = {"X-Admin-Password": PASSWORD}
-BOOKKEEPING = {"job_runs", "api_errors", "coverage", "watermarks"}
+BOOKKEEPING = {"job_runs", "job_run_details", "api_errors", "coverage", "watermarks"}
 # Written only when a reading changes a device's state; one fixture snapshot often doesn't.
 MAY_STAY_UNCHANGED = {"state_changes"}
 
@@ -54,6 +57,87 @@ def fingerprints(cfg) -> dict[str, tuple]:
         ).fetchall()]
         return {t: con.execute(f'SELECT count(*), coalesce(sum(hash(x)), 0) FROM "{t}" x')
                 .fetchone() for t in tables if t not in BOOKKEEPING}
+
+
+def test_history_shows_legacy_summaries_and_pages_new_runs(cfg, client, api):
+    req = request(make(cfg, client))
+    assert json.loads(routes.collection_history(req).body) == {"runs": [], "next_before": None}
+
+    with db.session(cfg.db_path) as con:
+        con.execute("INSERT INTO job_runs (job, started_at, status, requests, rows_written) "
+                    "VALUES ('devices', ?, 'ok', 1, 12)", [NOW])
+        con.execute("DROP TABLE job_run_details")  # schema from an older collector
+    legacy, = json.loads(routes.collection_history(req).body)["runs"]
+    assert (legacy["rows"], legacy["added"], legacy["entries"]) == (12, None, None)
+
+    api.on("getTenantDevices", load("devices_2026-10-19.json")[:3])
+    for _ in range(2):
+        scheduler.run_job(cfg, JOBS["devices"], client, NOW)
+
+    page = json.loads(routes.collection_history(req, job="devices", status="ok", limit=1).body)
+    newest, = page["runs"]
+    assert (newest["entries"], newest["added"], newest["requests"]) == (3, 0, 1)
+    assert page["next_before"] == newest["id"]
+    page = json.loads(routes.collection_history(req, before=page["next_before"]).body)
+    assert [(r["entries"], r["added"]) for r in page["runs"]] == [(3, 3), (None, None)]
+    detail = json.loads(routes.collection_details(req, newest["id"]).body)
+    assert detail["additions"] == {"devices": 0}
+    assert detail["endpoints"] == {"getTenantDevices": 1}
+    assert detail["calls"][0]["params"] == {"entityType": "TENANT"}
+    assert detail["calls"][0]["entries"] == 3
+    with pytest.raises(HTTPException) as exc:
+        routes.collection_details(req, legacy["id"])
+    assert exc.value.status_code == 404
+
+
+def test_history_pages_threaded_requests_and_preserves_attempt_outcomes(cfg, api):
+    cfg = replace(cfg, concurrency=2)
+    client = Client(cfg, fetch=api.fetch, sleep=lambda _: None)
+    with db.session(cfg.db_path) as con:
+        con.execute("INSERT INTO devices (name, type, in_inventory) VALUES "
+                    "('first', 'Parking', true), ('second', 'Parking', true)")
+    first_attempt = True
+
+    def latest(params):
+        nonlocal first_attempt
+        if params["entityName"] == "second":
+            return "<html>Down</html>"
+        if first_attempt:
+            first_attempt = False
+            return urllib.error.HTTPError("https://example.test/", 503, "Unavailable", {}, None)
+        return [{"key": "status", "timestamp": "1000", "value": "1"}]
+
+    api.on("getLatestTelemetry", latest)
+    scheduler.run_job(cfg, JOBS["parking"], client, NOW)
+    req = request(make(cfg, client))
+    run, = json.loads(routes.collection_history(req, status="partial").body)["runs"]
+    assert (run["requests"], run["entries"], run["added"], run["errors"]) == (3, 1, 1, 1)
+    first = json.loads(routes.collection_details(req, run["id"], limit=1).body)
+    second = json.loads(routes.collection_details(req, run["id"], offset=first["next_offset"]).body)
+    calls = {c["params"]["entityName"]: c for c in first["calls"] + second["calls"]}
+    assert calls["first"]["outcomes"] == ["HTTP 503", "OK"]
+    assert calls["second"]["outcomes"] == ["Invalid JSON"]
+    assert second["next_offset"] is None
+
+
+def test_failed_store_rolls_back_data_but_keeps_the_call(cfg, client, api):
+    class FailedStore(Job):
+        name = "failed_store"
+
+        def fetch(self, client, plan, ctx):
+            return Fetched(client.get_json("getLatestTelemetry"))
+
+        def store(self, con, fetched, ctx):
+            db.insert_telemetry(con, [("test", "status", 1000, "1")], "latest")
+            raise ValueError("write interrupted")
+
+    api.on("getLatestTelemetry", [{"timestamp": "1000", "key": "status", "value": "1"}])
+    scheduler.run_job(cfg, FailedStore(), client, NOW)
+    req = request(make(cfg, client))
+    run, = json.loads(routes.collection_history(req, status="error").body)["runs"]
+    assert (run["entries"], run["added"], run["errors"]) == (1, 0, 1)
+    with db.session(cfg.db_path, read_only=True) as con:
+        assert con.execute("SELECT count(*) FROM telemetry").fetchone() == (0,)
 
 
 # -- the catalogue and the declarations ---------------------------------------------------------

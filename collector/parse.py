@@ -16,6 +16,34 @@ from collector.interpret import to_number
 ALL_CAMERAS = 0  # analytics_id used for city-wide traffic totals
 
 
+def count_json_entries(endpoint: str, payload: object) -> int | None:
+    """Count feed records before filtering or deduplication. Unknown shapes have no count."""
+    if isinstance(payload, list):
+        return len(payload)
+    if not isinstance(payload, dict):
+        return None
+    if endpoint == "object_types":
+        return len(payload)
+    if endpoint == "analytics":
+        feeds = payload.get("analytics")
+        return len(feeds) if isinstance(feeds, list) else None
+    if endpoint != "getTrafficReports" or not isinstance(payload.get("data"), dict):
+        return None
+    groups = payload["data"].get("group_by")
+    if isinstance(groups, list):
+        buckets = [group.get("data") if isinstance(group, dict) else None for group in groups]
+    elif isinstance(groups, dict):
+        buckets = [groups]
+        # Daily and per-hour stream reports group counts by day, camera and line.
+        for _ in range(3):
+            if not all(isinstance(bucket, dict) for bucket in buckets):
+                return None
+            buckets = [value for bucket in buckets for value in bucket.values()]
+    else:
+        return None
+    return sum(map(len, buckets)) if all(isinstance(bucket, dict) for bucket in buckets) else None
+
+
 def _float(value) -> float | None:
     return to_number(value)
 
@@ -266,6 +294,14 @@ def _parse_iso(text: str | None) -> datetime | None:
     # .NET writes 7 fractional digits; Python accepts at most 6.
     text = re.sub(r"\.(\d{6})\d+", r".\1", text)
     return datetime.fromisoformat(text)
+
+
+def count_nap_entries(xml_text: str) -> int | None:
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    return sum(el.tag.rsplit("}", 1)[-1] == "predefinedLocationReference" for el in root.iter())
 
 
 def parse_nap(xml_text: str) -> list[TravelTimeRow]:

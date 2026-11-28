@@ -178,6 +178,7 @@ class DevicesJob(Job):
                     type = excluded.type, lat = excluded.lat, lon = excluded.lon,
                     label = excluded.label, in_inventory = true,
                     inventory_seen = excluded.inventory_seen""",
+            inserts_into="devices", upsert=True,
         )
         con.execute(
             "UPDATE devices SET in_inventory = coalesce(inventory_seen = make_timestamptz(?), false)",
@@ -231,6 +232,7 @@ class AttributesJob(Job):
             attr_rows,
             """INSERT OR REPLACE INTO attributes
                SELECT device, key, make_timestamptz(ms * 1000), value FROM __SRC__""",
+            inserts_into="attributes", upsert=True,
         )
         now_us = int(ctx.now.timestamp() * 1_000_000)
         db.bulk(
@@ -419,6 +421,7 @@ def store_events(con, events: list[tuple[int, str | None, str]]) -> int:
         events,
         """INSERT OR IGNORE INTO events
            SELECT make_timestamptz(ms * 1000), device, message FROM __SRC__""",
+        inserts_into="events",
     )
 
 
@@ -466,6 +469,7 @@ class AlarmsJob(Job):
                     status = excluded.status, severity = excluded.severity,
                     end_ts = excluded.end_ts, ack_ts = excluded.ack_ts,
                     clear_ts = excluded.clear_ts, last_seen = excluded.last_seen""",
+            inserts_into="alarms", upsert=True,
         )
         capped = [s for s, p in fetched.data.items() if len(p) >= ctx.cfg.alarm_limit]
         msg = f"{len(alarms)} alarms seen"
@@ -495,7 +499,8 @@ class TravelTimesJob(Job):
     settings = ("nap_url",)
 
     def fetch(self, client, plan, ctx):
-        return Fetched(client.get_text(ctx.cfg.nap_url, "PredefinedLocationDataPublication"))
+        return Fetched(client.get_text(ctx.cfg.nap_url, "PredefinedLocationDataPublication",
+                                       count_entries=parse.count_nap_entries))
 
     def store(self, con, fetched, ctx):
         rows = parse.parse_nap(fetched.data)
@@ -517,6 +522,7 @@ def store_travel_times(con, rows: list[parse.TravelTimeRow]) -> int:
                   travel_time_s, speed_kmh,
                   CASE WHEN published IS NULL THEN NULL ELSE make_timestamptz(published) END
            FROM __SRC__""",
+        inserts_into="travel_times",
     )
 
 
@@ -579,6 +585,7 @@ def store_traffic(con, rows: list[parse.TrafficRow], now: datetime) -> int:
             SELECT granularity, make_timestamptz(bucket), analytics_id, line_name, object_type,
                    dir1, dir2, total, make_timestamptz({now_us})
             FROM __SRC__""",
+        inserts_into="traffic_counts", upsert=True,
     )
 
 
@@ -720,6 +727,7 @@ def store_speeds(con, rows: list[parse.SpeedRow], granularity: str, line_type: s
                    CASE WHEN sample IS NULL THEN NULL ELSE make_timestamptz(sample) END,
                    label, value, make_timestamptz({now_us})
             FROM __SRC__""",
+        inserts_into="speeds", upsert=True,
     )
 
 
@@ -833,6 +841,7 @@ class CamerasMapJob(Job):
             con, {"id": "INTEGER", "label": "VARCHAR"},
             [(int(k), v) for k, v in (d["object_types"] or {}).items()],
             "INSERT OR REPLACE INTO object_types SELECT id, label FROM __SRC__",
+            inserts_into="object_types", upsert=True,
         )
         feeds = parse.parse_analytics(d["analytics"])
         csv_path = ctx.cfg.camera_csv
@@ -850,6 +859,7 @@ class CamerasMapJob(Job):
             [tuple(r[c] for c in cols) for r in rows],
             f"""INSERT OR REPLACE INTO traffic_cameras
                 SELECT *, make_timestamptz({now_us}) FROM __SRC__""",
+            inserts_into="traffic_cameras", upsert=True,
         )
         matched = sum(r["location_source"] == "device" for r in rows)
         manual = sum(r["location_source"] == "manual" for r in rows)

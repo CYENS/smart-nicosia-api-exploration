@@ -6,10 +6,11 @@
    each row says where its data comes from in one "From ..." link, and Read more opens "How
    it's collected" (how-sheet.tsx). Changes need the admin password: without it the page reads
    but can't change anything. The data and the changes go through lib/collectors.ts. */
-import { ArrowLeftIcon, ArrowRightIcon, CircleAlertIcon, CircleCheckIcon, LockIcon, LockOpenIcon, TriangleAlertIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, CircleAlertIcon, CircleCheckIcon, HistoryIcon, LockIcon, LockOpenIcon, TriangleAlertIcon } from "lucide-react"
 import { Fragment, useEffect, useState } from "react"
 import { toast } from "sonner"
 
+import { CollectionHistory, COLLECTION_HISTORY_URL } from "@/components/admin/collection-history"
 import { HowSheet } from "@/components/admin/how-sheet"
 import { Dot, JobRow, type Tone } from "@/components/admin/job-row"
 import { SourceLink } from "@/components/admin/source-link"
@@ -19,7 +20,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field"
@@ -323,20 +324,25 @@ function Failed({ message }: { message: string | null }) {
 
 export function CollectorsPage() {
   const { report, status, error } = useCollectors()
+  const showHistory = new URLSearchParams(location.search).get("view") === "history"
 
   useEffect(() => {
-    document.title = "Collectors, Nicosia digital twin"
+    document.title = showHistory ? "Collection history, Nicosia digital twin" : "Collectors, Nicosia digital twin"
+    if (showHistory) {
+      void loadCollectors()
+      return
+    }
     return startPolling()
-  }, [])
+  }, [showHistory])
 
   return (
     <TooltipProvider delay={250}>
       <div className="h-full overflow-y-auto bg-night">
         <a
-          href="#jobs"
+          href={showHistory ? "#collection-history-heading" : "#jobs"}
           className="sr-only rounded-md bg-card px-3 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
         >
-          Skip to the jobs
+          {showHistory ? "Skip to collection history" : "Skip to the jobs"}
         </a>
         <header className="mx-auto flex max-w-5xl flex-col items-start gap-1 px-4 pt-5 sm:px-6">
           <Button variant="ghost" size="sm" nativeButton={false} render={<a href="/" />} className="-ml-2.5 text-muted-foreground">
@@ -347,23 +353,40 @@ export function CollectorsPage() {
             <h1 className="text-2xl font-semibold tracking-tight">Collectors</h1>
             {report && <AdminLock r={report} />}
           </div>
-          <p className="max-w-2xl text-sm text-muted-foreground">
-            What the twin keeps in its memory, and how often. Changes apply within seconds.
-          </p>
+          {!showHistory && (
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              What the twin keeps in its memory, and how often. Changes apply within seconds.
+            </p>
+          )}
+          <nav aria-label="Collectors" className="mt-3 flex flex-wrap gap-2">
+            <a href="/admin" aria-current={showHistory ? undefined : "page"}
+              className={buttonVariants({ variant: showHistory ? "ghost" : "secondary", size: "sm" })}>
+              Overview
+            </a>
+            <a href={COLLECTION_HISTORY_URL} aria-current={showHistory ? "page" : undefined}
+              className={buttonVariants({ variant: showHistory ? "secondary" : "ghost", size: "sm" })}>
+              <HistoryIcon aria-hidden="true" />
+              Collection history
+            </a>
+          </nav>
         </header>
         <main className="mx-auto flex max-w-5xl flex-col gap-8 px-4 pt-5 pb-16 sm:px-6">
-          {status === "loading" && !report && <Loading />}
-          {status === "error" && !report && <Failed message={error} />}
-          {report && (
+          {showHistory ? <CollectionHistory jobs={report?.jobs ?? []} /> : (
             <>
-              <div className="grid gap-3 md:grid-cols-3">
-                <CollectionCard r={report} />
-                <BudgetCard r={report} />
-                <MemoryCard r={report} />
-              </div>
-              <Jobs r={report} />
-              <Unrecorded r={report} />
-              <RecentErrors r={report} />
+              {status === "loading" && !report && <Loading />}
+              {status === "error" && !report && <Failed message={error} />}
+              {report && (
+                <>
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <CollectionCard r={report} />
+                    <BudgetCard r={report} />
+                    <MemoryCard r={report} />
+                  </div>
+                  <Jobs r={report} />
+                  <Unrecorded r={report} />
+                  <RecentErrors r={report} />
+                </>
+              )}
             </>
           )}
         </main>

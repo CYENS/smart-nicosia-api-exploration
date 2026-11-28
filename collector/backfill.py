@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from collector import archive, db, interpret, parse
+from collector import archive, db, history, interpret, parse
 from collector.config import Config
 from collector.http import ApiError, Client
 from collector.jobs import (
@@ -85,37 +85,47 @@ def run_backfill(cfg: Config, opts: BackfillOptions, *, client: Client | None = 
                               request_delay_s=opts.delay_s)
     report = BackfillReport()
     started = db.utcnow()
+    before = client.stats.requests
 
     def budget_left() -> int:
-        return opts.max_requests - client.stats.requests
+        return opts.max_requests - (client.stats.requests - before)
 
-    try:
-        for what in opts.what:
+    failure = None
+    with client.capture_calls() as calls, db.track_additions() as additions:
+        try:
+            for what in opts.what:
+                if budget_left() <= 0:
+                    break
+                log_fn(f"== {what}")
+                {"events": _events, "speed": _speed, "traffic": _traffic,
+                 "telemetry": _telemetry, "traffic_lines": _traffic_lines,
+                 }[what](cfg, opts, client, report, budget_left, log_fn)
+        except BaseException as e:
+            failure = f"{type(e).__name__}: {e}".rstrip(": ")
+            raise
+        finally:
+            report.requests = client.stats.requests - before
             if budget_left() <= 0:
                 report.stopped_by_budget = True
-                break
-            log_fn(f"== {what}")
-            {"events": _events, "speed": _speed, "traffic": _traffic,
-             "telemetry": _telemetry, "traffic_lines": _traffic_lines,
-             }[what](cfg, opts, client, report, budget_left, log_fn)
-    finally:
-        report.requests = client.stats.requests
-        if budget_left() <= 0:
-            report.stopped_by_budget = True
-        if opts.archive_only:  # the database is left alone
-            return report  # noqa: B012 - nothing to record where nothing was written
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            con.execute(
-                """INSERT INTO job_runs (job, started_at, finished_at, status, requests,
-                                         rows_written, errors, message)
-                   VALUES ('backfill', ?, ?, ?, ?, ?, ?, ?)""",
-                [started, db.utcnow(), "partial" if report.errors else "ok", report.requests,
-                 sum(report.rows.values()), len(report.errors),
-                 f"rows {report.rows}; devices done {report.devices_done}, "
-                 f"pending {report.devices_pending}"[:2000]],
-            )
-            for e in report.errors[:50]:
-                db.record_error(con, "backfill", "", None, "backfill", e)
+            if not opts.archive_only:
+                errors = ([failure] if failure else []) + report.errors
+                status = "error" if failure else ("partial" if errors or report.stopped_by_budget
+                                                  else "ok")
+                message = (f"Rows by table: {report.rows}. Devices done: {report.devices_done}. "
+                           f"Devices pending: {report.devices_pending}.")
+                if report.stopped_by_budget:
+                    message += " Stopped at the request limit."
+                if errors:
+                    message += f" {errors[0]}"
+                with db.session(cfg.db_path, timezone_name=cfg.timezone) as con, db.transaction(con):
+                    history.record_run(
+                        con, job="backfill", started=started, finished=db.utcnow(), status=status,
+                        requests=report.requests,
+                        rows=sum(n for table, n in report.rows.items() if table != "traffic_line_hours"),
+                        errors=len(errors), message=message, calls=calls, additions=additions,
+                    )
+                    for e in errors[:50]:
+                        db.record_error(con, "backfill", "", None, "backfill", e)
     return report
 
 

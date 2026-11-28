@@ -14,13 +14,16 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 import smart_nicosia_api as sn
 from smart_nicosia_api import IncoresoftError
 
 from collector.config import Config
+from collector.parse import count_json_entries
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +45,24 @@ class RequestStats:
     requests: int = 0  # every HTTP attempt, including retries
     nokia_requests: int = 0
     errors: list[ApiError] = field(default_factory=list)
+
+
+@dataclass
+class ApiCall:
+    endpoint: str
+    params: dict[str, str]
+    started: str
+    duration_ms: int = 0
+    outcomes: list[str] = field(default_factory=list)
+    entries: int | None = None
+
+
+# Only query arguments used by the collector's public feeds. Never capture arbitrary
+# arguments, the full URL, headers, response data or raw exception messages.
+LOG_PARAMS = frozenset({
+    "entityType", "keys", "startTs", "endTs", "limit", "state", "va_ids",
+    "group_by", "line_type", "start_date", "end_date",
+})
 
 
 class Client:
@@ -66,6 +87,36 @@ class Client:
         self._lock = threading.Lock()
         self._next_slot = 0.0
         self.stats = RequestStats()
+        self._calls: list[ApiCall] | None = None
+
+    @contextmanager
+    def capture_calls(self) -> Iterator[list[ApiCall]]:
+        """Collect calls for one run, including requests from its worker threads."""
+        calls: list[ApiCall] = []
+        self._calls = calls
+        try:
+            yield calls
+        finally:
+            self._calls = None
+
+    @contextmanager
+    def _capture_call(self, endpoint: str, params: dict) -> Iterator[ApiCall | None]:
+        calls = self._calls
+        if calls is None:
+            yield None
+            return
+        args = {k: v for k, v in params.items() if k in LOG_PARAMS}
+        if params.get("entityType") == "DEVICE" and "entityName" in params:
+            args["entityName"] = params["entityName"]
+        call = ApiCall(endpoint, sn.normalize_params(args),
+                       datetime.now(timezone.utc).isoformat(timespec="milliseconds"))
+        start = self._clock()
+        with self._lock:
+            calls.append(call)
+        try:
+            yield call
+        finally:
+            call.duration_ms = round((self._clock() - start) * 1000)
 
     def _default_fetch(self, url: str, accept: str, timeout: float) -> str:
         return sn.fetch(url, accept, timeout, self.cfg.insecure, self.cfg.cafile)
@@ -79,7 +130,8 @@ class Client:
         if start > now:
             self._sleep(start - now)
 
-    def _get(self, url: str, endpoint: str, params: dict, accept: str, nokia: bool) -> str:
+    def _get(self, url: str, endpoint: str, params: dict, accept: str, nokia: bool,
+             call: ApiCall | None) -> str:
         attempt = 0
         while True:
             self._wait_turn()
@@ -88,13 +140,25 @@ class Client:
                 if nokia:
                     self.stats.nokia_requests += 1
             try:
-                return self._fetch(url, accept, self.timeout_s)
+                body = self._fetch(url, accept, self.timeout_s)
             except urllib.error.HTTPError as e:
                 retryable = e.code >= 500 or e.code == 429
                 message = f"HTTP {e.code} {e.reason}"
+                outcome = f"HTTP {e.code}"
             except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
                 retryable = True
                 message = f"{type(e).__name__}: {getattr(e, 'reason', e)}"
+                outcome = "Network error"
+            except Exception:
+                if call is not None:
+                    call.outcomes.append("Request error")
+                raise
+            else:
+                if call is not None:
+                    call.outcomes.append("OK")
+                return body
+            if call is not None:
+                call.outcomes.append(outcome)
             if not retryable or attempt >= self.cfg.max_retries:
                 raise ApiError(endpoint, params, message)
             attempt += 1
@@ -105,19 +169,34 @@ class Client:
     def get_json(self, endpoint: str, **params: Any) -> Any:
         """GET a Smart Nicosia endpoint and return parsed JSON. Raises ApiError."""
         url = sn.build_url(f"{self.cfg.base_url}/{endpoint}", sn.normalize_params(params))
-        body = self._get(url, endpoint, params, "application/json", nokia=True)
-        try:
-            data = json.loads(body)
-        except ValueError as e:
-            raise ApiError(endpoint, params, f"invalid JSON: {e}; body starts {body[:120]!r}")
-        try:
-            return sn.raise_for_incoresoft_error(data)
-        except IncoresoftError as e:
-            raise ApiError(endpoint, params, str(e), kind="incoresoft") from e
+        with self._capture_call(endpoint, params) as call:
+            body = self._get(url, endpoint, params, "application/json", True, call)
+            try:
+                data = json.loads(body)
+            except ValueError as e:
+                if call is not None:
+                    call.outcomes[-1] = "Invalid JSON"
+                raise ApiError(endpoint, params, f"invalid JSON: {e}", kind="parse") from e
+            try:
+                sn.raise_for_incoresoft_error(data)
+            except IncoresoftError as e:
+                if call is not None:
+                    call.outcomes[-1] = "API error"
+                raise ApiError(endpoint, params, str(e), kind="incoresoft") from e
+            if call is not None:
+                call.entries = count_json_entries(endpoint, data)
+            return data
 
-    def get_text(self, url: str, name: str, accept: str = "application/xml") -> str:
+    def get_text(self, url: str, name: str, accept: str = "application/xml", *,
+                 count_entries: Callable[[str], int | None] | None = None) -> str:
         """GET a non-Nicosia URL (the national traffic feed). Raises ApiError."""
-        return self._get(url, name, {}, accept, nokia=False)
+        with self._capture_call(name, {}) as call:
+            body = self._get(url, name, {}, accept, False, call)
+            if call is not None and count_entries is not None:
+                call.entries = count_entries(body)
+                if call.entries is None:
+                    call.outcomes[-1] = "Invalid XML"
+            return body
 
     # -- endpoint helpers ----------------------------------------------------------------------
 

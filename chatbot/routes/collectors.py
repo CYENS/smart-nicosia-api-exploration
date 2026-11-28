@@ -16,12 +16,16 @@ from __future__ import annotations
 import os
 import secrets
 import time
-from typing import Any
+from contextlib import contextmanager
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, HTTPException, Request
+import duckdb
+from fastapi import APIRouter, Body, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 
 from chatbot.collectors import Collectors, TooSoon, UnknownJob
+from chatbot.memory import Unavailable
+from collector import history
 
 router = APIRouter()
 
@@ -83,6 +87,53 @@ def _on(body: Any) -> bool:
 @router.get("/api/admin/collectors")
 def collectors_report(request: Request) -> JSONResponse:
     return _report(collectors_of(request), request)
+
+
+@contextmanager
+def _history_reader(request: Request):
+    try:
+        with collectors_of(request).memory.reading(timeout=2.0) as con:
+            yield con
+    except Unavailable as e:
+        if e.reason == "missing":
+            raise FileNotFoundError from e
+        status = 503 if e.reason == "busy" else 500
+        raise HTTPException(status, "collection history couldn't be read. Try again in a moment") from e
+    except duckdb.Error as e:
+        raise HTTPException(500, "collection history couldn't be read") from e
+
+
+@router.get("/api/admin/collectors/history")
+def collection_history(
+    request: Request,
+    job: Annotated[str | None, Query(max_length=80)] = None,
+    status: Literal["ok", "partial", "error"] | None = None,
+    before: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> JSONResponse:
+    try:
+        with _history_reader(request) as con:
+            body = history.list_runs(con, job=job, status=status, before=before, limit=limit)
+    except FileNotFoundError:
+        body = {"runs": [], "next_before": None}
+    return JSONResponse(body, headers=NO_STORE)
+
+
+@router.get("/api/admin/collectors/history/{run_id}")
+def collection_details(
+    request: Request,
+    run_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> JSONResponse:
+    try:
+        with _history_reader(request) as con:
+            body = history.run_details(con, run_id, offset=offset, limit=limit)
+    except FileNotFoundError:
+        body = None
+    if body is None:
+        raise HTTPException(404, "details are unavailable for this run")
+    return JSONResponse(body, headers=NO_STORE)
 
 
 @router.get("/api/admin/collectors/jobs/{name}/how")
