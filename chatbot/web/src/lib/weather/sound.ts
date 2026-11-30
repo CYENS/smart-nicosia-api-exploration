@@ -10,12 +10,13 @@
    "Weather sounds" off in the weather settings, which also set its volume (lib/weather/map.ts). */
 import { thunderOf, type Thunder, type ThunderKind } from "@/lib/weather/thunder"
 
-// Measured at the default volume (60%), rendered offline through playThunder (loudest 0.3 s): a
-// storm's rain about -31 dBFS, a drizzle about -39; a far rumble about -27, a roll about -21,
-// a near boom or crack about -20, every peak about -9 or quieter. Thunder stands clear of the rain without
-// startling.
+// Measured at the default volume (60%), rendered offline through playThunder (loudest 0.3 s),
+// also through a 200 Hz highpass for a laptop's small speakers: a storm's rain about -31 dBFS,
+// a drizzle about -39; on a laptop a far rumble about -24, a roll or a boom about -20, a near
+// crack about -16, every peak about -4 or quieter. So thunder stands clear of the rain on any
+// speaker, without startling.
 const LEVEL = 0.55 // the whole at full volume, before the compressor
-const THUNDER = 1.4 // thunder over the rain
+const THUNDER = 1.7 // thunder over the rain
 const NOISE_S = 8 // seconds of noise, looped
 
 export class WeatherSound {
