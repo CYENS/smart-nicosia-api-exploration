@@ -4,7 +4,9 @@
 import type { GeoJSONSource, Map as MlMap } from "maplibre-gl"
 
 import { useClock } from "@/lib/clock"
-import { useInspector } from "@/lib/inspector"
+import { toast } from "sonner"
+
+import { inspect, useInspector } from "@/lib/inspector"
 import {
   firstLabelLayer, getMap, onStyleReady, registerLayerRenderer, setSelection, themedPaint,
   type LayerData,
@@ -15,7 +17,7 @@ import { addMissingIcon } from "@/lib/sky/icons"
 import { registerClickHandler } from "@/lib/registries/map-clicks"
 import { registerActiveSources } from "@/lib/sources"
 import {
-  fetchAircraft, fetchISS, fetchITS, matchesAirports, setAircraftState, setIssState, setItsState, setLiveAircraft,
+  fetchAircraft, fetchISS, fetchITS, findFlight, matchesAirports, setAircraftState, setIssState, setItsState, setLiveAircraft,
   useSkyLayers, type AircraftBody, type AircraftItem, type AirportFilter, type ITSBody,
 } from "@/lib/sky/store"
 
@@ -58,6 +60,8 @@ type AcTrack = { item: AircraftItem; pos: [number, number]; heading: number }
 const acTracks = new Map<string, AcTrack>()
 const answerAircraft = new Map<string, string | null>() // ref -> at | null
 let acMoment: string | null = null
+// A flight looked up anywhere by its code: read with the layer while its card is open.
+let followCode: string | null = null
 let acTimer: number | undefined
 let acCtrl: AbortController | null = null
 let lastFrame = 0
@@ -389,7 +393,7 @@ async function pollAircraft() {
       setAircraftState({ status: "loading", past: acMoment !== null })
     }
     try {
-      const body = await fetchAircraft(acMoment, mine.signal)
+      const body = await fetchAircraft(acMoment, mine.signal, followCode)
       ingestAircraft(body)
       pushAircraft(map)
     } catch (e) {
@@ -428,6 +432,30 @@ function syncAircraft() {
       setAircraftState({ status: "idle", count: 0, airborne: 0, onGround: 0, error: null })
     }
   })
+}
+
+/** Look a flight up anywhere by callsign or flight number, then open it and keep it on the map
+    while its card is open. Says so when it can't be found. */
+export async function findAndOpenFlight(code: string) {
+  try {
+    const body = await findFlight(code)
+    const a = body.aircraft[0]
+    if (!a) {
+      toast(body.status === "off"
+        ? "Flightradar24 is switched off, so flights can only be found over Cyprus"
+        : body.status === "unavailable"
+          ? `Flightradar24 isn't answering just now${body.note ? ` (${body.note})` : ""}`
+          : `No live flight ${body.code} right now. It may not have taken off yet, or has landed`)
+      return
+    }
+    followCode = body.code
+    setAircraftState({ on: true })
+    syncAircraft()
+    inspect({ id: a.id, at: [a.lon, a.lat] }, { fly: true, focus: true })
+    window.setTimeout(() => void pollAircraft(), 300)
+  } catch (e) {
+    toast(`Couldn't look ${code} up: ${(e as Error).message}`)
+  }
 }
 
 export function setAircraftOn(on: boolean) {
@@ -724,6 +752,7 @@ export function startSkyMap() {
   useInspector.subscribe((st) => {
     const k = st.open ? (st.entity?.kind as string | undefined) : undefined
     const sel = selectedId()
+    if (followCode && sel === null && lastSel !== null) followCode = null
     if (sel !== lastSel || st.entity !== lastEntity) {
       lastSel = sel
       lastEntity = st.entity
