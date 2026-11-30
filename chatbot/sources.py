@@ -437,7 +437,8 @@ SOURCES: tuple[Source, ...] = (
     Source(
         "flightradar24", "Live flights (Flightradar24)", "Flightradar24",
         "Flightradar24 AB",
-        "Flights over Cyprus and its approaches: callsign, flight number, airline, origin and "
+        "Flights over Cyprus and its approaches, and every flight to or from Larnaca and Paphos "
+        "wherever it is: callsign, flight number, airline, origin and "
         "destination, aircraft type and registration, altitude, speed, vertical rate and squawk, "
         "and a flight's whole trail when it is opened. Read from the feed behind Flightradar24's "
         "own web map, which is not an open data service: the twin uses it without permission, "
@@ -446,7 +447,8 @@ SOURCES: tuple[Source, ...] = (
         url="https://www.flightradar24.com/",
         licence="Proprietary, no reuse licence (unofficial use, against its terms)",
         licence_url="https://www.flightradar24.com/terms-and-conditions",
-        refresh="One request for the whole island every 12 seconds at most while open; a "
+        refresh="One request for the whole island every 12 seconds and one for Larnaca and "
+                "Paphos flights every 30 seconds at most while open; a "
                 "flight's details only when it is opened, kept 5 minutes; recorded for 24 hours",
         credit="Flights: Flightradar24 (unofficial)"),
     Source(

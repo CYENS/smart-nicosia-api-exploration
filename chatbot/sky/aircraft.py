@@ -197,7 +197,8 @@ def _finish(items: list[dict], feed: str) -> list[dict]:
         a.setdefault("destination", None)
         a.setdefault("airline", None)
         a.setdefault("fr24_id", None)
-    items.sort(key=lambda a: (a["on_ground"], a["distance_km"], a["callsign"]))
+        a.setdefault("far", not in_bounds(a["lat"], a["lon"]))
+    items.sort(key=lambda a: (a.get("far", False), a["on_ground"], a["distance_km"], a["callsign"]))
     return items
 
 
@@ -313,6 +314,7 @@ def _row_item(row: dict, moment_s: float | None) -> dict:
         "feed": row.get("feed") or FEED_ADSB,
         "category": None,
         "family": type_family(row.get("aircraft_type")),
+        "far": not in_bounds(row["lat"], row["lon"]),
         "distance_km": distance_km(row["lat"], row["lon"]),
         "seen_s": round(max(0.0, moment_s - rep_s), 1) if moment_s is not None else None,
         "reported": rep_s,
@@ -336,8 +338,9 @@ def _select_list(con) -> tuple[str, list[str]]:
 
 
 class AircraftTracker:
-    """The live sky: Flightradar24 at most every 12 s when on, else adsb.lol at most every 30 s,
-    shared by every page, tool and inspector; with short trails and 24 h in DuckDB."""
+    """The live sky: Flightradar24 at most every 12 s when on (the island's box, and every
+    flight to or from Larnaca and Paphos anywhere at most every 30 s), else adsb.lol at most
+    every 30 s, shared by every page, tool and inspector; with short trails and 24 h in DuckDB."""
 
     def __init__(self, fetch_json, memory=None, *, now=None, ttl_s: float = ADSB_TTL_S,
                  fr24: FlightRadar | None = None):
@@ -393,6 +396,9 @@ class AircraftTracker:
                 try:
                     payload, read_at = self.fr24.feed()
                     aircraft = parse_fr24(payload, now_dt)
+                    for a in aircraft:
+                        a["far"] = False
+                    aircraft += self._airport_flights(now_dt, {a["id"] for a in aircraft})
                     return self._live(aircraft, now_dt, FEED_FR24, None, FR24_TTL_S)
                 except Exception as e:  # noqa: BLE001 - any failure means adsb.lol takes over
                     fallback_reason = str(e)[:200]
@@ -426,6 +432,22 @@ class AircraftTracker:
         self._count = len(aircraft)
         return self._live(aircraft, now_dt, FEED_ADSB, fallback_reason, self.ttl_s)
 
+    def _airport_flights(self, now_dt: datetime, have: set[str]) -> list[dict]:
+        """Flights to or from the island's airports outside the box (from Barcelona, say)."""
+        try:
+            payload = self.fr24.airports_feed()
+            items = parse_fr24(payload, now_dt) if payload else []
+        except Exception as e:  # noqa: BLE001 - the box still answers
+            log.warning("flightradar24 airports read failed: %s", e)
+            return []
+        out = []
+        for a in items:
+            if a["id"] in have:
+                continue
+            a["far"] = not in_bounds(a["lat"], a["lon"])
+            out.append(a)
+        return out
+
     def _meta(self, now_dt: datetime, feed: str, fallback_reason: str | None) -> dict:
         return {
             "recorded": False,
@@ -436,6 +458,7 @@ class AircraftTracker:
             "fallback_reason": fallback_reason,
             "coverage_note": FR24_NOTE if feed == FEED_FR24 else COVERAGE_NOTE,
             "bounds": list(BOUNDS),
+            "airports": list(self.fr24.airports) if self.fr24 is not None and feed == FEED_FR24 else [],
         }
 
     def _live(self, aircraft: list[dict], now_dt: datetime, feed: str,
@@ -449,6 +472,7 @@ class AircraftTracker:
             "error": None,
             "known": True,
             "count": len(aircraft),
+            "far": sum(1 for a in aircraft if a.get("far")),
             "aircraft": aircraft,
             "retry_at": now_dt.timestamp() + ttl,
         }

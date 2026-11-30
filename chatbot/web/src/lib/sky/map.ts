@@ -15,8 +15,8 @@ import { addMissingIcon } from "@/lib/sky/icons"
 import { registerClickHandler } from "@/lib/registries/map-clicks"
 import { registerActiveSources } from "@/lib/sources"
 import {
-  fetchAircraft, fetchISS, fetchITS, setAircraftState, setIssState, setItsState, setLiveAircraft, useSkyLayers,
-  type AircraftBody, type AircraftItem, type ITSBody,
+  fetchAircraft, fetchISS, fetchITS, matchesAirports, setAircraftState, setIssState, setItsState, setLiveAircraft,
+  useSkyLayers, type AircraftBody, type AircraftItem, type AirportFilter, type ITSBody,
 } from "@/lib/sky/store"
 
 const AC_SRC = "sky::aircraft"
@@ -109,6 +109,8 @@ function ingestAircraft(body: AircraftBody) {
     feed: body.feed ?? null,
     feedLabel: body.feed_label ?? null,
     fallbackReason: body.fallback_reason ?? null,
+    far: body.far ?? 0,
+    airports: body.airports ?? [],
   })
   setLiveAircraft(body.aircraft)
 }
@@ -140,10 +142,10 @@ function subLine(a: AircraftItem) {
   return parts.join(" · ")
 }
 
-/** Whether a plane is shown under the "heading to" filter (the open one always is). */
+/** Whether a plane is shown under the airport filter (the open one always is). */
 function shown(a: AircraftItem, sel: string | undefined) {
-  const to = useSkyLayers.getState().aircraft.arrivingAt
-  return !to || a.destination === to || a.id.toLowerCase() === sel
+  const f = useSkyLayers.getState().aircraft.airportFilter
+  return !f || matchesAirports(a, f) || a.id.toLowerCase() === sel
 }
 
 function acFeatures(): GeoJSON.FeatureCollection {
@@ -433,12 +435,27 @@ export function setAircraftOn(on: boolean) {
   syncAircraft()
 }
 
-/** Show only the flights heading to an airport (IATA), or every flight again with null. */
-export function showArrivals(iata: string | null) {
-  setAircraftState({ arrivingAt: iata, on: true })
+/** Show only the flights to, from, or to and from some airports, framing them wherever they
+    are; every flight again with null. */
+export function showAirportFlights(filter: AirportFilter | null) {
+  setAircraftState({ airportFilter: filter, on: true })
   syncAircraft()
   const map = getMap()
-  if (map?.getSource(AC_SRC)) pushAircraft(map)
+  if (!map) return
+  if (map.getSource(AC_SRC)) pushAircraft(map)
+  if (!filter) return
+  const frame = () => {
+    const pts = [...acTracks.values()].filter((t) => matchesAirports(t.item, filter)).map((t) => t.pos)
+    if (!pts.length) return false
+    const lons = pts.map((p) => p[0])
+    const lats = pts.map((p) => p[1])
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], {
+      padding: 80, maxZoom: 9, duration: reducedMotion() ? 0 : 1200,
+    })
+    return true
+  }
+  // The flights may still be on their way from the server the first time.
+  if (!frame()) window.setTimeout(frame, 2500)
 }
 
 function frameAircraft(ts: number) {

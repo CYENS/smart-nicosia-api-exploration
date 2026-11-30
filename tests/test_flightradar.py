@@ -28,6 +28,8 @@ from chatbot.sky.flightradar import (
     DETAILS_TTL_S,
     FeedShapeError,
     FlightRadar,
+    AIRPORTS_MIN_S,
+    airports_url,
     bounds_url,
     parse_details,
     parse_feed,
@@ -40,6 +42,8 @@ FIX = Path(__file__).resolve().parent / "fixtures" / "sky"
 BOUNDS = json.loads((FIX / "fr24_bounds_cyprus.json").read_text(encoding="utf-8"))
 DETAILS = json.loads((FIX / "fr24_details_cyp121.json").read_text(encoding="utf-8"))
 ADSB = json.loads((FIX / "adsb_nicosia.json").read_text(encoding="utf-8"))
+# Every flight to or from Larnaca and Paphos, wherever it was (captured 22:21 on 30 November).
+AIRPORT_FLIGHTS = json.loads((FIX / "fr24_airports_lca_pfo.json").read_text(encoding="utf-8"))
 # The moment the bounds fixture was captured (its newest position is 1796066443).
 NOW = datetime.fromtimestamp(1796066450, tz=timezone.utc)
 
@@ -59,6 +63,9 @@ class Feeds:
         if "clickhandler" in url:
             assert "flight=42caa24a" in url
             return DETAILS
+        if "airport=" in url:
+            assert url == airports_url()
+            return AIRPORT_FLIGHTS
         assert url == bounds_url()
         return self.fr24_payload
 
@@ -161,17 +168,17 @@ def test_one_bounds_request_per_throttle_however_many_readers(tmp_path):
     tracker, fr, feeds, clock = make(tmp_path)
     for _ in range(20):  # twenty pages, tools and inspectors asking at once
         snap = tracker.snapshot()
-    assert snap["feed"] == "flightradar24" and snap["count"] == 11
-    assert feeds.count("feed.js") == 1
+    assert snap["feed"] == "flightradar24" and snap["count"] - snap["far"] >= 11
+    assert feeds.count("bounds=") == 1
     clock[0] = NOW + timedelta(seconds=BOUNDS_MIN_S - 1)
     tracker.snapshot()
-    assert feeds.count("feed.js") == 1
+    assert feeds.count("bounds=") == 1
     clock[0] = NOW + timedelta(seconds=BOUNDS_MIN_S + 0.5)
     tracker.snapshot()
-    assert feeds.count("feed.js") == 2
+    assert feeds.count("bounds=") == 2
     # The client itself refuses to ask twice inside the throttle, whoever calls it.
     payload, read_at = fr.feed()
-    assert feeds.count("feed.js") == 2 and payload is BOUNDS
+    assert feeds.count("bounds=") == 2 and payload is BOUNDS
     assert feeds.count("adsb.lol") == 0
 
 
@@ -183,19 +190,19 @@ def test_fallback_to_adsb_when_blocked_then_back(tmp_path):
     assert "403" in snap["fallback_reason"]
     assert snap["coverage_note"].startswith("Community")
     assert fr.blocked_until == pytest.approx(NOW.timestamp() + BLOCKED_S)
-    assert feeds.count("feed.js") == 1 and feeds.count("adsb.lol") == 1
+    assert feeds.count("bounds=") == 1 and feeds.count("adsb.lol") == 1
 
     # During the pause Flightradar24 is not asked at all; adsb.lol keeps answering every 30 s.
     clock[0] = NOW + timedelta(seconds=31)
     snap = tracker.snapshot()
-    assert snap["feed"] == "adsb_lol" and feeds.count("feed.js") == 1 and feeds.count("adsb.lol") == 2
+    assert snap["feed"] == "adsb_lol" and feeds.count("bounds=") == 1 and feeds.count("adsb.lol") == 2
 
     # After the pause it tries again, and takes over when it answers.
     feeds.fr24_error = None
     clock[0] = NOW + timedelta(seconds=BLOCKED_S + 1)
     snap = tracker.snapshot()
     assert snap["feed"] == "flightradar24" and snap["fallback_reason"] is None
-    assert feeds.count("feed.js") == 2
+    assert feeds.count("bounds=") == 2
 
 
 def test_fallback_when_feed_changes_shape_and_backoff_grows(tmp_path):
@@ -292,7 +299,8 @@ def test_recorded_and_replayed_with_routes_and_trails(tmp_path):
     assert len(cy_live["trail"]) == 2  # the short live trail
 
     rec = tracker.at(NOW + timedelta(seconds=25))
-    assert rec["status"] == "recorded" and rec["feed"] == "flightradar24" and rec["count"] == 11
+    assert rec["status"] == "recorded" and rec["feed"] == "flightradar24"
+    assert sum(1 for a in rec["aircraft"] if not a["far"]) == 11
     cy = next(a for a in rec["aircraft"] if a["id"] == "ac-4c80a6")
     assert (cy["origin"], cy["destination"], cy["flight_number"]) == ("BEY", "LCA", "CY121")
     assert cy["altitude_ft"] == 22000 and len(cy["trail"]) == 2
@@ -377,7 +385,7 @@ def test_route_and_sources_name_the_live_feed(tmp_path, monkeypatch):
     with TestClient(bare) as client:
         body = client.get("/api/sky/aircraft").json()
         assert body["feed"] == "flightradar24" and body["feed_label"] == "Flightradar24"
-        assert body["count"] == 11 and "retry_at" not in body
+        assert body["count"] - body["far"] >= 11 and "retry_at" not in body
         assert body["aircraft"][0]["trail"]
         by_id = {s["id"]: s for s in client.get("/api/sources").json()["sources"]}
         fr = by_id["flightradar24"]
@@ -420,18 +428,64 @@ def test_search_reads_flights_in_the_background_when_the_layer_is_off(tmp_path):
             break
         _time.sleep(0.05)
     assert [h for h in ents.search("CY121") if h["kind"] == "aircraft"]
-    assert feeds.count("feed.js") == 1
+    assert feeds.count("bounds=") == 1
 
 
 def test_ctrl_k_finds_every_flight_heading_to_an_airport(tmp_path):
     sky, ents, feeds, mem = _service(tmp_path)
     sky.aircraft.snapshot()
     to_lca = {"CY121", "W61791", "A9773", "RJ135"}
-    for q in ("to LCA", "Larnaca", "arriving Larnaka", "landing LCA"):
-        names = {h["name"] for h in ents.search(q) if h["kind"] == "aircraft"}
-        assert names == to_lca, q
+    by_name = {a.get("flight_number") or a["callsign"]: a for a in sky.aircraft.snapshot()["aircraft"]}
+    for q in ("to LCA", "arriving Larnaka", "landing LCA"):
+        names = [h["name"] for h in ents.search(q) if h["kind"] == "aircraft"]
+        assert set(names) >= to_lca, q
+        # Arrivals match the whole phrase and come first; any departures after them.
+        dest = [by_name[n]["destination"] == "LCA" for n in names]
+        assert dest == sorted(dest, reverse=True), q
+    assert len({h["name"] for h in ents.search("Larnaca") if h["kind"] == "aircraft"}) > len(to_lca)
     # Leaving an airport is found by its own words, not mixed into the arrivals.
     assert {h["name"] for h in ents.search("from ECN") if h["kind"] == "aircraft"} == {"PC1877"}
     assert {h["name"] for h in ents.search("Ercan departures") if h["kind"] == "aircraft"} == {"PC1877"}
-    # Paphos has no flights in the captured sky, and says so by finding none.
-    assert not [h for h in ents.search("to Pafos") if h["kind"] == "aircraft"]
+    # Paphos arrivals come from the airports request, from Budapest and Krakow.
+    pfo = [h["name"] for h in ents.search("to Pafos") if h["kind"] == "aircraft"]
+    assert pfo and by_name[pfo[0]]["destination"] == "PFO"
+
+
+def test_every_flight_to_or_from_larnaca_and_paphos_wherever_it_is(tmp_path):
+    tracker, fr, feeds, clock = make(tmp_path)
+    snap = tracker.snapshot()
+    far = [a for a in snap["aircraft"] if a["far"]]
+    assert snap["airports"] == ["LCA", "PFO"] and snap["far"] == len(far) > 0
+    wzz = next(a for a in snap["aircraft"] if a["callsign"] == "WZZ5668")
+    assert (wzz["flight_number"], wzz["origin"], wzz["destination"], wzz["far"]) == ("W64666", "BCN", "LCA", True)
+    assert any(a["destination"] == "PFO" for a in far) and any(a["origin"] == "LCA" for a in far)
+    # Flights already in the box aren't counted twice.
+    ids = [a["id"] for a in snap["aircraft"]]
+    assert len(ids) == len(set(ids))
+    assert all(not a["far"] for a in snap["aircraft"][:11])  # the island's first
+    # The airports request is read at most every 30 s, the box every 12 s.
+    clock[0] = NOW + timedelta(seconds=13)
+    tracker.snapshot()
+    assert feeds.count("bounds=") == 2 and feeds.count("airport=") == 1
+    clock[0] = NOW + timedelta(seconds=AIRPORTS_MIN_S + 1)
+    tracker.snapshot()
+    assert feeds.count("airport=") == 2
+
+
+def test_no_airports_setting_reads_the_box_only(tmp_path):
+    feeds = Feeds()
+    fr = FlightRadar(feeds.fr24, cache_dir=None, clock=lambda: NOW.timestamp(), airports=())
+    tracker = AircraftTracker(feeds.adsb, now=lambda: NOW, fr24=fr)
+    snap = tracker.snapshot()
+    assert snap["far"] == 0 and snap["count"] == 11 and feeds.count("airport=") == 0
+
+
+def test_ctrl_k_finds_a_far_flight_by_code_and_route(tmp_path):
+    sky, ents, feeds, mem = _service(tmp_path)
+    sky.aircraft.snapshot()
+    for q in ("WZZ5668", "W64666", "BCN LCA", "BCN -> LCA", "HA-LXM"):
+        hits = [h for h in ents.search(q) if h["kind"] == "aircraft"]
+        assert hits and hits[0]["name"] == "W64666", q
+    # Leaving Larnaca, wherever they are now.
+    names = {h["name"] for h in ents.search("from LCA") if h["kind"] == "aircraft"}
+    assert len(names) >= 4

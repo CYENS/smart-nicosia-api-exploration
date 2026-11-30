@@ -28,6 +28,7 @@ class SkyService:
         f_fr24 = fetch_fr24 or (lambda url: web.get_json(url, user_agent=ua, timeout=10.0))
         self.flightradar = FlightRadar(
             f_fr24, cache_dir=cdir, enabled=settings.flightradar24,
+            airports=settings.flightradar24_airports,
             clock=clock or (lambda: self.now().timestamp()),
         )
         self.aircraft = AircraftTracker(f_json, memory=memory, now=self.now, fr24=self.flightradar)

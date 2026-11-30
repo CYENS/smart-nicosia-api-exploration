@@ -30,6 +30,9 @@ FEED_PARAMS = (
     "&maxage=14400&gliders=1&stats=0"
 )
 DETAILS_URL = "https://data-live.flightradar24.com/clickhandler/?version=1.5&flight={id}"
+# Every flight to or from the island's airports, wherever it is in the world, in one request.
+AIRPORTS = ("LCA", "PFO")
+AIRPORTS_MIN_S = 30.0  # at most one airports request per this many seconds
 WEB_URL = "https://www.flightradar24.com/"
 
 BOUNDS_MIN_S = 12.0  # at most one bounds request per this many seconds
@@ -46,6 +49,10 @@ _HTTP = re.compile(r"HTTP (\d{3})")
 
 class FeedShapeError(ValueError):
     """The feed answered with something that isn't the shape this client reads."""
+
+
+def airports_url(airports: tuple[str, ...] = AIRPORTS) -> str:
+    return f"{FEED_URL}?airport={','.join(airports)}&{FEED_PARAMS}"
 
 
 def bounds_url(bounds: tuple[float, float, float, float] = BOUNDS) -> str:
@@ -269,13 +276,18 @@ class FlightRadar:
     """
 
     def __init__(self, fetch_json, *, cache_dir: Path | None = None, enabled: bool = True,
-                 clock=time.time, bounds=BOUNDS):
+                 clock=time.time, bounds=BOUNDS, airports: tuple[str, ...] = AIRPORTS):
         self.fetch_json = fetch_json
         self.cache_dir = Path(cache_dir) / "flightradar" if cache_dir is not None else None
         self.enabled = enabled
         self.clock = clock
         self.bounds = bounds
         self.url = bounds_url(bounds)
+        self.airports = tuple(a.strip().upper() for a in airports if a.strip())
+        self.airports_url = airports_url(self.airports) if self.airports else None
+        self._airports_payload: dict | None = None
+        self._airports_at = float("-inf")
+        self.airports_requests = 0
         self._lock = threading.Lock()
         self._details_lock = threading.Lock()
         self._last_request = float("-inf")
@@ -360,6 +372,31 @@ class FlightRadar:
             self.count = sum(1 for v in payload.values() if isinstance(v, list))
             self._save("bounds.json", {"at": now, "payload": payload})
             return payload, now
+
+    # -- every flight to or from the island's airports ------------------------------------------
+
+    def airports_feed(self) -> dict | None:
+        """Every flight to or from AIRPORTS anywhere in the world, read at most every
+        AIRPORTS_MIN_S, so a flight from Barcelona shows from take-off. None when it is off,
+        paused or failing (the island's box still answers)."""
+        if not self.airports_url or not self.enabled:
+            return None
+        with self._lock:
+            now = self.clock()
+            if now - self._airports_at < AIRPORTS_MIN_S:
+                return self._airports_payload
+            if now < self.blocked_until:
+                return self._airports_payload
+            self._airports_at = now
+            self.airports_requests += 1
+            try:
+                payload = self.fetch_json(self.airports_url)
+                parse_feed(payload, datetime.fromtimestamp(now).astimezone())
+            except Exception as e:  # noqa: BLE001
+                self._fail(e)
+                return self._airports_payload
+            self._airports_payload = payload
+            return payload
 
     # -- flight details -------------------------------------------------------------------------
 

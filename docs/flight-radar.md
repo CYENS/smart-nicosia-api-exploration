@@ -67,6 +67,21 @@ one key per flight (Flightradar24's flight id, hex) whose value is an array:
 
 Fixture: `tests/fixtures/sky/fr24_bounds_cyprus.json`.
 
+### Airports feed (every flight to or from Larnaca and Paphos, anywhere)
+
+```
+GET https://data-cloud.flightradar24.com/zones/fcgi/feed.js?airport=LCA,PFO&<the same flags>
+```
+
+Same shape as the bounds feed: every flight whose origin or destination is one of the
+airports, wherever it is in the world (17 on the evening of 30 November, from Barcelona,
+Budapest, Krakow, London, Dubai and so on). Read at most every 30 s, next to the bounds feed, and
+merged into one list without doubles; flights outside the box carry `far: true`.
+`CHATBOT_FLIGHTRADAR24_AIRPORTS` changes the airports (empty: the box only). The feed also takes
+`callsign=` or `flight=` instead of an area (one flight anywhere), not used yet.
+
+Fixture: `tests/fixtures/sky/fr24_airports_lca_pfo.json`.
+
 ### Flight details (route, airline, aircraft, trail)
 
 ```
@@ -98,7 +113,7 @@ Fixture: `tests/fixtures/sky/fr24_details_cyp121.json` (one photo of each size k
 
 `chatbot/sky/flightradar.py`, one `FlightRadar` on the `SkyService`:
 
-- **One bounds request for the whole box, at most every 12 s**, whatever the number of open
+- **One bounds request for the whole box, at most every 12 s**, and one airports request at most every 30 s, whatever the number of open
   pages, tools and inspectors: the tracker's snapshot is shared, and the client itself refuses
   a second request inside 12 s.
 - **Details only when someone opens a flight** (the inspector, or `get_sky` with a near asks
