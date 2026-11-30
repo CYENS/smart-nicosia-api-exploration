@@ -3,6 +3,7 @@
 import { ENV_GROUP } from "@/components/environment/rows"
 import { DotLegend } from "@/components/topics/builtin"
 import { FromSources } from "@/components/sources/from-sources"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useClock } from "@/lib/clock"
 import { fmtCount } from "@/lib/readouts"
@@ -10,8 +11,8 @@ import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { ALT_MAX, GROUND_COLOR, SELECTED_COLOR, altitudeGradient } from "@/lib/sky/altitude"
 import { FAMILIES, FAMILY_LABELS, iconDataUrl } from "@/lib/sky/icons"
-import { setAircraftOn, setItsOn } from "@/lib/sky/map"
-import { useSkyLayers, type ISSPass } from "@/lib/sky/store"
+import { setAircraftOn, setItsOn, showArrivals } from "@/lib/sky/map"
+import { useLiveAircraft, useSkyLayers, type ISSPass } from "@/lib/sky/store"
 
 function feedText(ac: ReturnType<typeof useSkyLayers.getState>["aircraft"]) {
   if (!ac.feedLabel) return ""
@@ -72,13 +73,24 @@ registerSystemLayer({
   Summary: function Summary() {
     const ac = useSkyLayers((s) => s.aircraft)
     const past = useClock((s) => s.at !== null)
-    return <span aria-live="polite">{aircraftSummaryText(ac, past)}</span>
+    const to = ac.arrivingAt
+    const heading = useLiveAircraft((s) => (to ? Object.values(s.byId).filter((a) => a.destination === to).length : 0))
+    const text = to && ac.on && ac.status !== "loading"
+      ? `${fmtCount(heading)} ${heading === 1 ? "flight" : "flights"} heading to ${to}${feedText(ac)}`
+      : aircraftSummaryText(ac, past)
+    return <span aria-live="polite">{text}</span>
   },
   Legend: function Legend() {
     const ac = useSkyLayers((s) => s.aircraft)
     const feed = ac.feed ?? "flightradar24"
     return (
       <div className="flex flex-col gap-2.5">
+        {ac.arrivingAt && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-sodium/40 bg-sodium/10 px-2.5 py-1.5 text-[12.5px]">
+            <span>Only flights heading to {ac.arrivingAt}</span>
+            <Button variant="ghost" size="sm" onClick={() => showArrivals(null)}>Show all flights</Button>
+          </div>
+        )}
         <AltitudeScale />
         <DotLegend
           label="Other colours"
