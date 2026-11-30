@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from chatbot import entities as E
 from chatbot.settings import CACHE_DIR, TIMEZONE
-from chatbot.sky.aircraft import COVERAGE_NOTE
+from chatbot.sky.aircraft import COVERAGE_NOTE, FR24_NOTE
 from chatbot.sky.its import CCTV_COLOR, DETECTOR_CYCLE_COLOR, DETECTOR_VEH_COLOR, LICENCE
 
 TZ = ZoneInfo(TIMEZONE)
@@ -21,6 +21,54 @@ E.KIND_LABELS.update({
 
 AC_COLOR = "#38bdf8"
 AC_GROUND_COLOR = "#8798b0"
+AC_SELECTED_COLOR = "#ffae45"
+
+# The altitude scale the planes and their trails are coloured by: cool to warm-pink, so it reads
+# on the night base and never meets sodium (selected) or signal red (alarms). The page has the
+# same stops in lib/sky/altitude.ts.
+ALT_STOPS: tuple[tuple[int, str], ...] = (
+    (0, "#4ade80"),
+    (4000, "#2dd4bf"),
+    (10000, "#38bdf8"),
+    (20000, "#818cf8"),
+    (30000, "#c084fc"),
+    (40000, "#f472b6"),
+)
+
+# Airports the tools measure arrivals against (lat, lon).
+AIRPORTS = {
+    "LCA": (34.8751, 33.6249), "LCLK": (34.8751, 33.6249),
+    "PFO": (34.7180, 32.4857), "LCPH": (34.7180, 32.4857),
+    "ECN": (35.1547, 33.4961), "LCEN": (35.1547, 33.4961),
+    "NIC": (35.1508, 33.2772), "LCNC": (35.1508, 33.2772),
+    "AKT": (34.5904, 32.9879), "LCRA": (34.5904, 32.9879),
+}
+
+
+def _hex(c: str) -> tuple[int, int, int]:
+    return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+
+
+def altitude_color(alt_ft: float | None, on_ground: bool | None = False) -> str:
+    """The plane's colour on the altitude scale (muted on the ground)."""
+    if on_ground or alt_ft is None:
+        return AC_GROUND_COLOR
+    if alt_ft <= ALT_STOPS[0][0]:
+        return ALT_STOPS[0][1]
+    for (a0, c0), (a1, c1) in zip(ALT_STOPS, ALT_STOPS[1:]):
+        if alt_ft <= a1:
+            t = (alt_ft - a0) / (a1 - a0)
+            r0, g0, b0 = _hex(c0)
+            r1, g1, b1 = _hex(c1)
+            return "#{:02x}{:02x}{:02x}".format(round(r0 + (r1 - r0) * t), round(g0 + (g1 - g0) * t),
+                                                round(b0 + (b1 - b0) * t))
+    return ALT_STOPS[-1][1]
+
+
+def altitude_legend() -> dict[str, str]:
+    legend = {f"{a:,} ft": c for a, c in ALT_STOPS}
+    legend["On the ground"] = AC_GROUND_COLOR
+    return legend
 CCTV_DATASET_URL = "https://traffic4cyprus.org.cy/dataset/cctv"
 DET_DATASET_URL = "https://traffic4cyprus.org.cy/dataset/traffic_detectors"
 SWARCO_DATASET_URL = "https://traffic4cyprus.org.cy/dataset/trafficsensors"
@@ -59,7 +107,46 @@ def _state(value: str, label: str, color: str, tone: str, as_of=None, now=None, 
     }
 
 
-def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False) -> dict:
+FEED_SOURCES = {
+    "flightradar24": {"source": "flightradar24", "name": "Flightradar24",
+                      "detail": "its web map's live feed, unofficial use with no reuse licence",
+                      "url": "https://www.flightradar24.com/"},
+    "adsb_lol": {"source": "adsb_lol", "name": "adsb.lol ADS-B",
+                 "detail": "community aircraft receivers, ODbL", "url": "https://adsb.lol"},
+}
+
+
+def _airport_ref(code: str | None, full: dict | None) -> dict | None:
+    if full:
+        return full
+    return {"iata": code, "icao": None, "name": None, "city": None, "country": None,
+            "lat": None, "lon": None} if code else None
+
+
+def merge_trail(details: dict | None, ac: dict) -> tuple[list, str]:
+    """The flight's whole trail from its details when there are some, then the live points read
+    since, ending at the current position. Points are [lon, lat, altitude_ft]."""
+    live = [p for p in ac.get("trail") or []]
+    here = [ac["lon"], ac["lat"], ac.get("altitude_ft")]
+    if details and details.get("trail"):
+        last_ts = details["trail"][-1][3] or 0
+        out = [[p[0], p[1], p[2]] for p in details["trail"]]
+        out += [[p[0], p[1], p[2]] for p in live if len(p) > 3 and (p[3] or 0) > last_ts]
+        return out + [here], "details"
+    out = [[p[0], p[1], p[2]] for p in live]
+    if not out or out[-1][:2] != here[:2]:
+        out.append(here)
+    return out, "live"
+
+
+def _hm(ts: int | None) -> str | None:
+    if not ts:
+        return None
+    return datetime.fromtimestamp(ts, timezone.utc).astimezone(TZ).strftime("%H:%M")
+
+
+def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False,
+                     details: dict | None = None) -> dict:
     as_of_dt = datetime.fromtimestamp(ac["reported"], timezone.utc)
     if ac.get("on_ground"):
         st = _state("on_ground", "On the ground", AC_GROUND_COLOR, "muted", as_of_dt, now)
@@ -72,6 +159,7 @@ def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False) -> dict
         else:
             st = _state("airborne", "Airborne", AC_COLOR, "live", as_of_dt, now)
 
+    d = details or {}
     readings = []
     if ac.get("altitude_ft") is not None:
         readings.append({
@@ -94,25 +182,42 @@ def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False) -> dict
             "unit": "°", "as_of": _iso(as_of_dt), "stale": False,
         })
 
-    subtitle = ", ".join(x for x in (ac.get("type"), ac.get("registration")) if x) or f"ICAO {ac['hex'].upper()}"
+    origin = _airport_ref(ac.get("origin"), d.get("origin"))
+    destination = _airport_ref(ac.get("destination"), d.get("destination"))
+    model = d.get("model")
+    ac_type = ac.get("type") or d.get("type")
+    airline_name = d.get("airline_name")
+    number = ac.get("flight_number") or d.get("flight_number")
+    reg = ac.get("registration") or d.get("registration")
+    route = None
+    if origin or destination:
+        route = f"{(origin or {}).get('iata') or '?'} to {(destination or {}).get('iata') or '?'}"
+    subtitle = ", ".join(x for x in (airline_name, route, model or ac_type) if x) or (
+        ", ".join(x for x in (ac_type, reg) if x) or f"ICAO {ac['hex'].upper()}"
+    )
+    hex_shown = ac["hex"].upper() if not ac["hex"].startswith("~") else None
     attrs = [
         E.attr("Callsign", ac.get("callsign")),
-        E.attr("Registration", ac.get("registration")),
-        E.attr("Aircraft type", ac.get("type")),
+        E.attr("Flight", number),
+        E.attr("Airline", airline_name or ac.get("airline")),
+        E.attr("From", (origin or {}).get("name") or (origin or {}).get("iata")),
+        E.attr("To", (destination or {}).get("name") or (destination or {}).get("iata")),
+        E.attr("Aircraft", model or ac_type),
+        E.attr("Registration", reg),
         E.attr("Altitude (m)", f"{ac['altitude_m']:,} m" if ac.get("altitude_m") is not None else None),
         E.attr("Ground speed (kt)", f"{round(ac['ground_speed_kt'])} kt" if ac.get("ground_speed_kt") is not None else None),
         E.attr("Squawk", ac.get("squawk")),
-        E.attr("Category", ac.get("category")),
         E.attr("Distance from centre", f"{ac['distance_km']} km" if ac.get("distance_km") is not None else None),
-        E.attr("ICAO hex", ac["hex"].upper()),
+        E.attr("ICAO hex", hex_shown),
     ]
-    sources = [{"source": "adsb_lol", "name": "adsb.lol ADS-B", "detail": "community aircraft receivers, ODbL",
-                "url": "https://adsb.lol", "as_of": _iso(as_of_dt)}]
+    feed = ac.get("feed") or "adsb_lol"
+    sources = [{**FEED_SOURCES.get(feed, FEED_SOURCES["adsb_lol"]), "as_of": _iso(as_of_dt)}]
     if recorded:
         sources.insert(0, {"source": "twin_memory", "name": "The twin's memory",
                            "detail": "recorded aircraft positions (24 h)", "as_of": _iso(as_of_dt)})
+    trail, trail_from = merge_trail(details, ac)
     return E.new_entity(
-        ac["id"], "aircraft", ac["callsign"],
+        ac["id"], "aircraft", number or ac["callsign"],
         subtitle=subtitle,
         geometry=E.point_geom(ac["lon"], ac["lat"]),
         center=[ac["lon"], ac["lat"]],
@@ -125,13 +230,34 @@ def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False) -> dict
         aircraft={
             "hex": ac["hex"],
             "callsign": ac["callsign"],
-            "type": ac.get("type"),
-            "registration": ac.get("registration"),
+            "flight_number": number,
+            "airline": ac.get("airline") or d.get("airline_icao"),
+            "airline_name": airline_name,
+            "type": ac_type,
+            "model": model,
+            "family": ac.get("family"),
+            "registration": reg,
             "altitude_ft": ac.get("altitude_ft"),
             "speed_kmh": ac.get("speed_kmh"),
+            "ground_speed_kt": ac.get("ground_speed_kt"),
+            "vertical_rate_fpm": ac.get("vertical_rate_fpm"),
+            "squawk": ac.get("squawk"),
             "track_deg": ac.get("track_deg"),
             "on_ground": ac.get("on_ground"),
-            "coverage_note": COVERAGE_NOTE,
+            "origin": origin,
+            "destination": destination,
+            "status_text": d.get("status_text"),
+            "departed": _hm(d.get("actual_departure")),
+            "scheduled_departure": _hm(d.get("scheduled_departure")),
+            "scheduled_arrival": _hm(d.get("scheduled_arrival")),
+            "estimated_arrival": _hm(d.get("estimated_arrival")),
+            "feed": feed,
+            "feed_label": "Flightradar24" if feed == "flightradar24" else "adsb.lol",
+            "fr24_id": ac.get("fr24_id"),
+            "details": bool(details),
+            "trail": trail,
+            "trail_from": trail_from,
+            "coverage_note": FR24_NOTE if feed == "flightradar24" else COVERAGE_NOTE,
         },
     )
 
@@ -142,7 +268,8 @@ def build_aircraft(ents, eid: str, near) -> dict | None:
         return None
     ac = sky.aircraft.aircraft(eid)
     if ac is not None:
-        return _aircraft_entity(ac, _now(ents))
+        # Someone opened this flight: now (and only now) read its details, cached per flight.
+        return _aircraft_entity(ac, _now(ents), details=sky.aircraft.details(ac))
     archived = sky.aircraft.latest_recorded(eid)
     if archived is not None:
         e = _aircraft_entity(archived, _now(ents), recorded=True)
@@ -267,8 +394,8 @@ def search_sky(ents) -> list[dict]:
                 f"{round(a['speed_kmh'])} km/h" if a.get("speed_kmh") is not None else None,
             ) if x)
             items.append(E.index_item(
-                a["id"], "aircraft", a["callsign"], "Aircraft", detail or "Live ADS-B",
-                a["lat"], a["lon"], [a["callsign"], a.get("registration"), a.get("type"), a["hex"], "aircraft flight plane"],
+                a["id"], "aircraft", a["callsign"], "Aircraft", detail or "Live flight",
+                a["lat"], a["lon"], [a["callsign"], a.get("registration"), a.get("type"), a["hex"], a.get("flight_number"), a.get("origin"), a.get("destination"), "aircraft flight plane"],
             ))
     inv = sky.its._sites[1] if sky.its._sites else None
     if inv is None:

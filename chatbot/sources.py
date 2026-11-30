@@ -435,14 +435,30 @@ SOURCES: tuple[Source, ...] = (
         licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
         refresh="A copy kept with the twin"),
     Source(
+        "flightradar24", "Live flights (Flightradar24)", "Flightradar24",
+        "Flightradar24 AB",
+        "Flights over Cyprus and its approaches: callsign, flight number, airline, origin and "
+        "destination, aircraft type and registration, altitude, speed, vertical rate and squawk, "
+        "and a flight's whole trail when it is opened. Read from the feed behind Flightradar24's "
+        "own web map, which is not an open data service: the twin uses it without permission, "
+        "against Flightradar24's terms, and it may stop answering at any time",
+        "Sky",
+        url="https://www.flightradar24.com/",
+        licence="Proprietary, no reuse licence (unofficial use, against its terms)",
+        licence_url="https://www.flightradar24.com/terms-and-conditions",
+        refresh="One request for the whole island every 12 seconds at most while open; a "
+                "flight's details only when it is opened, kept 5 minutes; recorded for 24 hours",
+        credit="Flights: Flightradar24 (unofficial)"),
+    Source(
         "adsb_lol", "Live aircraft (adsb.lol)", "adsb.lol",
         "adsb.lol community ADS-B network",
-        "Aircraft within 40 nautical miles of Nicosia (altitude, speed, track and type; community "
-        "receiver coverage around Cyprus is partial, especially on quiet evenings)",
+        "Aircraft over Cyprus when the Flightradar24 feed fails or is switched off (altitude, "
+        "speed, track and type; community receiver coverage around Cyprus is partial, "
+        "especially on quiet evenings)",
         "Sky",
         url="https://api.adsb.lol/docs",
         licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
-        refresh="Every 30 seconds at most while open; recorded for 24 hours",
+        refresh="Every 30 seconds at most while it stands in; recorded for 24 hours",
         credit="Aircraft: adsb.lol, ODbL"),
     Source(
         "celestrak_iss", "International Space Station orbit (CelesTrak)", "CelesTrak",
@@ -569,7 +585,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_grid": ("tso_grid", "oil_co2", "twin_memory", "openstreetmap"),
     "get_hazards": ("emsc", "meteoalarm", "effis", "geoboundaries", "twin_memory"),
     "whats_on_tonight": ("duty_pharmacies", "dls_addresses", "visit_cyprus", "openstreetmap"),
-    "get_sky": ("adsb_lol", "celestrak_iss", "twin_memory"),
+    "get_sky": ("flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"),
     "get_its_infrastructure": ("cynap_its", "swarco_traffic"),
     "heat_exposure": ("landsat_lst", "kontur_population", "overture_base", "dls"),
     "accessibility_15min": ("openstreetmap", "overture", "overture_base", "bus_timetable", "cynap_gradients", "kontur_population"),
