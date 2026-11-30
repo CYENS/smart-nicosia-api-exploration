@@ -1,22 +1,28 @@
 /* The weather's sound, kept peaceful: soft rain while it rains, breathing slowly rather than
    hissing, and in a thunderstorm thunder after each flash (lib/weather/lightning.ts), later and
    softer the farther off it struck (sound takes about three seconds a kilometre) and from the side
-   of the view it struck on. Far off a deep rumble; nearer a roll, a bassy boom or a softened crack
-   (lib/weather/thunder.ts plans each). All of it made on the spot with the Web Audio API from
-   filtered noise, so there is nothing to download.
+   of the view it struck on. Far off a deep rumble; nearer a roll, a bassy boom or a crack
+   (lib/weather/thunder.ts plans each). The thunder is real: recordings fetched the first time a
+   storm is heard (about 1.2 MB, then kept by the browser), each played a little slower or quicker
+   and the farther the more muffled. Until they have come, or if they can't, a stand-in made from
+   filtered noise plays instead. The rain is made from filtered noise.
 
    A browser lets a page make sound only once someone has clicked or pressed a key on it, so it
    starts then. It is silent while the page is hidden, with "Weather on the map" off, and with
    "Weather sounds" off in the weather settings, which also set its volume (lib/weather/map.ts). */
-import { thunderOf, type Thunder, type ThunderKind } from "@/lib/weather/thunder"
+import { CLIPS, clipFor, thunderOf, type ClipPlay, type Thunder, type ThunderKind } from "@/lib/weather/thunder"
 
-// Measured at the default volume (60%), rendered offline through playThunder (loudest 0.3 s),
-// also through a 200 Hz highpass for a laptop's small speakers: a storm's rain about -31 dBFS,
-// a drizzle about -39; on a laptop a far rumble about -24, a roll or a boom about -20, a near
-// crack about -16, every peak about -4 or quieter. So thunder stands clear of the rain on any
-// speaker, without startling.
+const CLIP_URL = (file: string) => `${import.meta.env.BASE_URL}sounds/thunder/${file}`
+
+// Measured at the default volume (60%), rendered offline through playClip and playThunder
+// (loudest 0.3 s), also through a 200 Hz highpass for a laptop's small speakers: a storm's rain
+// about -31 dBFS, a drizzle about -39; on a laptop the recordings of a far rumble about -23, a
+// roll -19 to -22, a boom -20 to -23, a near crack -16 to -18, every peak about -4 or quieter,
+// and the stand-in about the same. So thunder stands clear of the rain on any speaker, without
+// startling.
 const LEVEL = 0.55 // the whole at full volume, before the compressor
 const THUNDER = 1.7 // thunder over the rain
+const RECORDED = 4 // the recordings over the rain (they come evened out at -16 dBFS)
 const NOISE_S = 8 // seconds of noise, looped
 
 export class WeatherSound {
@@ -33,6 +39,9 @@ export class WeatherSound {
   private unlocked = false
   private sleepTimer = 0
   private last = { level: -1, rain: -1 }
+  private clips: (AudioBuffer | null)[] = CLIPS.map(() => null) // the recordings, as they come
+  private fetching = false
+  private lastClip = -1
 
   constructor() {
     // The first click or key press anywhere lets the page make sound (and a context made before it
@@ -74,10 +83,34 @@ export class WeatherSound {
     const ctx = this.ctx
     if (!this.audible || !ctx || ctx.state !== "running" || !this.master) return
     if (!this.brown || !this.pink) return
+    this.fetchClips()
     const plan = thunderOf(Math.random, distance, strength, kind)
-    playThunder(ctx, plan, { brown: this.brown, pink: this.pink }, this.master, ctx.currentTime + plan.delay, pan)
-    this.thunders.push(plan.kind)
+    const t0 = ctx.currentTime + plan.delay
+    const play = clipFor(Math.random, plan, distance, strength, this.lastClip)
+    const clip = this.clips[play.clip]
+    if (clip) {
+      playClip(ctx, clip, play, this.master, t0, pan)
+      this.lastClip = play.clip
+    } else {
+      playThunder(ctx, plan, { brown: this.brown, pink: this.pink }, this.master, t0, pan)
+    }
+    this.thunders.push(clip ? CLIPS[play.clip].file : `${plan.kind} (made)`)
     if (this.thunders.length > 20) this.thunders.shift()
+  }
+
+  // The recordings, fetched once, the first time a storm is heard; one that can't be had leaves
+  // the stand-in to play for it.
+  private fetchClips() {
+    const ctx = this.ctx
+    if (this.fetching || !ctx) return
+    this.fetching = true
+    CLIPS.forEach((c, i) => {
+      fetch(CLIP_URL(c.file))
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${r.status}`))))
+        .then((b) => ctx.decodeAudioData(b))
+        .then((buf) => { this.clips[i] = buf })
+        .catch((e) => console.warn(`thunder ${c.file}: ${e}`))
+    })
   }
 
   private update() {
@@ -87,6 +120,7 @@ export class WeatherSound {
     window.clearTimeout(this.sleepTimer)
     this.sleepTimer = 0
     if (ctx.state === "suspended") void ctx.resume()
+    if (this.storm > 0.05) this.fetchClips()
     const t = ctx.currentTime
     const level = this.volume * LEVEL
     if (Math.abs(level - this.last.level) > 0.005) {
@@ -161,6 +195,28 @@ export class WeatherSound {
 }
 
 const GESTURES = ["pointerdown", "keydown", "touchend"] as const
+
+// A recording of thunder from `t0` on: at its speed, through the air's lowpass, at its level,
+// panned to its side. It starts with a 15 ms swell so nothing clicks. The same for the page and
+// for measuring it offline.
+export function playClip(ctx: BaseAudioContext, clip: AudioBuffer, play: ClipPlay, out: AudioNode, t0: number, pan: number) {
+  const src = ctx.createBufferSource()
+  src.buffer = clip
+  src.playbackRate.value = play.rate
+  const lp = ctx.createBiquadFilter()
+  lp.type = "lowpass"
+  lp.Q.value = 0.5
+  lp.frequency.value = play.lowpass
+  const g = ctx.createGain()
+  const level = play.level * RECORDED
+  g.gain.setValueAtTime(0, t0)
+  g.gain.linearRampToValueAtTime(level, t0 + 0.015)
+  const p = ctx.createStereoPanner()
+  p.pan.value = pan
+  src.connect(lp).connect(g).connect(p).connect(out)
+  src.start(t0)
+  src.onended = () => { for (const n of [src, lp, g, p]) n.disconnect() }
+}
 
 // One thunder, from `t0` on: each layer's noise through a highpass, a lowpass that deepens as it
 // rolls away and a low shelf for the bassy kinds, shaped by its curve, panned to its side. The

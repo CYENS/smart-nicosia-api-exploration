@@ -6,7 +6,9 @@ import { test } from "node:test"
 import { skyAt } from "../src/lib/map/sky.ts"
 import { boltOf, brightness, flashOf, MAX_PER_SECOND, MIN_DARK_MS, nextAfter, RISE_MS } from "../src/lib/weather/bolt.ts"
 import { conditionsOf, isClear, lightningFor, stormAmount, weatherWord, type Weather } from "../src/lib/weather/look.ts"
-import { MAX_TONE, thunderDelay, thunderKind, thunderOf, type ThunderKind } from "../src/lib/weather/thunder.ts"
+import { existsSync } from "node:fs"
+
+import { CLIPS, clipFor, MAX_LOWPASS, MAX_TONE, thunderDelay, thunderKind, thunderOf, type ThunderKind } from "../src/lib/weather/thunder.ts"
 
 const NOON = skyAt(new Date("2026-11-17T10:00:00Z")) // 12:00 in Nicosia
 const NIGHT = skyAt(new Date("2026-11-17T18:00:00Z")) // 20:00
@@ -146,4 +148,25 @@ test("every kind is peaceful: swells from silence, never clicks, never shrill, f
   assert.equal(kinds.size, 4)
   const loudest = (d: number) => Math.max(...thunderOf(seeded(9), d, 1).layers.map((l) => l.level))
   assert.ok(loudest(300) > loudest(7500) * 2, "near thunder louder than far")
+})
+
+test("real recordings: every kind has some, each file is there, and no two strikes sound the same", () => {
+  for (const kind of ["rumble", "roll", "boom", "crack"] as ThunderKind[]) assert.ok(CLIPS.filter((c) => c.kind === kind).length >= 3, kind)
+  for (const c of CLIPS) assert.ok(existsSync(new URL(`../public/sounds/thunder/${c.file}`, import.meta.url)), c.file)
+  const rand = seeded(21)
+  let last = -1
+  for (let i = 0; i < 300; i++) {
+    const d = rand() * 9000
+    const t = thunderOf(rand, d, 1)
+    const p = clipFor(rand, t, d, 1, last)
+    assert.equal(CLIPS[p.clip].kind, t.kind, "a recording of the kind planned")
+    assert.notEqual(p.clip, last, "never the one just heard")
+    assert.ok(p.rate >= 0.86 && p.rate <= 1.06, "a little slower or quicker")
+    assert.ok(p.level > 0 && p.level <= 1 && p.lowpass <= MAX_LOWPASS)
+    last = p.clip
+  }
+  const t = thunderOf(seeded(4), 2000, 1, "roll")
+  const far = clipFor(seeded(4), t, 7500, 1), near = clipFor(seeded(4), t, 300, 1)
+  assert.ok(far.lowpass < 1000 && near.lowpass > 5000, "the air takes the highs off far thunder")
+  assert.ok(near.level > far.level * 2, "and it is quieter")
 })
