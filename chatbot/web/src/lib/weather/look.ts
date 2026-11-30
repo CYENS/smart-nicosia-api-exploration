@@ -28,11 +28,12 @@ export type Conditions = {
   fog: number // how short the view is: mist, then fog
   dust: number // Saharan dust in the air
   wet: number // how wet the streets are, still after the rain stops
+  storm: number // a thunderstorm: how often the lightning flashes, from a slight storm to a severe one (0: none)
   windKmh: number
   windTo: number // the bearing the wind blows towards, degrees from north
 }
 
-export const CLEAR: Conditions = { cloud: 0, shade: 0, rain: 0, snow: 0, fog: 0, dust: 0, wet: 0, windKmh: 0, windTo: 0 }
+export const CLEAR: Conditions = { cloud: 0, shade: 0, rain: 0, snow: 0, fog: 0, dust: 0, wet: 0, storm: 0, windKmh: 0, windTo: 0 }
 
 export const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -65,6 +66,16 @@ export function dustAmount(dust: number | null, aod: number | null) {
   return clamp01(Math.max(byDust, byAod))
 }
 
+// A thunderstorm, from the WMO weather code Open-Meteo gives (95 a slight or moderate storm, 96
+// with hail, 99 with heavy hail) and how hard it rains (0 to 1): a slight storm flashes now and
+// then (0.5), a downpour more often (0.8), one with hail the most (0.85 and 1). Anything else: 0.
+export function stormAmount(code: number | null, rain: number) {
+  if (code === 99) return 1
+  if (code === 96) return 0.85
+  if (code === 95) return clamp01(0.5 + 0.3 * rain)
+  return 0
+}
+
 export function conditionsOf(w: Weather | null | undefined): Conditions {
   if (!w) return CLEAR
   const total = num(w.cloud_pct)
@@ -79,6 +90,9 @@ export function conditionsOf(w: Weather | null | undefined): Conditions {
     ? 1 - (1 - (low ?? 0) / 100) * (1 - 0.8 * (mid ?? 0) / 100) * (1 - 0.3 * (high ?? 0) / 100)
     : (total ?? 0) / 100 * 0.75
   if (rain > 0) shade = Math.max(shade, 0.75 + 0.25 * rain)
+  // A thunderstorm's cloud is deep and dark, even in the hour it doesn't rain much.
+  const storm = stormAmount(num(w.code), rain)
+  if (storm > 0) shade = Math.max(shade, 0.85)
   const fog = Math.max(num(w.visibility_m) !== null ? fogAmount(num(w.visibility_m)!) : 0, w.code === 45 || w.code === 48 ? 0.6 : 0)
   const wetMm = Math.max(num(w.wet_mm) ?? 0, rainMm)
   return {
@@ -89,6 +103,7 @@ export function conditionsOf(w: Weather | null | undefined): Conditions {
     fog,
     dust: dustAmount(num(w.dust_ugm3), num(w.aod)),
     wet: clamp01(Math.max(wetMm / 2, rain > 0 ? 0.5 + rain / 2 : 0)),
+    storm,
     windKmh: Math.max(num(w.wind_kmh) ?? 0, 0),
     windTo: ((num(w.wind_from_deg) ?? 0) + 180) % 360,
   }
@@ -100,6 +115,7 @@ export function mixConditions(a: Conditions, b: Conditions, t: number): Conditio
   return {
     cloud: lerp(a.cloud, b.cloud, t), shade: lerp(a.shade, b.shade, t), rain: lerp(a.rain, b.rain, t),
     snow: lerp(a.snow, b.snow, t), fog: lerp(a.fog, b.fog, t), dust: lerp(a.dust, b.dust, t), wet: lerp(a.wet, b.wet, t),
+    storm: lerp(a.storm, b.storm, t),
     windKmh: lerp(a.windKmh, b.windKmh, t), windTo: (a.windTo + turn * t + 360) % 360,
   }
 }
@@ -109,7 +125,7 @@ const shadeOf = (c: Conditions) => smoothstep(0.08, 0.9, c.shade)
 const greyOf = (c: Conditions) => smoothstep(0.1, 0.95, c.cloud)
 
 export function isClear(c: Conditions) {
-  return shadeOf(c) === 0 && greyOf(c) === 0 && c.rain === 0 && c.fog === 0 && c.dust === 0 && c.wet === 0
+  return shadeOf(c) === 0 && greyOf(c) === 0 && c.rain === 0 && c.fog === 0 && c.dust === 0 && c.wet === 0 && c.storm === 0
 }
 
 // -- colour ---------------------------------------------------------------------------------------
@@ -368,6 +384,29 @@ export function rainFor(c: Conditions, sky: Sky, tune: RainTuning = RAIN_TUNING)
     color: rgb(snow ? "#f4f7fb" : lit ? "#f1f5fa" : "#a9b8cf"),
     windTo: c.windTo,
     slant: clamp01(c.windKmh / 45) * 0.8,
+  }
+}
+
+// -- lightning -----------------------------------------------------------------------------------
+
+export type Lightning = {
+  every: number // seconds between flashes, on average
+  strikes: number // the share of flashes that come down to the ground as a bolt (the rest light the cloud from inside)
+  glow: number // how brightly a flash lights the cloud and the city, 0 to 1
+  bolt: number // how bright a bolt's channel is, 0 to 1
+}
+
+// In a thunderstorm the cloud lights up from inside now and then, and some of the flashes come
+// down to the ground as a forked bolt. A slight storm flashes every 14 seconds or so, a severe one
+// every 5. By day a flash barely lifts the light; at night it lights up the whole city.
+export function lightningFor(c: Conditions, sky: Sky): Lightning | null {
+  if (c.storm <= 0.05) return null
+  const glow = { day: 0.16, golden: 0.24, twilight: 0.38, night: 0.5 }[sky.period]
+  return {
+    every: lerp(14, 5, c.storm),
+    strikes: lerp(0.35, 0.6, c.storm),
+    glow: glow * lerp(0.7, 1, c.storm),
+    bolt: sky.period === "day" ? 0.85 : 1,
   }
 }
 
