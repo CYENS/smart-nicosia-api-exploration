@@ -334,16 +334,36 @@ def _visit_cyprus(agent) -> dict:
     return status("live", cal.fetched_at or None, note)
 
 
-def _adsb(agent) -> dict:
+def _flightradar24(agent) -> dict:
     sky = getattr(agent, "sky", None)
-    hit = sky.aircraft.health() if sky is not None else None
+    fr = getattr(sky, "flightradar", None) if sky is not None else None
+    hit = fr.health() if fr is not None else None
+    if hit is not None and not hit.get("enabled"):
+        return status("unavailable", note="switched off in the settings (CHATBOT_FLIGHTRADAR24); adsb.lol stands in")
     if hit is None:
         return status("waiting", note="read while the aircraft layer is on the map")
     if hit.get("error"):
         at = hit.get("read_ok_at") or hit.get("read_at")
+        return status("stale" if hit.get("read_ok_at") else "unavailable", at,
+                      f"{hit['error']}; adsb.lol stands in")
+    return status("live", hit.get("read_ok_at"), f"{hit['count']} flights over Cyprus (unofficial feed)")
+
+
+def _adsb(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    hit = sky.aircraft.health() if sky is not None else None
+    if hit is None:
+        fr = getattr(sky, "flightradar", None) if sky is not None else None
+        if fr is not None and fr.enabled and fr.read_ok_at is not None:
+            return status("waiting", note="standing by while Flightradar24 answers")
+        return status("waiting", note="read while the aircraft layer is on the map")
+    if hit.get("error"):
+        at = hit.get("read_ok_at") or hit.get("read_at")
         return status("stale" if hit.get("read_ok_at") else "unavailable", at, hit["error"])
-    return status("live", hit.get("read_ok_at"),
-                  f"{hit['count']} aircraft within 40 nm (partial community coverage)")
+    note = f"{hit['count']} aircraft over Cyprus (partial community coverage)"
+    if hit.get("live_feed") == "flightradar24":
+        note = "standing by while Flightradar24 answers"
+    return status("live", hit.get("read_ok_at"), note)
 
 
 def _iss(agent) -> dict:
@@ -423,6 +443,7 @@ PROBES: dict[str, Callable] = {
     "waze_traffic": _road_reports("waze_traffic"),
     "cynap_its": _cynap_its,
     "swarco_traffic": _swarco,
+    "flightradar24": _flightradar24,
     "adsb_lol": _adsb,
     "celestrak_iss": _iss,
     "registers": _registers,
