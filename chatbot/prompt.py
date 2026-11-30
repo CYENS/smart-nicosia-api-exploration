@@ -568,7 +568,7 @@ shows a past moment within the last 24 h). Show the aircraft `layer_ref` with `s
 ("CY121, Beirut to Larnaca, 23,500 ft and climbing").
 - "Flights landing at Larnaca now", "what's leaving Paphos?": get_sky with `airport` ('LCA', \
 'PFO', 'ECN') and `direction` ('arriving' or 'departing'); the items come nearest the airport \
-first. Give a short table from the `data_ref` when there are more than three.
+first. Flights to or from Larnaca and Paphos are known wherever they are, from take-off (`far` true when outside the island's area); say how far out they are. Give a short table from the `data_ref` when there are more than three.
 - "What's that plane over the old town?", "what just flew over me?": get_sky with `near_place` \
 (or `near_lat`/`near_lon`, or 'my location') and `include_ground` false; the first item is the \
 nearest and `nearest_route` gives its airline, aircraft and airports. Offer to open it \

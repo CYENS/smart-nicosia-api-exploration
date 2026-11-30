@@ -30,7 +30,8 @@ def _sky(ctx: ToolContext):
 @tool("get_sky",
       "What is flying over Cyprus right now (or at a past moment of the city clock, `at`), and "
       "when the International Space Station (ISS) next passes visibly overhead. Live flights "
-      "come from Flightradar24's web feed over the whole island and its approaches (callsign, "
+      "come from Flightradar24's web feed over the whole island and its approaches, plus every "
+      "flight to or from Larnaca and Paphos wherever it is in the world (`far` true) (callsign, "
       "flight number, airline, origin and destination airports, type, registration, altitude, "
       "speed, vertical rate, squawk); when that feed fails, adsb.lol's community receivers take "
       "over and `aircraft.feed` says which one answered. Positions are recorded for 24 hours so "
@@ -189,12 +190,12 @@ def h_get_sky(ctx: ToolContext, a: dict) -> dict:
             rows.append({k: item.get(k) for k in (
                 "id", "callsign", "flight_number", "airline", "origin", "destination", "type",
                 "registration", "altitude_ft", "speed_kmh", "vertical_rate_fpm", "heading",
-                "squawk", "on_ground", "distance_km",
+                "squawk", "on_ground", "far", "distance_km",
             )} | ({"distance_to_airport_km": item["distance_to_airport_km"]} if "distance_to_airport_km" in item else {})
               | ({"distance_from_place_km": item["distance_from_place_km"]} if "distance_from_place_km" in item else {}))
         rows_keys = ("id", "callsign", "flight_number", "airline", "origin", "destination", "type",
                      "registration", "altitude_ft", "speed_kmh", "vertical_rate_fpm", "track_deg",
-                     "squawk", "on_ground", "distance_km", "distance_to_airport_km",
+                     "squawk", "on_ground", "far", "distance_km", "distance_to_airport_km",
                      "distance_from_place_km")
         res["aircraft"] = {
             "status": ac_snap["status"],

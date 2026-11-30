@@ -33,11 +33,26 @@ export type AircraftItem = {
   fr24_id?: string | null
   feed?: Feed | null
   family?: string | null
+  /** Outside the island's box: a flight to or from Larnaca or Paphos, further away. */
+  far?: boolean
   /** The last few minutes: [lon, lat, altitude_ft, epoch s]. */
   trail?: [number, number, number | null, number?][]
 }
 
 export type Feed = "flightradar24" | "adsb_lol"
+
+export type AirportFilter = { codes: string[]; direction: "to" | "from" | "both" }
+
+export function matchesAirports(a: AircraftItem, f: AirportFilter) {
+  const to = !!a.destination && f.codes.includes(a.destination)
+  const from = !!a.origin && f.codes.includes(a.origin)
+  return f.direction === "to" ? to : f.direction === "from" ? from : to || from
+}
+
+export function describeFilter(f: AirportFilter) {
+  const codes = f.codes.join(" and ")
+  return f.direction === "to" ? `to ${codes}` : f.direction === "from" ? `from ${codes}` : `to and from ${codes}`
+}
 
 export type AircraftBody = {
   status: "live" | "recorded" | "stale" | "unavailable"
@@ -52,6 +67,8 @@ export type AircraftBody = {
   feed?: Feed | null
   feed_label?: string | null
   fallback_reason?: string | null
+  far?: number
+  airports?: string[]
   aircraft: AircraftItem[]
 }
 
@@ -142,8 +159,12 @@ export type SkyLayersState = {
     feed: Feed | null
     feedLabel: string | null
     fallbackReason: string | null
-    /** Only flights heading to this airport (IATA), or every flight. */
-    arrivingAt: string | null
+    /** Only the flights to, from, or to and from these airports (IATA), or every flight. */
+    airportFilter: AirportFilter | null
+    /** How many of the flights are outside the island's box. */
+    far: number
+    /** The airports whose every flight is read wherever it is (LCA, PFO). */
+    airports: string[]
   }
   its: {
     on: boolean
@@ -178,7 +199,9 @@ export const useSkyLayers = create<SkyLayersState>(() => ({
     feed: null,
     feedLabel: null,
     fallbackReason: null,
-    arrivingAt: null,
+    airportFilter: null,
+    far: 0,
+    airports: [],
   },
   its: {
     on: false,

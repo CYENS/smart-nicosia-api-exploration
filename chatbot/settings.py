@@ -49,6 +49,9 @@ class Settings:
     # Read live flights from Flightradar24's web feed (unofficial, against its terms; adsb.lol
     # takes over when it fails). CHATBOT_FLIGHTRADAR24=0 switches it off.
     flightradar24: bool = True
+    # Airports whose every flight is read wherever it is (CHATBOT_FLIGHTRADAR24_AIRPORTS, comma
+    # separated IATA codes; empty for the island's box only).
+    flightradar24_airports: tuple[str, ...] = ("LCA", "PFO")
 
 
 def _flag(value: str | None, default: bool) -> bool:
@@ -79,4 +82,7 @@ def load_settings() -> Settings:
         collect=_flag(env.get("CHATBOT_COLLECT"), False),
         city_fill=_flag(env.get("CHATBOT_CITY_FILL"), True),
         flightradar24=_flag(env.get("CHATBOT_FLIGHTRADAR24"), True),
+        flightradar24_airports=tuple(
+            c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
+        ),
     )
