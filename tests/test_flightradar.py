@@ -10,12 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from chatbot import overview
 from chatbot.entities import Entities
 from chatbot.memory import Memory
-from chatbot.server import app
+from chatbot.routes import sky as sky_routes
+from chatbot.routes import sources as sources_routes
 from chatbot.settings import Settings
 from chatbot.sky import SkyService
 from chatbot.sky.aircraft import ADSB_URL, AircraftTracker, parse_fr24
@@ -321,6 +323,16 @@ def test_flight_card_reads_details_only_when_opened(tmp_path):
     assert ac["vertical_rate_fpm"] == 1216 and ac["feed"] == "flightradar24"
     assert ac["trail_from"] == "details" and len(ac["trail"]) >= 242
     assert ac["estimated_arrival"]
+    # What a Flightradar24-like card shows: the photo and its credit, times in each airport's
+    # zone, the airframe's country and recent flights, the altitude and speed profile, the source.
+    assert ac["photo"]["src"].startswith("https://") and ac["photo"]["credit"] == "Chow Kin Hei - AHKGAP"
+    assert ac["origin"]["tz"] == "Asia/Beirut" and ac["destination"]["tz_abbr"] == "EET"
+    assert ac["times"]["actual_departure"] == 1796065571 and ac["times"]["estimated_arrival"] == 1796067437
+    assert ac["registration_country"] == "Cyprus"
+    assert [f["flight_number"] for f in ac["recent_flights"]][:2] == ["CY120", "CY381"]
+    assert 100 <= len(ac["profile"]) <= 160 and ac["profile"][-1][1] == 23525
+    assert all(p[0] >= q[0] for p, q in zip(ac["profile"][1:], ac["profile"]))
+    assert ac["data_source"] == "Multilateration (MLAT)"
     assert e["sources"][0]["source"] == "flightradar24"
     txt = json.dumps(e)
     assert "—" not in txt and "–" not in txt
@@ -357,8 +369,12 @@ def test_route_and_sources_name_the_live_feed(tmp_path, monkeypatch):
         registers=SimpleNamespace(ready=True, fetched_at=0.0, sources=None),
     )
     monkeypatch.setattr(overview, "_cache", {})
-    with TestClient(app) as client:
-        app.state.agent = fake_agent
+    # Just the two routers, without the full app's start-up warm-ups (they would race the memory).
+    bare = FastAPI()
+    bare.include_router(sky_routes.router)
+    bare.include_router(sources_routes.router)
+    bare.state.agent = fake_agent
+    with TestClient(bare) as client:
         body = client.get("/api/sky/aircraft").json()
         assert body["feed"] == "flightradar24" and body["feed_label"] == "Flightradar24"
         assert body["count"] == 11 and "retry_at" not in body

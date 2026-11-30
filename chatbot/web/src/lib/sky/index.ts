@@ -8,11 +8,14 @@ import { CctvIcon, PlaneIcon, RadarIcon } from "lucide-react"
 import "@/components/sky/rows"
 import "@/components/sky/sections"
 import { KINDS } from "@/lib/entities"
+import { KIND_ZOOM } from "@/lib/map/engine"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
 import { setAircraftOn, setItsOn, startSkyMap } from "@/lib/sky/map"
 import { useSkyLayers } from "@/lib/sky/store"
 
 KINDS.aircraft = { label: "Aircraft", icon: PlaneIcon, chip: "place" }
+// A plane is seen with its trail and the way on to its airport, not at street level.
+KIND_ZOOM.aircraft = 9
 KINDS.its_cctv = { label: "PWD CCTV", icon: CctvIcon, chip: "device" }
 KINDS.its_detector = { label: "Traffic detector", icon: RadarIcon, chip: "device" }
 
