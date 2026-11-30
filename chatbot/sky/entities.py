@@ -3,6 +3,8 @@ and `its_detector` (det-<id>)."""
 
 from __future__ import annotations
 
+import logging
+import threading
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -12,6 +14,7 @@ from chatbot.sky.aircraft import COVERAGE_NOTE, FR24_NOTE
 from chatbot.sky.its import CCTV_COLOR, DETECTOR_CYCLE_COLOR, DETECTOR_VEH_COLOR, LICENCE
 
 TZ = ZoneInfo(TIMEZONE)
+log = logging.getLogger(__name__)
 
 E.KIND_LABELS.update({
     "aircraft": "Aircraft",
@@ -461,23 +464,58 @@ def build_detector(ents, eid: str, near) -> dict | None:
     )
 
 
+SEARCH_FRESH_S = 60.0
+_search_refresh = threading.Lock()
+
+
+def _refresh_for_search(sky) -> None:
+    """Read the flights in the background when someone searches and the layer hasn't lately,
+    so the next keystroke finds them. One at a time, and through the feed's own throttle."""
+    if not _search_refresh.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            sky.aircraft.snapshot()
+        except Exception as e:  # noqa: BLE001
+            log.warning("flight refresh for search failed: %s", e)
+        finally:
+            _search_refresh.release()
+
+    threading.Thread(target=run, name="sky-search-refresh", daemon=True).start()
+
+
+def flight_search_texts(a: dict) -> list:
+    """What a flight is found by: callsign, flight number, registration, type, airline and its
+    route written the ways people type it (BCN LCA, BCN to LCA, BCN-LCA, BCN -> LCA)."""
+    o, d = a.get("origin"), a.get("destination")
+    route = [f"{o} to {d}", f"{o}-{d}", f"{o} -> {d}", f"{o}>{d}", f"{o} {d}"] if o and d else []
+    return [a["callsign"], a.get("registration"), a.get("type"), a["hex"], a.get("flight_number"),
+            a.get("airline"), o, d, *route, "aircraft flight plane"]
+
+
 def search_sky(ents) -> list[dict]:
-    """Cached aircraft (when active) and cached ITS sites for Ctrl K search. Never fetches live."""
+    """Live flights and cached ITS sites for Ctrl K search. Never waits on a feed: when the
+    flights are older than a minute it reads them in the background for the next keystroke."""
     sky = _sky(ents)
     if sky is None:
         return []
     items: list[dict] = []
     last_ac = sky.aircraft._last
+    if not last_ac or sky.now().timestamp() * 1000 - (last_ac.get("fetched_at") or 0) > SEARCH_FRESH_S * 1000:
+        _refresh_for_search(sky)
     if last_ac:
         for a in last_ac.get("aircraft") or []:
+            route = f"{a['origin']} to {a['destination']}" if a.get("origin") and a.get("destination") else None
             detail = " · ".join(x for x in (
+                route,
                 a.get("type"),
-                f"{a['altitude_ft']:,} ft" if a.get("altitude_ft") is not None else None,
-                f"{round(a['speed_kmh'])} km/h" if a.get("speed_kmh") is not None else None,
+                "on the ground" if a.get("on_ground") else (
+                    f"{a['altitude_ft']:,} ft" if a.get("altitude_ft") is not None else None),
             ) if x)
             items.append(E.index_item(
-                a["id"], "aircraft", a["callsign"], "Aircraft", detail or "Live flight",
-                a["lat"], a["lon"], [a["callsign"], a.get("registration"), a.get("type"), a["hex"], a.get("flight_number"), a.get("origin"), a.get("destination"), "aircraft flight plane"],
+                a["id"], "aircraft", a.get("flight_number") or a["callsign"], "Aircraft",
+                detail or "Live flight", a["lat"], a["lon"], flight_search_texts(a),
             ))
     inv = sky.its._sites[1] if sky.its._sites else None
     if inv is None:
