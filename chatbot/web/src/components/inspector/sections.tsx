@@ -1601,17 +1601,21 @@ function CameraPhotos({ entity, ...rest }: SectionProps) {
   return <CameraPhotosInner key={entity.id} entity={entity} {...rest} />
 }
 
+// Kinds whose own section shows their readings and attributes (the flight card), so the
+// generic lists would only repeat them.
+const OWN_CARD = new Set<string>(["aircraft"])
+
 registerInspectorSection({
   id: "headline", order: 10, Component: Headline,
-  when: (e) => !!headlineOf(e) || e.has_series || e.kind === "street_light",
+  when: (e) => !OWN_CARD.has(e.kind) && (!!headlineOf(e) || e.has_series || e.kind === "street_light"),
 })
 registerInspectorSection({
   id: "camera-lines", order: 18, kinds: ["camera"],
   when: (e) => !!(e.counting_lines && e.counting_lines.length > 0), Component: CameraCountingLines,
 })
-registerInspectorSection({ id: "readings", order: 20, Component: Readings })
+registerInspectorSection({ id: "readings", order: 20, when: (e) => !OWN_CARD.has(e.kind), Component: Readings })
 registerInspectorSection({ id: "register", order: 30, kinds: ["register_building"], Component: RegisterNote })
-registerInspectorSection({ id: "attributes", order: 40, Component: Attributes })
+registerInspectorSection({ id: "attributes", order: 40, when: (e) => !OWN_CARD.has(e.kind), Component: Attributes })
 registerInspectorSection({ id: "camera-photos", order: 41, kinds: ["camera"], Component: CameraPhotos })
 registerInspectorSection({
   id: "camera-maps", order: 42, kinds: ["camera"], when: (e) => !!e.center || !!e.location_edit, Component: CameraMapLinks,

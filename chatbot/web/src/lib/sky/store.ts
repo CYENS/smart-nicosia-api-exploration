@@ -1,4 +1,5 @@
-/* State and API fetches for Living Sky (adsb.lol live aircraft + 24 h replay, CelesTrak ISS
+/* State and API fetches for Living Sky (live flights over Cyprus from Flightradar24, adsb.lol
+   when it fails, 24 h replay; CelesTrak ISS
    visible passes) and CyNAP ITS infrastructure (PWD CCTV and urban loop detectors + Swarco probe). */
 import { create } from "zustand"
 
@@ -25,7 +26,18 @@ export type AircraftItem = {
   distance_km?: number | null
   seen_s?: number | null
   reported: number
+  flight_number?: string | null
+  origin?: string | null
+  destination?: string | null
+  airline?: string | null
+  fr24_id?: string | null
+  feed?: Feed | null
+  family?: string | null
+  /** The last few minutes: [lon, lat, altitude_ft, epoch s]. */
+  trail?: [number, number, number | null, number?][]
 }
+
+export type Feed = "flightradar24" | "adsb_lol"
 
 export type AircraftBody = {
   status: "live" | "recorded" | "stale" | "unavailable"
@@ -37,6 +49,9 @@ export type AircraftBody = {
   fetched_at: number
   as_of?: string
   coverage_note?: string
+  feed?: Feed | null
+  feed_label?: string | null
+  fallback_reason?: string | null
   aircraft: AircraftItem[]
 }
 
@@ -124,6 +139,9 @@ export type SkyLayersState = {
     coverageNote: string | null
     fetchedAt: number | null
     past: boolean
+    feed: Feed | null
+    feedLabel: string | null
+    fallbackReason: string | null
   }
   its: {
     on: boolean
@@ -155,6 +173,9 @@ export const useSkyLayers = create<SkyLayersState>(() => ({
     coverageNote: null,
     fetchedAt: null,
     past: false,
+    feed: null,
+    feedLabel: null,
+    fallbackReason: null,
   },
   its: {
     on: false,
@@ -204,4 +225,13 @@ export async function fetchITS(signal?: AbortSignal): Promise<ITSBody> {
   const r = await fetch("/api/sky/its", { signal })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return (await r.json()) as ITSBody
+}
+
+/** The latest live (or replayed) state of every plane by id, for the open flight card. */
+export const useLiveAircraft = create<{ byId: Record<string, AircraftItem> }>(() => ({ byId: {} }))
+
+export function setLiveAircraft(items: AircraftItem[]) {
+  const byId: Record<string, AircraftItem> = {}
+  for (const a of items) byId[a.id.toLowerCase()] = a
+  useLiveAircraft.setState({ byId })
 }
