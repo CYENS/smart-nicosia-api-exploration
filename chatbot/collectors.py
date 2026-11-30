@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import math
 import os
 import re
 import subprocess
@@ -25,12 +26,14 @@ import time
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 import duckdb
 
 from collector import controls, db, scheduler, sun
+from collector import weather as wx
 from collector.backfill import DEFAULT_TYPES, WHAT, BackfillOptions, run_backfill
 from collector.catalog import COMMON_SETTINGS, GROUPS, JOB_INFO, SETTING_LABELS, UNRECORDED
 from collector.config import Config, load_config
@@ -163,6 +166,48 @@ def parse_backfill_options(body: dict[str, Any], now: datetime, tz_name: str
     return opts, summary
 
 
+WEATHER_MIN_CALLS = 50
+
+
+def parse_weather_backfill(body: dict[str, Any], today: date
+                           ) -> tuple[wx.WeatherBackfillOptions, dict[str, Any]]:
+    """Validate a weather backfill from /admin: {"first": "YYYY-MM-DD", "last": "YYYY-MM-DD"
+    (default today), "air": bool, "redo": bool, "max_calls": int}. Days are UTC days."""
+    def day(key: str, default: date | None) -> date:
+        raw = body.get(key)
+        if raw in (None, "") and default is not None:
+            return default
+        if not isinstance(raw, str):
+            raise ValueError(f"{key} must be a YYYY-MM-DD date")
+        try:
+            return date.fromisoformat(raw.strip())
+        except ValueError:
+            raise ValueError(f"{key} must be a valid YYYY-MM-DD date") from None
+
+    first, last = day("first", None), day("last", today)
+    if first < wx.ERA5_FROM:
+        raise ValueError(f"the weather archive starts on {wx.ERA5_FROM:%d %B %Y}")
+    if last > today:
+        raise ValueError("the last day can't be in the future")
+    if first > last:
+        raise ValueError("the first day comes after the last")
+    flags = {}
+    for key in ("air", "redo"):
+        v = body.get(key, key == "air")
+        if not isinstance(v, bool):
+            raise ValueError(f"{key} must be true or false")
+        flags[key] = v
+    cap = body.get("max_calls", wx.DEFAULT_MAX_CALLS)
+    if isinstance(cap, bool) or not isinstance(cap, int) or not (
+            WEATHER_MIN_CALLS <= cap <= wx.MAX_CALLS_LIMIT):
+        raise ValueError(f"max_calls must be between {WEATHER_MIN_CALLS} and "
+                         f"{wx.MAX_CALLS_LIMIT}")
+    opts = wx.WeatherBackfillOptions(first=first, last=last, air=flags["air"], redo=flags["redo"],
+                                     max_calls=float(cap))
+    return opts, {"first": first.isoformat(), "last": last.isoformat(), "air": flags["air"],
+                  "redo": flags["redo"], "max_calls": cap}
+
+
 class TooSoon(Exception):
     """Run now was asked for the same job less than RUN_NOW_EVERY_S ago."""
 
@@ -248,6 +293,9 @@ class Collectors:
         self.record_default = record_default
         self.tick_s = tick_s
         self._client = client
+        # Called when a weather backfill ends, so the twin's readers see the new hours at once.
+        self.on_weather_change: Callable[[], None] | None = None
+        self.weather_pace_s = wx.PACE_S_PER_CALL  # the pause per Open-Meteo call (tests: none)
         self._cv = threading.Condition()
         self._queue: list[str] = []  # jobs asked for with Run now, in order
         self._hold_until = 0.0  # monotonic time before which the queue waits
@@ -264,6 +312,10 @@ class Collectors:
         self._bf_thread: threading.Thread | None = None
         self._bf_stop: threading.Event | None = None
         self._bf_state: dict[str, Any] | None = None
+        self._wx_lock = threading.Lock()
+        self._wx_thread: threading.Thread | None = None
+        self._wx_stop: threading.Event | None = None
+        self._wx_state: dict[str, Any] | None = None
 
     # -- state -------------------------------------------------------------------------------
 
@@ -306,12 +358,18 @@ class Collectors:
             bf_thread = self._bf_thread
         if bf_stop is not None:
             bf_stop.set()
+        with self._wx_lock:
+            wx_stop, wx_thread = self._wx_stop, self._wx_thread
+        if wx_stop is not None:
+            wx_stop.set()
         with self._cv:
             self._cv.notify_all()
         if self._thread is not None:
             self._thread.join(timeout)
         if bf_thread is not None:
             bf_thread.join(min(timeout, 15.0))
+        if wx_thread is not None:
+            wx_thread.join(min(timeout, 15.0))
 
     def _run(self) -> None:
         next_pass = time.monotonic()
@@ -582,6 +640,135 @@ class Collectors:
             },
         }
 
+    # -- weather backfill --------------------------------------------------------------------
+
+    def weather_estimate(self, body: dict[str, Any]) -> dict[str, Any]:
+        """What a weather backfill of these days would fetch and spend, against what the memory
+        already holds."""
+        opts, _ = parse_weather_backfill({**body, "max_calls": wx.DEFAULT_MAX_CALLS},
+                                         db.utcnow().astimezone(timezone.utc).date())
+        held: dict = {}
+        unknown = False
+        if not opts.redo:
+            try:
+                with self.memory.reading(timeout=2.0) as con:
+                    held = wx.held_by_day(con)
+            except FileNotFoundError:
+                held = {}
+            except (Unavailable, duckdb.Error):
+                held, unknown = {}, True
+        months = held_months = 0
+        calls = 0.0
+        for c in wx.plan(opts.first, opts.last):
+            weather_done, air_done = wx.chunk_held(c, held)
+            air_done = air_done or not (opts.air and c.air)
+            if weather_done and air_done:
+                held_months += 1
+                continue
+            months += 1
+            calls += (0 if weather_done else wx.call_weight(c.days, len(wx.HOURLY))) + (
+                0 if air_done else wx.call_weight(c.days, len(wx.AIR_HOURLY)))
+        return {"months": months, "months_held": held_months, "held_unknown": unknown,
+                "calls": round(calls, 1),
+                "minutes": math.ceil(calls * wx.PACE_S_PER_CALL / 60),
+                "free_calls_per_day": wx.FREE_CALLS_PER_DAY}
+
+    def start_weather_backfill(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start a weather backfill on a background thread, under its own file lock (a
+        `collector weather-backfill` elsewhere holds the same one)."""
+        now = db.utcnow()
+        opts, summary = parse_weather_backfill(body, now.astimezone(timezone.utc).date())
+        opts.pace_s_per_call = self.weather_pace_s
+        cfg = self.config()
+        with self._wx_lock:
+            if self._wx_thread is not None and self._wx_thread.is_alive():
+                raise BackfillBusy("A weather backfill is already running.")
+            lock = scheduler.FileLock(scheduler.lock_path(self.base, "weather-backfill"))
+            if not lock.acquire():
+                raise BackfillBusy("Another weather backfill is already running on this "
+                                   "database.")
+            stop = threading.Event()
+            self._wx_stop = stop
+            state: dict[str, Any] = {**_WEATHER_IDLE, "status": "running",
+                                     "started_at": _iso(now), "options": summary}
+            self._wx_state = state
+
+            def on_progress(r: wx.WeatherBackfillReport, message: str) -> None:
+                with self._wx_lock:
+                    state.update(_weather_progress(r))
+                    if message and (not state["recent_log"] or state["recent_log"][-1] != message):
+                        state["recent_log"] = [*state["recent_log"][-5:], message]
+
+            def worker() -> None:
+                try:
+                    report = wx.run_weather_backfill(cfg, opts, client=self._client, stop=stop,
+                                                     on_progress=on_progress)
+                    with self._wx_lock:
+                        state.update(_weather_progress(report))
+                        state["finished_at"] = _iso(db.utcnow())
+                        if report.stopped:
+                            state["status"] = "stopped"
+                        elif report.errors and not (report.hours or report.air_hours
+                                                    or report.months_held):
+                            state["status"] = "error"
+                        else:
+                            state["status"] = "done"
+                except Exception as e:  # noqa: BLE001
+                    log.exception("weather backfill failed")
+                    with self._wx_lock:
+                        state["finished_at"] = _iso(db.utcnow())
+                        state["status"] = "error"
+                        state["errors"] = [f"{type(e).__name__}: {e}"]
+                finally:
+                    lock.release()
+                    if self.on_weather_change is not None:
+                        self.on_weather_change()
+
+            t = threading.Thread(target=worker, name="twin-weather-backfill", daemon=True)
+            self._wx_thread = t
+            t.start()
+            return dict(state)
+
+    def stop_weather_backfill(self) -> bool:
+        """Ask a running weather backfill to stop; the months it finished are kept."""
+        with self._wx_lock:
+            if self._wx_thread is not None and self._wx_thread.is_alive() and self._wx_stop:
+                self._wx_stop.set()
+                if self._wx_state is not None and self._wx_state["status"] == "running":
+                    self._wx_state["status"] = "stopping"
+                return True
+        return False
+
+    def _weather_report(self, held: dict[str, Any] | None, last_run: dict[str, Any] | None,
+                        now: datetime) -> dict[str, Any]:
+        with self._wx_lock:
+            alive = self._wx_thread is not None and self._wx_thread.is_alive()
+            state = dict(self._wx_state or _WEATHER_IDLE)
+            state["errors"] = list(state["errors"])
+            state["recent_log"] = list(state["recent_log"])
+        elsewhere = False
+        if not alive:
+            lock = scheduler.FileLock(scheduler.lock_path(self.base, "weather-backfill"))
+            if lock.acquire():
+                lock.release()
+            else:
+                elsewhere = True
+        return {
+            # readable False: the memory was busy or missing just now, so the page keeps what it
+            # last read rather than saying nothing is held.
+            "held": {**(held or wx.summary(None)), "readable": held is not None},
+            "backfill": {**state, "elsewhere_now": elsewhere, "last_run": last_run},
+            "limits": {
+                "earliest": wx.ERA5_FROM.isoformat(), "history_from": wx.HISTORY_FROM.isoformat(),
+                "air_from": wx.AIR_FROM.isoformat(),
+                "today": now.astimezone(timezone.utc).date().isoformat(),
+                "free_calls_per_day": wx.FREE_CALLS_PER_DAY,
+                "default_max_calls": wx.DEFAULT_MAX_CALLS, "min_calls": WEATHER_MIN_CALLS,
+                "max_calls_limit": wx.MAX_CALLS_LIMIT,
+            },
+            "sources": wx.SOURCES,
+        }
+
     # -- one job in depth ("How it's collected") ---------------------------------------------
 
     def how(self, name: str, now: datetime | None = None) -> dict:
@@ -648,7 +835,6 @@ class Collectors:
              "default": base.night_only},
         ] + [{"key": k, "label": SETTING_LABELS[k], "value": _shown_value(getattr(cfg, k)),
               "default": None} for k in (*job.settings, *COMMON_SETTINGS)]
-        address = cfg.base_url if job.nokia else cfg.nap_url
         return {
             "name": name,
             "title": info.title,
@@ -659,8 +845,8 @@ class Collectors:
             "source": _source(info.source),
             "doc": inspect.getdoc(type(job)) or None,
             "code": code_location(type(job)),
-            "calls": [{"endpoint": e, "method": "GET",
-                       "url": f"{address}/{e}" if job.nokia else address} for e in job.calls],
+            "calls": [{"endpoint": e, "method": "GET", "url": job.call_url(e, cfg)}
+                      for e in job.calls],
             "cost": {"per_run": round(budget.requests_per_run, 1),
                      "per_day": round(budget.requests_per_day),
                      "why": job.cost_note(counts or KNOWN_COUNTS, cfg),
@@ -689,6 +875,7 @@ class Collectors:
         newest_run = None
         bf_last: dict[str, Any] | None = None
         bf_progress: dict[str, Any] = {"devices_done": 0, "devices_total": 0, "by_type": []}
+        wx_held: dict[str, Any] | None = None
         try:
             store["size_mb"] = round(self.memory.path.stat().st_size / 1e6, 1)
             with self.memory.reading(timeout=2.0) as con:
@@ -711,7 +898,7 @@ class Collectors:
                         "_last_ok": last_ok, "_started": started,
                     }
                     per_job_24h[name] = int(req or 0)
-                    if name != "backfill":
+                    if name not in ("backfill", "weather_backfill"):  # this server's own
                         newest_run = max(filter(None, (newest_run, started)), default=None)
                 counts = dict(con.execute(
                     "SELECT type, count(*) FROM devices WHERE in_inventory GROUP BY type"
@@ -721,6 +908,7 @@ class Collectors:
                     bf_last = {k: b[k] for k in (
                         "status", "started", "seconds", "requests", "rows", "message"
                     )}
+                wx_held = wx.summary(con)
                 try:
                     prog_rows = con.execute(
                         """SELECT d.type, count(DISTINCT bp.device) FILTER (WHERE bp.done),
@@ -843,7 +1031,28 @@ class Collectors:
             "cadences": list(controls.CADENCES),
             "changed_at": page.changed_at,
             "backfill": self._backfill_report(bf_last, bf_progress),
+            "weather": self._weather_report(
+                wx_held, {k: last["weather_backfill"][k] for k in (
+                    "status", "started", "seconds", "requests", "rows", "message")}
+                if "weather_backfill" in last else None, now),
         }
+
+
+_WEATHER_IDLE: dict[str, Any] = {
+    "status": "idle", "started_at": None, "finished_at": None, "options": None,
+    "months_total": 0, "months_done": 0, "months_held": 0, "hours": 0, "air_hours": 0,
+    "calls": 0.0, "requests": 0, "reached": None, "month": None, "errors": [], "recent_log": [],
+    "stopped_by_cap": False, "stopped_by_limit": False,
+}
+
+
+def _weather_progress(r: wx.WeatherBackfillReport) -> dict[str, Any]:
+    return {"months_total": r.months_total, "months_done": r.months_done,
+            "months_held": r.months_held, "hours": r.hours, "air_hours": r.air_hours,
+            "calls": round(r.calls, 1), "requests": r.requests,
+            "reached": r.reached.isoformat() if r.reached else None, "month": r.month,
+            "errors": list(r.errors[:8]), "stopped_by_cap": r.stopped_by_cap,
+            "stopped_by_limit": r.stopped_by_limit}
 
 
 def _first_line(e: Exception) -> str:

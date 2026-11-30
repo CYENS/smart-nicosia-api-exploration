@@ -10,14 +10,15 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from collector.interpret import caqi_band
 
-from chatbot.context import MAP_KEYS, dust_history, weather, weather_history
+from chatbot.context import MAP_KEYS, WEATHER_PAST_DAYS, dust_history, weather, weather_history
 from chatbot.moments import Moments
+from chatbot.weather_memory import WeatherMemory, weather_of
 from chatbot.settings import TIMEZONE
 from chatbot.store import point
 
@@ -130,17 +131,31 @@ def moments_of(agent) -> Moments:
     return m
 
 
+def past_weather(memory: WeatherMemory | None, settings, now: datetime,
+                 at: datetime) -> dict | None:
+    """The modelled weather of the hour holding a past moment: from the twin's memory
+    (chatbot/weather_memory.py), or, for an hour it doesn't hold within the last 62 days, from
+    Open-Meteo's own past days (fetched once an hour for every moment). None: nobody knows."""
+    sky = memory.at(at) if memory is not None else None
+    if sky is not None:
+        return sky
+    if at < now - timedelta(days=WEATHER_PAST_DAYS):
+        return None
+    past = cached("weather_history", 3600, lambda: weather_history(settings)) or {}
+    hour = at.astimezone(TZ).replace(minute=0).strftime("%Y-%m-%dT%H:%M")
+    sky = past.get(hour)
+    if sky:  # the dust of that hour joins the weather the map draws (none if its source failed)
+        dust = cached("dust_history", 3600, lambda: dust_history(settings)) or {}
+        sky = {**sky, "dust_ugm3": None, "aod": None, **dust.get(hour, {}), "source": "forecast"}
+    return sky
+
+
 def strip_at(agent: Agent, at: datetime) -> dict:
     """The strip as it was at a past moment, from the twin's memory: lamps lit, free parking,
     full bins, air and the modelled weather of that hour. Registers have no history, so they
     read as they are now."""
-    past = cached("weather_history", 3600, lambda: weather_history(agent.settings)) or {}
-    hour = at.astimezone(TZ).replace(minute=0).strftime("%Y-%m-%dT%H:%M")
-    sky = past.get(hour)
-    if sky:  # the dust of that hour joins the weather the map draws (none if its source failed)
-        dust = cached("dust_history", 3600, lambda: dust_history(agent.settings)) or {}
-        sky = {**sky, "dust_ugm3": None, "aod": None, **dust.get(hour, {})}
-    out = moments_of(agent).strip_at(at, sky)
+    out = moments_of(agent).strip_at(
+        at, past_weather(weather_of(agent), agent.settings, agent.city.now(), at))
     if agent.registers and agent.registers.ready:
         out["registers"] = {"buildings": len(agent.registers.records())}
     return out

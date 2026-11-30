@@ -7,10 +7,11 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from chatbot.moments import CLOCK_KINDS, MAX_DAYS
+from chatbot.moments import CLOCK_KINDS, MAX_DAYS, local_iso
 from chatbot.overview import moments_of
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
+from chatbot.weather_memory import weather_of
 
 router = APIRouter()
 
@@ -18,9 +19,14 @@ router = APIRouter()
 @router.get("/api/clock")
 def clock(request: Request, days: int = Query(31, ge=1, le=MAX_DAYS)) -> JSONResponse:
     """The track: coverage per kind and in all, per hour, the oldest moment the memory holds,
-    and the events per hour (cached for 5 minutes)."""
-    return JSONResponse(moments_of(agent_of(request)).track(days),
-                        headers={"Cache-Control": "max-age=120"})
+    the events per hour (cached for 5 minutes), and the hours of weather the memory holds,
+    which the clock reaches back to."""
+    agent = agent_of(request)
+    span = weather_of(agent).span()
+    return JSONResponse({**moments_of(agent).track(days), "weather": {
+        "from": local_iso(span["from"]) if span["from"] else None,
+        "to": local_iso(span["to"]) if span["to"] else None}},
+        headers={"Cache-Control": "max-age=120"})
 
 
 @router.get("/api/clock/states")

@@ -15,6 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from chatbot import moments
 from chatbot.agent import Agent
 from chatbot.auth import AuthMiddleware, router as auth_router
 from chatbot.city import CityData
@@ -86,6 +87,10 @@ async def lifespan(app: FastAPI):
     collectors = Collectors(memory, collect_default=settings.collect,
                             record_default=settings.record)
     app.state.collectors = collectors
+    # The clock reaches as far back as the memory holds the weather; a weather backfill that
+    # ends shows its hours at once.
+    moments.WEATHER_REACH = agent.weather_memory.oldest
+    collectors.on_weather_change = agent.weather_memory.forget
     collectors.start()
     log.info("twin's memory: %s (recording %s, full collection %s)", memory.path,
              "on" if collectors.recording() else "off",

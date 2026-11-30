@@ -19,6 +19,7 @@ TABLES = [
     ("traffic_counts", "bucket_start"),
     ("speeds", "bucket_start"),
     ("travel_times", "measured_at"),
+    ("weather_hours", "ts"),
     ("traffic_cameras", None),
     ("attributes", None),
 ]
