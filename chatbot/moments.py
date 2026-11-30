@@ -49,7 +49,26 @@ NOTHING = "the twin's memory holds nothing for this moment"
 
 
 class OutOfRange(ValueError):
-    """A moment the clock can't show: in the future, or further back than MAX_DAYS."""
+    """A moment the clock can't show: in the future, or further back than it reaches."""
+
+
+# How far back the memory holds the weather (chatbot/weather_memory.py), set by the server: the
+# clock reaches that far, past MAX_DAYS, to show the weather of any day it holds. Devices there
+# read as unknown, by the memory's rule.
+WEATHER_REACH: Callable[[], datetime | None] | None = None
+
+
+def reach(now: datetime) -> datetime:
+    """The oldest moment the clock goes to: MAX_DAYS back, or further while the memory holds the
+    weather from further back."""
+    floor = now - timedelta(days=MAX_DAYS)
+    oldest = None
+    if WEATHER_REACH is not None:
+        try:
+            oldest = WEATHER_REACH()
+        except Exception:  # noqa: BLE001 - the 62 days stand
+            log.debug("weather reach unknown", exc_info=True)
+    return min(floor, oldest) if oldest is not None else floor
 
 
 def parse_at(value: str | int | float | None, now: datetime) -> datetime | None:
@@ -69,7 +88,11 @@ def parse_at(value: str | int | float | None, now: datetime) -> datetime | None:
         raise OutOfRange("that moment is in the future; the clock shows the past and now")
     if t >= now - timedelta(minutes=1):
         return None
-    if t < now - timedelta(days=MAX_DAYS):
+    floor = reach(now)
+    if t < floor:
+        if floor < now - timedelta(days=MAX_DAYS):
+            raise OutOfRange(f"the clock reaches back to {floor.astimezone(TZ):%d %b %Y}, the "
+                             "oldest weather the memory holds")
         raise OutOfRange(f"the clock reaches back {MAX_DAYS} days at most")
     return t
 

@@ -184,3 +184,45 @@ def stop_backfill(request: Request) -> JSONResponse:
     c = collectors_of(request)
     c.stop_backfill()
     return _report(c, request, 200)
+
+
+# -- the weather's history ----------------------------------------------------------------------
+
+
+@router.get("/api/admin/collectors/weather/estimate")
+def weather_estimate(request: Request, first: str, last: str | None = None, air: bool = True,
+                     redo: bool = False) -> JSONResponse:
+    """What a weather backfill of these days would fetch and spend, against what the memory
+    already holds. Reading only, so open like the report."""
+    c = collectors_of(request)
+    try:
+        body = c.weather_estimate({"first": first, "last": last, "air": air, "redo": redo})
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return JSONResponse(body, headers=NO_STORE)
+
+
+@router.post("/api/admin/collectors/weather/backfill")
+def start_weather_backfill(request: Request, body: Any = Body(None)) -> JSONResponse:
+    """Fill the twin's memory with the weather of past days, a month at a time, in the
+    background: {"first", "last", "air", "redo", "max_calls"}."""
+    guard_change(request)
+    c = collectors_of(request)
+    if not isinstance(body, dict):
+        raise HTTPException(400, "send the weather backfill's days as a JSON object")
+    try:
+        c.start_weather_backfill(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    except BackfillBusy as e:
+        raise HTTPException(409, str(e)) from None
+    return _report(c, request, 202)
+
+
+@router.post("/api/admin/collectors/weather/backfill/stop")
+def stop_weather_backfill(request: Request) -> JSONResponse:
+    """Ask a running weather backfill to stop; the months it finished are kept."""
+    guard_change(request)
+    c = collectors_of(request)
+    c.stop_weather_backfill()
+    return _report(c, request)
