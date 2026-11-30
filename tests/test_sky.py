@@ -411,6 +411,12 @@ def test_routes_and_sources_probes(tmp_path, monkeypatch):
         registers=SimpleNamespace(ready=True, fetched_at=0.0, sources=None),
     )
 
+    # Record an earlier point at now_dt - 10 min for replay, before the app's start-up warm-up
+    # can hold the memory.
+    past_ac_dt = now_dt - timedelta(minutes=10)
+    past_ac = sky.aircraft.snapshot()["aircraft"][0]
+    assert sky.aircraft.record([{**past_ac, "reported": int(past_ac_dt.timestamp())}], past_ac_dt) >= 1
+
     monkeypatch.setattr(overview, "_cache", {})
     with TestClient(app) as client:
         app.state.agent = fake_agent
@@ -418,11 +424,6 @@ def test_routes_and_sources_probes(tmp_path, monkeypatch):
         r_ac = client.get("/api/sky/aircraft")
         assert r_ac.status_code == 200 and r_ac.json()["count"] == 4
 
-        # Aircraft entity & past moment route resolution (snapshot is already in memory near now_dt;
-        # record an earlier point at now_dt - 10 min for replay)
-        past_ac_dt = now_dt - timedelta(minutes=10)
-        past_ac = sky.aircraft.snapshot()["aircraft"][0]
-        assert sky.aircraft.record([{**past_ac, "reported": int(past_ac_dt.timestamp())}], past_ac_dt) >= 1
         r_ent_ac = client.get(f"/api/entities/{past_ac['id']}", params={"at": (past_ac_dt + timedelta(seconds=10)).isoformat()})
         assert r_ent_ac.status_code == 200 and r_ent_ac.json()["moment"]["known"] is True
 

@@ -76,16 +76,23 @@ GET https://data-live.flightradar24.com/clickhandler/?version=1.5&flight=<flight
 - Same headers. `200 application/json`, `Cache-Control: max-age=16`, about 27 KB with the
   trail.
 - Read: `identification` (`id`, `number.default`, `callsign`), `aircraft` (`model.code`,
-  `model.text`, `registration`, `hex`), `airline` (`name`, `code.iata`, `code.icao`),
-  `airport.origin` and `airport.destination` (`name`, `code.iata`, `code.icao`,
-  `position.latitude`, `position.longitude`, `position.region.city`,
-  `position.country.name`), `status` (`live`, `text`, `generic.status.text`), `time`
-  (`scheduled`, `real`, `estimated`, `other.eta`) and `trail`: a list of `{lat, lng, alt, spd,
-  ts, hd}`, **newest first**.
-- Not read: `aircraft.images` (third-party photos with their own rights), `flightHistory`,
-  `ems`, `availability`, `promote`, `level`, `s`.
+  `model.text`, `registration`, `hex`, and the first of `images.medium`: `src`, `link`,
+  `copyright`, `source`), `airline` (`name`, `code.iata`, `code.icao`), `airport.origin` and
+  `airport.destination` (`name`, `code.iata`, `code.icao`, `position.latitude`,
+  `position.longitude`, `position.region.city`, `position.country.name` and `code`,
+  `timezone.name`, `timezone.abbr`, `timezone.offset`), `status` (`live`, `text`,
+  `generic.status.text`), `time` (`scheduled`, `real`, `estimated`, `other.eta`),
+  `flightHistory.aircraft` (the airframe's last few flights: `identification`, `airport`,
+  `time.real.departure`) and `trail`: a list of `{lat, lng, alt, spd, ts, hd}`, **newest
+  first**.
+- Not read: `ems`, `availability` (it lists what Flightradar24 locks for free users, such as
+  `AGE` and `MSN`), `promote`, `level`, `s`, `aircraft.countryId` (a number with no published
+  table; the country of registration comes from the registration's prefix instead).
+- The photo is a Jetphotos photograph with its photographer's copyright. The card shows it with
+  the photographer's name and a link to its Jetphotos page, as Flightradar24 does, and loads it
+  from Jetphotos' own address without a referrer.
 
-Fixture: `tests/fixtures/sky/fr24_details_cyp121.json` (photos and history removed).
+Fixture: `tests/fixtures/sky/fr24_details_cyp121.json` (one photo of each size kept).
 
 ## How gently it is read
 
@@ -133,4 +140,12 @@ read them as empty. `?at=` replays the planes and their last 5 minutes of trail.
   altitude, callsign labels from mid zoom and altitude and speed when zoomed in, a glide
   between polls (not under reduced motion or a past moment of the clock), and for the open
   flight its whole trail and a dashed line on to the destination.
-- `components/sky/sections.tsx`: the flight card.
+- `components/sky/flight-card.tsx`: the flight card, laid out like a flight tracker's panel: the
+  photo and its credit, callsign with flight number and type badges, the airline, the route with
+  each airport's city and time zone, scheduled, actual and estimated times in each airport's own
+  time, a progress bar (km flown and to go, time since takeoff and to landing), the altitude,
+  then sections for the aircraft (type, registration, country of registration), its recent
+  flights, altitude and speed (vertical speed, track, ground speed, squawk, and
+  `flight-profile.tsx`: two small graphs on one time axis with a crosshair for the pointer and
+  the arrow keys) and the data source (ADS-B, MLAT, satellite or estimated, and the feed).
+  Live numbers come from the layer's latest poll; the rest was read when the flight was opened.
