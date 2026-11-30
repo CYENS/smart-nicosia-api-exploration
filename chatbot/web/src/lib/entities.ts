@@ -150,7 +150,7 @@ const ID_KINDS: [RegExp, EntityKind][] = [
   [/^duty-(?:\d{4}-\d{2}-\d{2}-)?[a-z0-9]+$/i, "duty_pharmacy"],
   [/^event-[a-z0-9]+$/i, "city_event"],
   [/^INC-\d{1,7}$/, "incident"],
-  [/^ac-[0-9a-f]{6}$/i, "aircraft"],
+  [/^ac-~?[0-9a-f]{6,12}$/i, "aircraft"],
   [/^cctv-\d{1,6}$/i, "its_cctv"],
   [/^det-\d{1,6}$/i, "its_detector"],
   [/^spot-\d{1,2}\.\d{1,6}-\d{1,2}\.\d{1,6}$/, "spot"],

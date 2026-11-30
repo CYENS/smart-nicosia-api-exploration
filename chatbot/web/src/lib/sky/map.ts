@@ -1,5 +1,6 @@
-/* Map layers for Living Sky (aircraft over Nicosia with gliding heading glyphs, honouring
-   prefers-reduced-motion) and CyNAP ITS sites (13 PWD CCTV cameras and 39 loop detectors). */
+/* Map layers for Living Sky (flights over Cyprus: type icons coloured by altitude, short trails,
+   the open flight's whole trail and route, gliding between polls unless motion is reduced or
+   the clock shows a past moment) and CyNAP ITS sites (13 PWD CCTV cameras and 39 loop detectors). */
 import type { GeoJSONSource, Map as MlMap } from "maplibre-gl"
 
 import { useClock } from "@/lib/clock"
@@ -9,23 +10,26 @@ import {
   type LayerData,
 } from "@/lib/map/engine"
 import { setTrackMarks } from "@/lib/registries/track-marks"
+import { ALT_MAX, ALT_STEPS, SELECTED_COLOR, altitudeColor, altitudeColorExpression } from "@/lib/sky/altitude"
+import { addMissingIcon } from "@/lib/sky/icons"
 import { registerClickHandler } from "@/lib/registries/map-clicks"
 import { registerActiveSources } from "@/lib/sources"
 import {
-  fetchAircraft, fetchISS, fetchITS, setAircraftState, setIssState, setItsState, useSkyLayers,
+  fetchAircraft, fetchISS, fetchITS, setAircraftState, setIssState, setItsState, setLiveAircraft, useSkyLayers,
   type AircraftBody, type AircraftItem, type ITSBody,
 } from "@/lib/sky/store"
 
 const AC_SRC = "sky::aircraft"
+const TRAIL_SRC = "sky::ac-trails"
+const SEL_SRC = "sky::ac-selected"
 const ITS_SRC = "sky::its"
-const AC_POLL_MS = 30_000
+const AC_POLL_MS = 12_000 // the server reads Flightradar24 at most this often, whatever we ask
+const TRAIL_EVERY_MS = 500
 const ISS_POLL_MS = 5 * 60_000
 const FRAME_MS = 100
 const EASE_S = 0.8
 const MAX_AHEAD_S = 25
 
-const AC_COLOR = "#38bdf8"
-const AC_GROUND = "#8798b0"
 const ISS_MARK_COLOR = "#38bdf8"
 const NIGHT = "#0e1828"
 const FONT_BOLD = ["Noto Sans Bold"]
@@ -34,46 +38,21 @@ const FONT_REGULAR = ["Noto Sans Regular"]
 const reducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-// -- Aircraft icons & gliding interpolation -------------------------------------------------------
+// -- Aircraft: type icons by altitude, trails, gliding between polls ------------------------------
 
-function drawPlane(color: string) {
-  const c = document.createElement("canvas")
-  c.width = 40
-  c.height = 40
-  const g = c.getContext("2d")!
-  // Crisp silhouette pointing North (0 deg), rotated on map by aircraft track.
-  g.beginPath()
-  g.moveTo(20, 4)
-  g.lineTo(22.5, 13)
-  g.lineTo(35, 22)
-  g.lineTo(35, 25)
-  g.lineTo(22.5, 21)
-  g.lineTo(22, 30)
-  g.lineTo(27, 34)
-  g.lineTo(27, 36.5)
-  g.lineTo(20, 34.5)
-  g.lineTo(13, 36.5)
-  g.lineTo(13, 34)
-  g.lineTo(18, 30)
-  g.lineTo(17.5, 21)
-  g.lineTo(5, 25)
-  g.lineTo(5, 22)
-  g.lineTo(17.5, 13)
-  g.closePath()
-  g.fillStyle = color
-  g.fill()
-  g.lineJoin = "round"
-  g.lineWidth = 1.8
-  g.strokeStyle = NIGHT
-  g.stroke()
-  return g.getImageData(0, 0, c.width, c.height)
-}
+const FAMILY_EXPR = ["match", ["get", "family"], ["narrow", "wide", "regional", "bizjet", "heli", "light"], ["get", "family"], "narrow"]
+const SCALE_EXPR = ["match", ["get", "family"], "wide", 1.18, "regional", 0.92, "bizjet", 0.82, "heli", 0.86, "light", 0.74, 1]
+const SELECTED_EXPR = ["==", ["get", "selected"], true]
+const NAME_EXPR = ["coalesce", ["get", "name"], ["get", "label"], ["get", "callsign"], ""]
 
-function onMissingImage(map: MlMap, id: string) {
-  if (map.hasImage(id)) return
-  if (id === "sky-plane-air") map.addImage(id, drawPlane(AC_COLOR), { pixelRatio: 2 })
-  else if (id === "sky-plane-ground") map.addImage(id, drawPlane(AC_GROUND), { pixelRatio: 2 })
-}
+const ICON_IMAGE = [
+  "concat", "sky-ac-", FAMILY_EXPR, "-",
+  ["case",
+    SELECTED_EXPR, "s",
+    ["==", ["get", "on_ground"], true], "g",
+    ["to-string", ["min", ALT_STEPS - 1, ["max", 0, ["round", ["*", ["/", ["to-number", ["get", "altitude_ft"], 0], ALT_MAX], ALT_STEPS - 1]]]]],
+  ],
+]
 
 type AcTrack = { item: AircraftItem; pos: [number, number]; heading: number }
 const acTracks = new Map<string, AcTrack>()
@@ -83,11 +62,19 @@ let acTimer: number | undefined
 let acCtrl: AbortController | null = null
 let lastFrame = 0
 let lastFollow = 0
+let lastTrails = 0
+
+function selectedId(): string | null {
+  const { open, entity, target } = useInspector.getState()
+  if (!open) return null
+  if (entity && (entity.kind as string) === "aircraft") return entity.id
+  if (!entity && target?.id?.toLowerCase().startsWith("ac-")) return target.id
+  return null
+}
 
 function acDemand() {
   const { aircraft } = useSkyLayers.getState()
-  const open = useInspector.getState().entity
-  return aircraft.on || answerAircraft.size > 0 || (open?.kind as string) === "aircraft"
+  return aircraft.on || answerAircraft.size > 0 || selectedId() !== null
 }
 
 function ingestAircraft(body: AircraftBody) {
@@ -119,7 +106,11 @@ function ingestAircraft(body: AircraftBody) {
     coverageNote: body.coverage_note ?? null,
     fetchedAt: body.fetched_at,
     past: acMoment !== null,
+    feed: body.feed ?? null,
+    feedLabel: body.feed_label ?? null,
+    fallbackReason: body.fallback_reason ?? null,
   })
+  setLiveAircraft(body.aircraft)
 }
 
 function stepAircraft(t: AcTrack, nowMs: number, dt: number) {
@@ -141,30 +132,114 @@ function stepAircraft(t: AcTrack, nowMs: number, dt: number) {
   t.heading = a.track_deg
 }
 
+function subLine(a: AircraftItem) {
+  if (a.on_ground) return "On the ground"
+  const parts: string[] = []
+  if (a.altitude_ft != null) parts.push(`${a.altitude_ft.toLocaleString("en-GB")} ft`)
+  if (a.speed_kmh != null) parts.push(`${Math.round(a.speed_kmh)} km/h`)
+  return parts.join(" · ")
+}
+
 function acFeatures(): GeoJSON.FeatureCollection {
+  const sel = selectedId()?.toLowerCase()
   const features: GeoJSON.Feature[] = []
   for (const t of acTracks.values()) {
     const a = t.item
-    const altPart = a.on_ground ? "ground" : a.altitude_ft != null ? `${a.altitude_ft.toLocaleString("en-GB")} ft` : ""
-    const tag = altPart ? `${a.callsign}\n${altPart}` : a.callsign
     features.push({
       type: "Feature",
       geometry: { type: "Point", coordinates: t.pos },
       properties: {
         id: a.id,
         callsign: a.callsign,
-        label: tag,
+        name: a.flight_number || a.callsign,
+        sub: subLine(a),
         heading: Math.round(t.heading),
         on_ground: a.on_ground,
-        icon: a.on_ground ? "sky-plane-ground" : "sky-plane-air",
-        color: a.on_ground ? AC_GROUND : AC_COLOR,
+        altitude_ft: a.altitude_ft ?? null,
+        family: a.family ?? "narrow",
+        selected: a.id.toLowerCase() === sel,
       },
     })
   }
   return { type: "FeatureCollection", features }
 }
 
-const AC_LAYERS = ["sky::ac-dot", "sky::ac-icon", "sky::ac-label"]
+type TrailPt = [number, number, number | null | undefined]
+
+function segments(points: TrailPt[], onGround: boolean, props: Record<string, unknown> = {}): GeoJSON.Feature[] {
+  const out: GeoJSON.Feature[] = []
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0, a0] = points[i - 1]
+    const [x1, y1, a1] = points[i]
+    if (x0 === x1 && y0 === y1) continue
+    const alt = a0 != null && a1 != null ? (a0 + a1) / 2 : (a1 ?? a0)
+    out.push({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: [[x0, y0], [x1, y1]] },
+      properties: { color: altitudeColor(alt, onGround && !alt), ...props },
+    })
+  }
+  return out
+}
+
+/** The short live trail behind every plane, ending where it glides now. */
+function trailFeatures(): GeoJSON.FeatureCollection {
+  const features: GeoJSON.Feature[] = []
+  const sel = selectedId()?.toLowerCase()
+  for (const t of acTracks.values()) {
+    const a = t.item
+    if (a.id.toLowerCase() === sel) continue // drawn whole on its own source
+    const pts: TrailPt[] = (a.trail ?? []).map((p) => [p[0], p[1], p[2]])
+    pts.push([t.pos[0], t.pos[1], a.altitude_ft])
+    features.push(...segments(pts, a.on_ground))
+  }
+  return { type: "FeatureCollection", features }
+}
+
+type FlightInfo = {
+  reported?: number
+  trail?: [number, number, number | null][]
+  destination?: { lat?: number | null; lon?: number | null; iata?: string | null } | null
+}
+
+/** The open flight: its whole trail (from the details when Flightradar24 had them), and a
+    dashed line on to its destination. */
+function selectedFeatures(): GeoJSON.FeatureCollection {
+  const id = selectedId()
+  const entity = useInspector.getState().entity
+  const info = (entity && entity.id === id ? (entity as unknown as { aircraft?: FlightInfo }).aircraft : null) ?? null
+  const track = id ? acTracks.get(id) ?? [...acTracks.values()].find((t) => t.item.id.toLowerCase() === id.toLowerCase()) : undefined
+  if (!id || (!info && !track)) return { type: "FeatureCollection", features: [] }
+  const pts: TrailPt[] = (info?.trail ?? track?.item.trail ?? []).map((p) => [p[0], p[1], p[2]])
+  let here: [number, number] | null = null
+  if (track) {
+    // Live points read since the trail was read, then where the plane glides now.
+    const since = info?.reported ?? Infinity
+    for (const p of track.item.trail ?? []) if (p[3] != null && p[3] > since) pts.push([p[0], p[1], p[2]])
+    here = track.pos
+    pts.push([here[0], here[1], track.item.altitude_ft])
+  } else if (pts.length) {
+    here = [pts[pts.length - 1][0], pts[pts.length - 1][1]]
+  }
+  const onGround = !!track?.item.on_ground
+  const features = segments(pts, onGround, { kind: "trail" })
+  const dest = info?.destination
+  if (here && dest?.lat != null && dest?.lon != null && !onGround) {
+    features.push({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: [here, [dest.lon, dest.lat]] },
+      properties: { kind: "route" },
+    })
+    features.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [dest.lon, dest.lat] },
+      properties: { kind: "destination", label: dest.iata ?? "" },
+    })
+  }
+  return { type: "FeatureCollection", features }
+}
+
+const AC_LAYERS = ["sky::ac-sel-trail", "sky::ac-sel-route", "sky::ac-sel-dest", "sky::ac-trail", "sky::ac-dot", "sky::ac-icon", "sky::ac-label"]
 const bound = new Set<string>()
 function bindCursor(map: MlMap, id: string) {
   if (bound.has(id)) return
@@ -173,47 +248,103 @@ function bindCursor(map: MlMap, id: string) {
   map.on("mouseleave", id, () => { map.getCanvas().style.cursor = "" })
 }
 
+function addTrailLayers(map: MlMap, before: string | undefined) {
+  map.addLayer({
+    id: "sky::ac-trail", type: "line", source: TRAIL_SRC, minzoom: 5,
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": ["get", "color"],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 9, 1.8, 13, 2.6],
+      "line-opacity": 0.7,
+    },
+  }, before)
+  map.addLayer({
+    id: "sky::ac-sel-trail", type: "line", source: SEL_SRC,
+    filter: ["==", ["get", "kind"], "trail"],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": ["get", "color"],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 5, 2, 9, 3.2, 13, 4.2],
+      "line-opacity": 0.95,
+    },
+  }, before)
+  map.addLayer({
+    id: "sky::ac-sel-route", type: "line", source: SEL_SRC,
+    filter: ["==", ["get", "kind"], "route"],
+    paint: {
+      "line-color": SELECTED_COLOR,
+      "line-width": 1.6,
+      "line-opacity": 0.85,
+      "line-dasharray": [2, 2.5],
+    },
+  }, before)
+  map.addLayer({
+    id: "sky::ac-sel-dest", type: "circle", source: SEL_SRC,
+    filter: ["==", ["get", "kind"], "destination"],
+    paint: {
+      "circle-radius": 5,
+      "circle-color": NIGHT,
+      "circle-stroke-color": SELECTED_COLOR,
+      "circle-stroke-width": 2,
+    },
+  }, before)
+}
+
 function addAircraftLayers(map: MlMap, prefix = "sky::ac", src = AC_SRC, collect?: string[]) {
   if (!collect && map.getLayer("sky::ac-icon")) return
-  for (const imgId of ["sky-plane-air", "sky-plane-ground"]) onMissingImage(map, imgId)
   const before = firstLabelLayer()
   const dotId = `${prefix}-dot`
   const iconId = `${prefix}-icon`
   const labelId = `${prefix}-label`
   map.addLayer({
-    id: dotId, type: "circle", source: src, maxzoom: 9.5,
+    id: dotId, type: "circle", source: src, maxzoom: 6,
     paint: {
-      "circle-color": ["coalesce", ["get", "color"], AC_COLOR],
-      "circle-radius": 3.5,
+      "circle-color": ["case", SELECTED_EXPR, SELECTED_COLOR, altitudeColorExpression()],
+      "circle-radius": ["case", SELECTED_EXPR, 4.5, 3.2],
       "circle-stroke-color": NIGHT,
       "circle-stroke-width": 1,
-    },
+    } as never,
   }, before)
   map.addLayer({
-    id: iconId, type: "symbol", source: src, minzoom: 8.5,
+    id: iconId, type: "symbol", source: src, minzoom: 5.5,
     layout: {
-      "icon-image": ["case", ["==", ["get", "on_ground"], true], "sky-plane-ground", "sky-plane-air"],
+      "icon-image": ICON_IMAGE,
       "icon-rotate": ["coalesce", ["get", "heading"], 0],
       "icon-rotation-alignment": "map",
       "icon-allow-overlap": true,
       "icon-ignore-placement": true,
-      "icon-size": ["interpolate", ["linear"], ["zoom"], 8.5, 0.55, 11, 0.78, 14, 0.95],
-    },
+      "symbol-sort-key": ["case", SELECTED_EXPR, 2, ["==", ["get", "on_ground"], true], 0, 1],
+      "icon-size": [
+        "interpolate", ["linear"], ["zoom"],
+        5.5, ["*", 0.55, SCALE_EXPR],
+        8, ["*", 0.72, SCALE_EXPR],
+        11, ["*", 0.9, SCALE_EXPR],
+        14, ["*", 1.05, SCALE_EXPR],
+      ],
+    } as never,
   }, before)
   map.addLayer({
-    id: labelId, type: "symbol", source: src, minzoom: 9.5,
+    id: labelId, type: "symbol", source: src, minzoom: 7.5,
     layout: {
-      "text-field": ["coalesce", ["get", "label"], ["get", "callsign"]],
+      "text-field": [
+        "step", ["zoom"],
+        NAME_EXPR,
+        9.5, ["format", NAME_EXPR, {}, "\n", {}, ["coalesce", ["get", "sub"], ""], { "font-scale": 0.85 }],
+      ],
       "text-font": FONT_BOLD,
       "text-size": 11,
-      "text-line-height": 1.1,
-      "text-offset": [0, 1.35],
+      "text-line-height": 1.15,
+      "text-offset": [0, 1.4],
       "text-anchor": "top",
       "text-optional": true,
-    },
+      "symbol-sort-key": ["case", SELECTED_EXPR, 0, 1],
+    } as never,
     paint: {
       ...themedPaint(labelId, {
-        "text-color": { night: "#e4ebf4", day: "#0f172a" },
+        "text-color": {
+          night: ["case", SELECTED_EXPR, SELECTED_COLOR, "#e4ebf4"],
+          day: ["case", SELECTED_EXPR, "#b45309", "#0f172a"],
+        },
         "text-halo-color": { night: NIGHT, day: "#ffffff" },
       }),
       "text-halo-width": 1.4,
@@ -227,7 +358,15 @@ function addAircraftLayers(map: MlMap, prefix = "sky::ac", src = AC_SRC, collect
 
 function removeAircraftLayers(map: MlMap) {
   for (const id of [...AC_LAYERS].reverse()) if (map.getLayer(id)) map.removeLayer(id)
-  if (map.getSource(AC_SRC)) map.removeSource(AC_SRC)
+  for (const s of [AC_SRC, TRAIL_SRC, SEL_SRC]) if (map.getSource(s)) map.removeSource(s)
+}
+
+function pushAircraft(map: MlMap, trails = true) {
+  ;(map.getSource(AC_SRC) as GeoJSONSource | undefined)?.setData(acFeatures())
+  if (trails) {
+    ;(map.getSource(TRAIL_SRC) as GeoJSONSource | undefined)?.setData(trailFeatures())
+    ;(map.getSource(SEL_SRC) as GeoJSONSource | undefined)?.setData(selectedFeatures())
+  }
 }
 
 async function pollAircraft() {
@@ -243,8 +382,7 @@ async function pollAircraft() {
     try {
       const body = await fetchAircraft(acMoment, mine.signal)
       ingestAircraft(body)
-      const src = map.getSource(AC_SRC) as GeoJSONSource | undefined
-      src?.setData(acFeatures())
+      pushAircraft(map)
     } catch (e) {
       if ((e as Error).name !== "AbortError") {
         setAircraftState({
@@ -264,7 +402,11 @@ function syncAircraft() {
   onStyleReady(() => {
     if (acDemand()) {
       if (!map.getSource(AC_SRC)) {
+        const before = firstLabelLayer()
+        map.addSource(TRAIL_SRC, { type: "geojson", data: trailFeatures() })
+        map.addSource(SEL_SRC, { type: "geojson", data: selectedFeatures() })
         map.addSource(AC_SRC, { type: "geojson", data: acFeatures() })
+        addTrailLayers(map, before)
         addAircraftLayers(map)
       }
       void pollAircraft()
@@ -273,6 +415,7 @@ function syncAircraft() {
       window.clearTimeout(acTimer)
       acCtrl?.abort()
       acTracks.clear()
+      setLiveAircraft([])
       setAircraftState({ status: "idle", count: 0, airborne: 0, onGround: 0, error: null })
     }
   })
@@ -292,8 +435,9 @@ function frameAircraft(ts: number) {
   lastFrame = ts
   const nowMs = Date.now()
   for (const t of acTracks.values()) stepAircraft(t, nowMs, dt)
-  const src = map.getSource(AC_SRC) as GeoJSONSource | undefined
-  if (src) src.setData(acFeatures())
+  const trails = ts - lastTrails >= TRAIL_EVERY_MS
+  if (trails) lastTrails = ts
+  pushAircraft(map, trails)
   if (ts - lastFollow >= 250) {
     lastFollow = ts
     const { open, entity } = useInspector.getState()
@@ -494,7 +638,7 @@ registerActiveSources(
     const s = useSkyLayers.getState()
     const ids: string[] = []
     if (s.aircraft.on) {
-      ids.push("adsb_lol")
+      ids.push(s.aircraft.feed ?? "flightradar24")
       if (s.aircraft.past) ids.push("twin_memory")
     }
     if (s.its.on) ids.push("cynap_its", "swarco_traffic")
@@ -517,7 +661,7 @@ export function startSkyMap() {
       window.setTimeout(waitMap, 200)
       return
     }
-    map.on("styleimagemissing", (e: { id: string }) => onMissingImage(map, e.id))
+    map.on("styleimagemissing", (e: { id: string }) => { addMissingIcon(map, e.id) })
   }
   waitMap()
 
@@ -543,8 +687,18 @@ export function startSkyMap() {
   })
 
   let lastKind: string | undefined
+  let lastSel: string | null = null
+  let lastEntity: unknown = null
   useInspector.subscribe((st) => {
     const k = st.open ? (st.entity?.kind as string | undefined) : undefined
+    const sel = selectedId()
+    if (sel !== lastSel || st.entity !== lastEntity) {
+      lastSel = sel
+      lastEntity = st.entity
+      const map = getMap()
+      if (map && map.getSource(AC_SRC)) pushAircraft(map)
+      if (sel && !map?.getSource(AC_SRC)) syncAircraft()
+    }
     if (k === lastKind) return
     const prev = lastKind
     lastKind = k

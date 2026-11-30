@@ -1,4 +1,4 @@
-/* Layers rows ("Aircraft over Nicosia", "PWD traffic detectors & CCTV") and the Outside card's
+/* Layers rows ("Aircraft over Cyprus", "PWD traffic detectors & CCTV") and the Outside card's
    ISS visible pass readout. */
 import { ENV_GROUP } from "@/components/environment/rows"
 import { DotLegend } from "@/components/topics/builtin"
@@ -8,50 +8,96 @@ import { useClock } from "@/lib/clock"
 import { fmtCount } from "@/lib/readouts"
 import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
+import { ALT_MAX, GROUND_COLOR, SELECTED_COLOR, altitudeGradient } from "@/lib/sky/altitude"
+import { FAMILIES, FAMILY_LABELS, iconDataUrl } from "@/lib/sky/icons"
 import { setAircraftOn, setItsOn } from "@/lib/sky/map"
 import { useSkyLayers, type ISSPass } from "@/lib/sky/store"
 
+function feedText(ac: ReturnType<typeof useSkyLayers.getState>["aircraft"]) {
+  if (!ac.feedLabel) return ""
+  if (ac.feed === "adsb_lol" && ac.fallbackReason) return `, from adsb.lol while Flightradar24 is unavailable`
+  return `, from ${ac.feedLabel}`
+}
+
 function aircraftSummaryText(ac: ReturnType<typeof useSkyLayers.getState>["aircraft"], past: boolean) {
-  if (!ac.on) return "Live within 40 nm via adsb.lol, 24-hour clock replay"
-  if (ac.status === "loading" && !ac.fetchedAt) return "Reading community ADS-B receivers"
+  if (!ac.on) return "Live flights over Cyprus with their routes, 24-hour clock replay"
+  if (ac.status === "loading" && !ac.fetchedAt) return "Reading live flights over Cyprus"
   if (ac.status === "unavailable") {
     return past
-      ? "No recorded aircraft for this moment (24-hour memory only)"
-      : `Receiver network didn't answer${ac.error ? `: ${ac.error}` : ""}`
+      ? "No recorded flights for this moment (24-hour memory only)"
+      : "Neither flight feed answered. The layer tries again every 12 seconds"
   }
   if (!ac.count) {
-    return `${past ? "No aircraft recorded" : "No aircraft seen"} within 40 nm. Community coverage is partial`
+    return `${past ? "No flights recorded" : "No flights seen"} over Cyprus${feedText(ac)}`
   }
   const parts = [`${fmtCount(ac.airborne)} airborne`]
-  if (ac.onGround) parts.push(`${fmtCount(ac.onGround)} on ground`)
-  return `${parts.join(", ")} within 40 nm${past ? " then" : ""}. Community coverage is partial`
+  if (ac.onGround) parts.push(`${fmtCount(ac.onGround)} on the ground`)
+  return `${parts.join(", ")} over Cyprus${past ? " then" : ""}${feedText(ac)}`
+}
+
+const TICKS = [0, 10000, 20000, 30000, 40000]
+
+function AltitudeScale() {
+  return (
+    <figure className="flex flex-col gap-1" aria-label="Colour by altitude, from the ground to 40,000 feet and above">
+      <figcaption className="text-[12px] text-muted-foreground">Altitude</figcaption>
+      <div className="h-2 rounded-full ring-1 ring-night/60" style={{ background: altitudeGradient() }} aria-hidden="true" />
+      <div className="flex justify-between font-readout text-[11.5px] tabular-nums text-muted-foreground" aria-hidden="true">
+        {TICKS.map((t) => <span key={t}>{t === 0 ? "0" : `${t / 1000}k`}{t === ALT_MAX ? "+ ft" : ""}</span>)}
+      </div>
+    </figure>
+  )
+}
+
+function FamilyIcons() {
+  return (
+    <ul aria-label="Icon by aircraft type" className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12.5px] text-muted-foreground">
+      {FAMILIES.map((f) => (
+        <li key={f} className="flex items-center gap-1.5">
+          <img src={iconDataUrl(f, "#38bdf8")} alt="" className="size-5" />
+          {FAMILY_LABELS[f]}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 registerSystemLayer({
   id: "sky_aircraft",
   group: ENV_GROUP,
   order: 55,
-  label: "Aircraft over Nicosia",
+  label: "Aircraft over Cyprus",
   ...layerToggle(useSkyLayers, (s) => s.aircraft.on),
   setOn: setAircraftOn,
   Summary: function Summary() {
     const ac = useSkyLayers((s) => s.aircraft)
     const past = useClock((s) => s.at !== null)
-    return <>{aircraftSummaryText(ac, past)}</>
+    return <span aria-live="polite">{aircraftSummaryText(ac, past)}</span>
   },
   Legend: function Legend() {
+    const ac = useSkyLayers((s) => s.aircraft)
+    const feed = ac.feed ?? "flightradar24"
     return (
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2.5">
+        <AltitudeScale />
         <DotLegend
-          label="Aircraft over Nicosia"
+          label="Other colours"
           items={[
-            ["#38bdf8", "Airborne"],
-            ["#8798b0", "On the ground"],
+            [GROUND_COLOR, "On the ground"],
+            [SELECTED_COLOR, "Selected flight"],
           ]}
         />
-        <p className="text-[12px] leading-snug text-muted-foreground">
-          Community receiver coverage around Cyprus is partial, especially on quiet evenings.
-        </p>
+        <FamilyIcons />
+        <div className="flex flex-col gap-1">
+          <FromSources ids={ac.past ? [feed, "twin_memory"] : [feed]} />
+          <p className="text-[12px] leading-snug text-muted-foreground">
+            {feed === "flightradar24"
+              ? "Flightradar24's web feed is read without an open licence and may stop; adsb.lol then takes over."
+              : ac.fallbackReason
+                ? `Flightradar24 is unavailable (${ac.fallbackReason}). adsb.lol's community coverage is partial, and it has no routes.`
+                : "adsb.lol's community coverage around Cyprus is partial, and it has no routes."}
+          </p>
+        </div>
       </div>
     )
   },
