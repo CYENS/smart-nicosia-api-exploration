@@ -318,7 +318,7 @@ export function groundFor(c: Conditions, sky: Sky, skySpec: SkySpec): Ground {
 // -- rain ---------------------------------------------------------------------------------------------
 
 export type Rain = {
-  share: number // of the most drops there can be (0: no rain)
+  share: number // of a downpour's drops (1), up to twice that when the rain is turned up (0: no rain)
   fall: number // how fast the drops fall, as a share of rain's own speed (snow drifts)
   streak: number // how long a streak is, from the drop's speed and the exposure
   alpha: number
@@ -327,16 +327,45 @@ export type Rain = {
   slant: number // how far the wind leans the rain, 0 to 1
 }
 
-export function rainFor(c: Conditions, sky: Sky): Rain | null {
+// The rain as someone has turned it in the weather settings (the cog by "Weather on the map"),
+// each a multiple of the look below: 1 is the look as it is made.
+export type RainTuning = {
+  clarity: number // how clear each drop is
+  amount: number // how many drops fall
+  length: number // how long the streaks are
+}
+export const RAIN_TUNING: RainTuning = { clarity: 1, amount: 1, length: 1 }
+export const RAIN_TUNING_RANGE: Record<keyof RainTuning, { min: number; max: number }> = {
+  clarity: { min: 0.25, max: 2 }, amount: { min: 0.25, max: 2 }, length: { min: 0.25, max: 2 },
+}
+
+// A tuning read back from storage, each value kept inside its range (anything else: the default).
+export function rainTuningOf(v: unknown): RainTuning {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>
+  const one = (k: keyof RainTuning) => {
+    const n = o[k]
+    const r = RAIN_TUNING_RANGE[k]
+    return typeof n === "number" && Number.isFinite(n) ? Math.min(r.max, Math.max(r.min, n)) : RAIN_TUNING[k]
+  }
+  return { clarity: one("clarity"), amount: one("amount"), length: one("length") }
+}
+
+// How hard it rains shows mostly in how many drops fall, not in how faint each is: a drizzle is a
+// few drops, each one still seen, if a little fainter. By day the streaks are pale on the map's
+// mid grey (around #b1b2af), so each needs nearly half opacity to read at all (the shader fades
+// them along, across, by distance and over their life to a fifth of that); on the night map they
+// stand out twice as much, so half that.
+export function rainFor(c: Conditions, sky: Sky, tune: RainTuning = RAIN_TUNING): Rain | null {
   if (c.rain <= 0.01) return null
   const lit = sky.period === "day" || sky.period === "golden"
   const snow = c.snow > 0.5
+  const alpha = snow ? 0.75 : lit ? 0.45 + 0.25 * c.rain : 0.22 + 0.18 * c.rain
   return {
-    share: lerp(0.12, 1, c.rain),
+    share: lerp(0.2, 1, c.rain) * tune.amount,
     fall: snow ? 0.16 : 1,
-    streak: snow ? 0.15 : lerp(0.7, 1.15, c.rain),
-    alpha: snow ? 0.75 : lit ? 0.2 + 0.16 * c.rain : 0.13 + 0.1 * c.rain,
-    color: rgb(snow ? "#f4f7fb" : lit ? "#e3eaf2" : "#9eadc4"),
+    streak: (snow ? 0.15 : lerp(0.7, 1.15, c.rain)) * tune.length,
+    alpha: Math.min(1, alpha * tune.clarity),
+    color: rgb(snow ? "#f4f7fb" : lit ? "#f1f5fa" : "#a9b8cf"),
     windTo: c.windTo,
     slant: clamp01(c.windKmh / 45) * 0.8,
   }
