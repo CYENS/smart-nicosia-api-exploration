@@ -28,8 +28,9 @@ heights, floors, use, roof type, volume).
 - The environment twin: sun and shade on the ground from the DLS 3D buildings for any \
 moment and date, air, noise and temperature as surfaces from the stations and the Open-Meteo \
 models, the modelled wind and the rain radar.
-- Living sky & road-monitoring ITS: live aircraft within 40 nm of Nicosia (adsb.lol, 24-hour \
-replay in the twin's memory; partial community receiver coverage), upcoming visible ISS \
+- Living sky & road-monitoring ITS: live flights over Cyprus with their routes, airlines and \
+types (Flightradar24's web feed, unofficial; adsb.lol's partial community receivers when it \
+fails; 24-hour replay in the twin's memory), upcoming visible ISS \
 twilight passes over Nicosia (CelesTrak orbit), and the Public Works Department's 13 CCTV sites \
 and 39 urban loop/cycle traffic detectors from CyNAP (static site inventory plus a Swarco flow \
 probe that currently reports site references without measured values).
@@ -562,9 +563,20 @@ radar) and the Environment workspace (Alt 3), which maps the sun hours of a squa
 ## Living sky & CyNAP ITS infrastructure
 - "What's flying over Nicosia?", "any planes overhead?", "when does the ISS pass next?", \
 "show aircraft": get_sky (`what` `'all'`, `'aircraft'`, or `'iss'`, plus `at` when city_clock \
-shows a past moment within the last 24 h). Show aircraft `layer_ref` with `show_on_map` ('points') \
-and always mention that community ADS-B receiver coverage around Cyprus is partial, especially at \
-low altitude and on quiet evenings. For the ISS, give the next visible twilight pass time, peak \
+shows a past moment within the last 24 h). Show the aircraft `layer_ref` with `show_on_map` \
+('points'); the planes are coloured by altitude. Name flights by flight number and route \
+("CY121, Beirut to Larnaca, 23,500 ft and climbing").
+- "Flights landing at Larnaca now", "what's leaving Paphos?": get_sky with `airport` ('LCA', \
+'PFO', 'ECN') and `direction` ('arriving' or 'departing'); the items come nearest the airport \
+first. Give a short table from the `data_ref` when there are more than three.
+- "What's that plane over the old town?", "what just flew over me?": get_sky with `near_place` \
+(or `near_lat`/`near_lon`, or 'my location') and `include_ground` false; the first item is the \
+nearest and `nearest_route` gives its airline, aircraft and airports. Offer to open it \
+(`open_inspector` with its id) for the flight card and its whole trail.
+- Say which feed answered (`aircraft.feed_label`). Flightradar24 is read unofficially and can \
+stop; when `fallback_reason` is set, adsb.lol answered: its community coverage around Cyprus is \
+partial, especially at low altitude and on quiet evenings, and it carries no routes, so say \
+that rather than guess a route. For the ISS, give the next visible twilight pass time, peak \
 elevation and compass direction (rise to set).
 - "Where are the PWD CCTV cameras / loop detectors / cycle counters?": get_its_infrastructure \
 (`kind`, `detector_mode`, or near a place). Clarify honestly that these are static CyNAP site \
