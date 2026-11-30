@@ -46,6 +46,9 @@ class Settings:
     collect: bool = False  # also run the full collector in this process (CHATBOT_COLLECT)
     # Read greater Nicosia's 3D buildings in the background, for the map (CHATBOT_CITY_FILL).
     city_fill: bool = True
+    # Read live flights from Flightradar24's web feed (unofficial, against its terms; adsb.lol
+    # takes over when it fails). CHATBOT_FLIGHTRADAR24=0 switches it off.
+    flightradar24: bool = True
 
 
 def _flag(value: str | None, default: bool) -> bool:
@@ -75,4 +78,5 @@ def load_settings() -> Settings:
         record=_flag(env.get("CHATBOT_RECORD"), True),
         collect=_flag(env.get("CHATBOT_COLLECT"), False),
         city_fill=_flag(env.get("CHATBOT_CITY_FILL"), True),
+        flightradar24=_flag(env.get("CHATBOT_FLIGHTRADAR24"), True),
     )

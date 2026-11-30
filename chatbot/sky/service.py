@@ -8,20 +8,29 @@ from chatbot import web
 from chatbot.settings import CACHE_DIR, Settings
 from chatbot.sky.aircraft import AircraftTracker
 from chatbot.sky.bus_archive import BusArchiver
+from chatbot.sky.flightradar import FlightRadar
 from chatbot.sky.iss import ISSTracker
 from chatbot.sky.its import ITSInventory
 
 
 class SkyService:
     def __init__(self, settings: Settings, memory=None, mobility=None, *,
-                 fetch_json=None, fetch_text=None, now=None, cache_dir=None):
+                 fetch_json=None, fetch_text=None, fetch_fr24=None, now=None, cache_dir=None,
+                 clock=None):
         ua = settings.user_agent
         f_json = fetch_json or (lambda url: web.get_json(url, user_agent=ua, timeout=12.0))
         f_text = fetch_text or (lambda url: web.request(url, user_agent=ua, timeout=20.0, accept="*/*"))
         cdir = cache_dir or CACHE_DIR
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.memory = memory
-        self.aircraft = AircraftTracker(f_json, memory=memory, now=self.now)
+        # Flightradar24 gets only the user agent header, a short timeout and its own fetch, so a
+        # test (or a block) never touches adsb.lol's.
+        f_fr24 = fetch_fr24 or (lambda url: web.get_json(url, user_agent=ua, timeout=10.0))
+        self.flightradar = FlightRadar(
+            f_fr24, cache_dir=cdir, enabled=settings.flightradar24,
+            clock=clock or (lambda: self.now().timestamp()),
+        )
+        self.aircraft = AircraftTracker(f_json, memory=memory, now=self.now, fr24=self.flightradar)
         self.iss = ISSTracker(f_text, cache_dir=cdir, now=self.now)
         self.its = ITSInventory(f_text, cache_dir=cdir)
         self.bus_archiver = (

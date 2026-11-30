@@ -66,7 +66,9 @@ def test_parse_aircraft_airborne_and_ground():
     assert air["altitude_ft"] == 9075
     assert air["speed_kmh"] > 500
     assert air["track_deg"] == 92.6
-    assert air["distance_km"] == pytest.approx(30.952 * 1.852, abs=0.2)
+    # Measured from the centre of Nicosia (adsb.lol's own `dst` is from its query point).
+    assert air["distance_km"] == pytest.approx(59.5, abs=0.2)
+    assert air["family"] == "bizjet" and air["feed"] == "adsb_lol"
 
     ground = by_hex["4bb025"]
     assert ground["on_ground"] is True
@@ -283,7 +285,8 @@ def test_bus_archiver_dedup_retention_and_replay(tmp_path):
 # -- Entities, tools, routes & sources ---------------------------------------------------------
 
 
-def _make_service(tmp_path, swarco_xml: str | None = None):
+def _make_service(tmp_path, swarco_xml: str | None = None, fetch_fr24=None):
+    """The sky service on fixtures. Without `fetch_fr24`, Flightradar24 is switched off."""
     payload = load_sky("adsb_nicosia.json")
     now_dt = datetime.fromtimestamp(payload["now"] / 1000, tz=timezone.utc)
     tle_text = load_sky("iss_tle.txt")
@@ -307,7 +310,8 @@ def _make_service(tmp_path, swarco_xml: str | None = None):
             return sw_xml
         raise AssertionError(url)
 
-    sky = SkyService(Settings(), memory=mem, fetch_json=fetch_json, fetch_text=fetch_text,
+    sky = SkyService(Settings(flightradar24=fetch_fr24 is not None), memory=mem,
+                     fetch_json=fetch_json, fetch_text=fetch_text, fetch_fr24=fetch_fr24,
                      now=lambda: now_dt, cache_dir=tmp_path)
     return sky, mem, now_dt
 
@@ -357,7 +361,9 @@ def test_entities_search_and_tools(tmp_path):
     assert res_sky["aircraft"]["count"] == 4
     assert "partial" in res_sky["aircraft"]["coverage_note"].lower()
     assert res_sky["iss"]["next_pass"] is not None
-    assert ctx.store.layers[res_sky["layer_ref"]]["meta"]["sources"] == ["adsb_lol", "celestrak_iss", "twin_memory"]
+    assert ctx.store.layers[res_sky["layer_ref"]]["meta"]["sources"] == [
+        "flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"]
+    assert res_sky["aircraft"]["feed"] == "adsb_lol"
 
     res_its, err_its = run_tool(ctx, "get_its_infrastructure", {"kind": "all"})
     assert not err_its, res_its
