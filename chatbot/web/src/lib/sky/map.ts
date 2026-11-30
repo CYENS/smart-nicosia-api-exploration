@@ -140,11 +140,18 @@ function subLine(a: AircraftItem) {
   return parts.join(" · ")
 }
 
+/** Whether a plane is shown under the "heading to" filter (the open one always is). */
+function shown(a: AircraftItem, sel: string | undefined) {
+  const to = useSkyLayers.getState().aircraft.arrivingAt
+  return !to || a.destination === to || a.id.toLowerCase() === sel
+}
+
 function acFeatures(): GeoJSON.FeatureCollection {
   const sel = selectedId()?.toLowerCase()
   const features: GeoJSON.Feature[] = []
   for (const t of acTracks.values()) {
     const a = t.item
+    if (!shown(a, sel)) continue
     features.push({
       type: "Feature",
       geometry: { type: "Point", coordinates: t.pos },
@@ -188,7 +195,7 @@ function trailFeatures(): GeoJSON.FeatureCollection {
   const sel = selectedId()?.toLowerCase()
   for (const t of acTracks.values()) {
     const a = t.item
-    if (a.id.toLowerCase() === sel) continue // drawn whole on its own source
+    if (a.id.toLowerCase() === sel || !shown(a, sel)) continue // the open one is drawn whole on its own source
     const pts: TrailPt[] = (a.trail ?? []).map((p) => [p[0], p[1], p[2]])
     pts.push([t.pos[0], t.pos[1], a.altitude_ft])
     features.push(...segments(pts, a.on_ground))
@@ -424,6 +431,14 @@ function syncAircraft() {
 export function setAircraftOn(on: boolean) {
   setAircraftState({ on })
   syncAircraft()
+}
+
+/** Show only the flights heading to an airport (IATA), or every flight again with null. */
+export function showArrivals(iata: string | null) {
+  setAircraftState({ arrivingAt: iata, on: true })
+  syncAircraft()
+  const map = getMap()
+  if (map?.getSource(AC_SRC)) pushAircraft(map)
 }
 
 function frameAircraft(ts: number) {
