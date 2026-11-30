@@ -49,6 +49,10 @@ dashboard (prediction, simulation, watching, acting), then sharing and openness.
 | 12 | Urban fabric | B | 1 | "Who lives here, what is this plot zoned for, how walkable is it?" |
 | 13 | Trust and open interfaces | A | 2 | "Where does this number come from? Can my system read the twin?" |
 | 14 | Citizens | B | 1, 10 | "This lamp is broken (photo). Tell the city." |
+| 15 | Smoke from fires | any | 5, 6 | "There's a fire at Athalassa. Where will the smoke go?" |
+
+Feature 15 was added on 30 Nov 2026, after comparing the twin with the Austin digital twin's fire
+and smoke work.
 
 A lane that frees up takes the next feature in this order whose needs are already in the stack.
 The stack tip moves forward as each feature's pull request opens, so a feature started from an
@@ -310,6 +314,49 @@ The twin for the people who live in it.
 - An accessibility pass over the whole twin.
 
 **Chat tools**: `file_report` (confirmation first), image input in the chat.
+
+## 15. Smoke from fires
+
+Where the smoke from a fire will drift over the next few hours, and who is under it.
+
+The idea comes from the Austin digital twin (`urbaninfolab/FireIncidentBackend`). For each fire, it
+reads the wind and runs the US Forest Service's VSmoke model, then draws smoke footprints for one,
+two and three hours ahead. Their version fixes the fire's size and emission rates and runs a
+Windows program through Wine. Ours should use our own wind and say how unsure it is.
+
+**For someone using it**
+
+- A **fire** on the map: one the twin learns of (see the sources below), or a point dropped
+  by hand for "what if a fire started here".
+- Its **smoke footprint** at one, two and three hours, drawn as nested shapes that move with the
+  city clock. They are coloured by expected concentration, and the outline widens where the wind
+  is uncertain.
+- In the inspector and in chat: which neighbourhoods, schools and air stations the smoke reaches
+  and when, and the people under it once the population layer exists (roadmap 12).
+- When the smoke reaches an air station, the station's reading is shown next to the forecast, so
+  the model can be checked against a measurement.
+- A smoke incident in the watch for a fire within about 30 km whose footprint crosses the city.
+
+**Under the hood**
+
+- A Gaussian plume model in Python (no external program). The wind and its direction come from
+  the environment twin's Open-Meteo lattice (`chatbot/environment/weather.py`), the stability
+  class from wind speed, cloud and the sun's height, and the mixing height from Open-Meteo's
+  boundary layer height. Each input is a range, not one value, so the footprint shows its
+  spread.
+- Fire sources to evaluate: NASA FIRMS hotspots (VIIRS and MODIS, a free key), and EFFIS
+  near-real-time burnt areas (`effis.nrt.ba.*`, already named in research D8). Neither has been
+  checked for how quickly it sees a fire in Cyprus.
+- Fires and their footprints are kept in the memory's `hazards` table, raised through
+  `detectors.register` and `incidents.register_family` like the other hazards
+  ([hazards.md](hazards.md)), with an entry in `chatbot/sources.py` and fixtures for the tests.
+
+**Chat tools**: `get_smoke` (a fire's id or a point, the hours ahead), with a `layer_ref` and a
+`data_ref`.
+
+**Limits to say out loud**: it shows roughly where the smoke goes, not a measured air reading.
+It ignores terrain and buildings, so it is weakest in the Pentadaktylos foothills and in
+still-air nights.
 
 ---
 
