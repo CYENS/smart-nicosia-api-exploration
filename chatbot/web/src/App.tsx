@@ -14,6 +14,7 @@ import { MapControls } from "@/components/shell/map-controls"
 import { NowLine } from "@/components/shell/now-line"
 import { TopicCard } from "@/components/shell/topic-card"
 import { TopicChips } from "@/components/shell/topic-chips"
+import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { Shortcuts } from "@/components/shortcuts"
 import { SourcesPanel } from "@/components/sources/sources-panel"
 import { Stage } from "@/components/stage"
@@ -123,6 +124,7 @@ export function App() {
         <SearchMenu />
         <MapMenu />
         <Shortcuts />
+        <SettingsDialog />
         <SourcesPanel />
         <GlobalKeys />
         {/* Toasts from the twin's watch: announced politely, Alt T puts the keyboard on them. */}
