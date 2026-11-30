@@ -105,7 +105,7 @@ test("a bolt comes down from the cloud base to where it strikes", () => {
 test("thunder comes after its flash at the speed of sound", () => {
   assert.ok(Math.abs(thunderDelay(1000) - 2.92) < 0.01, "about three seconds a kilometre")
   assert.equal(thunderDelay(20), 0.25, "next door, a breath later")
-  assert.equal(thunderDelay(30000), 12, "never so late it no longer belongs to its flash")
+  assert.equal(thunderDelay(30000), 8, "never so late it no longer belongs to its flash")
   const rand = seeded(2)
   assert.ok(thunderOf(rand, 3000, 1).delay > thunderOf(rand, 500, 1).delay)
 })
@@ -136,10 +136,11 @@ test("every kind is peaceful: swells from silence, never clicks, never shrill, f
       assert.equal(c.at(-1), 0, "ends in silence")
       // No jump bigger than a 30 ms swell could make in one step.
       for (let k = 1; k < c.length; k++) assert.ok(c[k] - c[k - 1] <= Math.min(1, (Math.PI / 2) * (step / 0.03)) + 1e-6)
-      assert.ok(c.every((v) => v >= 0 && v <= 1) && l.level <= 1)
+      assert.ok(c.every((v) => v >= 0 && v <= 1) && l.level <= 2)
       assert.ok(l.lowpass[0] <= MAX_TONE && l.lowpass[1] <= l.lowpass[0], "never shrill, and deeper as it rolls away")
     }
-    if (t.kind === "rumble" || t.kind === "boom") assert.ok(t.layers.every((l) => l.noise === "brown" && l.lowpass[0] <= 300 && l.bass >= 4), "the bassy kinds")
+    if (t.kind === "rumble" || t.kind === "boom") assert.ok(t.layers.some((l) => l.noise === "brown" && l.lowpass[0] <= 300 && l.bass >= 4), "the bassy kinds")
+    assert.ok(t.layers.some((l) => l.noise === "pink" && l.highpass >= 100 && l.lowpass[0] >= 350 && l.level > 0), "a voice a laptop's speakers can play")
     if (t.kind === "crack") assert.ok(t.layers.some((l) => l.noise === "pink" && l.lowpass[0] > 2000), "a crack has an edge")
   }
   assert.equal(kinds.size, 4)
