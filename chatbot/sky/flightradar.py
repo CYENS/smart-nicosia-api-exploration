@@ -144,15 +144,56 @@ def _airport(raw: object) -> dict | None:
     icao = _str(code.get("icao"))
     if not (iata or icao):
         return None
+    tz = raw.get("timezone") or {}
     return {
         "iata": iata,
         "icao": icao,
         "name": _str(raw.get("name")),
         "city": _str(region.get("city")),
         "country": _str(country.get("name")),
+        "country_code": _str(country.get("code")),
         "lat": _num(pos.get("latitude")),
         "lon": _num(pos.get("longitude")),
+        "tz": _str(tz.get("name")),
+        "tz_abbr": _str(tz.get("abbr")),
+        "utc_offset_s": int(tz["offset"]) if isinstance(tz.get("offset"), int) else None,
     }
+
+
+def _photo(images: object) -> dict | None:
+    """The aircraft's first photo, with its photographer and where it is published."""
+    if not isinstance(images, dict):
+        return None
+    for size in ("medium", "large", "thumbnails"):
+        for im in images.get(size) or []:
+            if isinstance(im, dict) and _str(im.get("src")):
+                src = im["src"].strip()
+                if not src.startswith("https://"):
+                    continue
+                return {"src": src, "link": _str(im.get("link")),
+                        "credit": _str(im.get("copyright")), "source": _str(im.get("source"))}
+    return None
+
+
+def _history(raw: object, current_id: str | None) -> list[dict]:
+    """The airframe's recent flights (the details list the last few)."""
+    out = []
+    for f in (raw or {}).get("aircraft") or [] if isinstance(raw, dict) else []:
+        if not isinstance(f, dict):
+            continue
+        ident = f.get("identification") or {}
+        ports = f.get("airport") or {}
+        dep = ((f.get("time") or {}).get("real") or {}).get("departure")
+        fid = _str(ident.get("id"))
+        out.append({
+            "fr24_id": fid,
+            "flight_number": _str((ident.get("number") or {}).get("default")),
+            "from": _airport(ports.get("origin")),
+            "to": _airport(ports.get("destination")),
+            "departed": int(dep) if isinstance(dep, (int, float)) and not isinstance(dep, bool) else None,
+            "current": fid is not None and fid == current_id,
+        })
+    return out[:6]
 
 
 def parse_details(payload: object) -> dict:
@@ -183,8 +224,9 @@ def parse_details(payload: object) -> dict:
             continue
         alt = _num(p.get("alt"))
         ts = _num(p.get("ts"))
+        spd = _num(p.get("spd"))
         trail.append([round(lon, 5), round(lat, 5), round(alt) if alt is not None else None,
-                      int(ts) if ts is not None else None])
+                      int(ts) if ts is not None else None, round(spd) if spd is not None else None])
     trail.sort(key=lambda q: q[3] or 0)  # the feed lists newest first
 
     return {
@@ -198,6 +240,8 @@ def parse_details(payload: object) -> dict:
         "model": _str(model.get("text")),
         "registration": _str(aircraft.get("registration")),
         "hex": (_str(aircraft.get("hex")) or "").lower() or None,
+        "photo": _photo(aircraft.get("images")),
+        "history": _history(payload.get("flightHistory"), _str(ident.get("id"))),
         "origin": _airport(airport.get("origin")),
         "destination": _airport(airport.get("destination")),
         "status_text": _str(status.get("text")),

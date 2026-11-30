@@ -316,10 +316,10 @@ function addAircraftLayers(map: MlMap, prefix = "sky::ac", src = AC_SRC, collect
       "symbol-sort-key": ["case", SELECTED_EXPR, 2, ["==", ["get", "on_ground"], true], 0, 1],
       "icon-size": [
         "interpolate", ["linear"], ["zoom"],
-        5.5, ["*", 0.55, SCALE_EXPR],
-        8, ["*", 0.72, SCALE_EXPR],
-        11, ["*", 0.9, SCALE_EXPR],
-        14, ["*", 1.05, SCALE_EXPR],
+        5.5, ["*", 0.72, SCALE_EXPR],
+        8, ["*", 0.95, SCALE_EXPR],
+        11, ["*", 1.1, SCALE_EXPR],
+        14, ["*", 1.25, SCALE_EXPR],
       ],
     } as never,
   }, before)

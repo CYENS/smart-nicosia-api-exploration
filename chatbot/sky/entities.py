@@ -145,6 +145,78 @@ def _hm(ts: int | None) -> str | None:
     return datetime.fromtimestamp(ts, timezone.utc).astimezone(TZ).strftime("%H:%M")
 
 
+# Registration prefixes to the country an aircraft is registered in (longest prefix first).
+REG_PREFIXES = {
+    "5B": "Cyprus", "SX": "Greece", "TC": "Turkey", "4X": "Israel", "OD": "Lebanon", "JY": "Jordan",
+    "SU": "Egypt", "A6": "United Arab Emirates", "A7": "Qatar", "HZ": "Saudi Arabia", "9K": "Kuwait",
+    "A9C": "Bahrain", "A4O": "Oman", "YI": "Iraq", "EP": "Iran", "YK": "Syria", "9H": "Malta",
+    "HA": "Hungary", "G": "United Kingdom", "M": "Isle of Man", "2": "Guernsey", "D": "Germany",
+    "F": "France", "EI": "Ireland", "LY": "Lithuania", "YL": "Latvia", "ES": "Estonia",
+    "LZ": "Bulgaria", "YR": "Romania", "SP": "Poland", "OE": "Austria", "HB": "Switzerland",
+    "I": "Italy", "EC": "Spain", "CS": "Portugal", "PH": "Netherlands", "OO": "Belgium",
+    "LX": "Luxembourg", "OY": "Denmark", "SE": "Sweden", "LN": "Norway", "OH": "Finland",
+    "TF": "Iceland", "OK": "Czechia", "OM": "Slovakia", "S5": "Slovenia", "9A": "Croatia",
+    "YU": "Serbia", "Z3": "North Macedonia", "ZA": "Albania", "E7": "Bosnia and Herzegovina",
+    "4O": "Montenegro", "ER": "Moldova", "UR": "Ukraine", "EW": "Belarus", "RA": "Russia",
+    "4L": "Georgia", "4K": "Azerbaijan", "EK": "Armenia", "UK": "Uzbekistan", "UP": "Kazakhstan",
+    "EX": "Kyrgyzstan", "AP": "Pakistan", "VT": "India", "5A": "Libya", "7T": "Algeria",
+    "CN": "Morocco", "TS": "Tunisia", "ET": "Ethiopia", "5Y": "Kenya", "ZS": "South Africa",
+    "B": "China", "JA": "Japan", "HL": "South Korea", "VH": "Australia", "ZK": "New Zealand",
+    "9V": "Singapore", "9M": "Malaysia", "HS": "Thailand", "PK": "Indonesia", "RP": "Philippines",
+    "N": "United States", "C": "Canada", "XA": "Mexico", "PR": "Brazil", "PP": "Brazil",
+    "PT": "Brazil", "LV": "Argentina", "CC": "Chile", "VP-B": "Bermuda", "VQ-B": "Bermuda",
+    "T7": "San Marino", "9G": "Ghana", "5N": "Nigeria", "ST": "Sudan", "4R": "Sri Lanka",
+}
+
+
+def registration_country(reg: str | None) -> str | None:
+    if not reg:
+        return None
+    r = reg.upper()
+    for n in (4, 3, 2, 1):
+        if len(r) > n and r[:n] in REG_PREFIXES:
+            return REG_PREFIXES[r[:n]]
+    return None
+
+
+def data_source(ac: dict) -> str:
+    """How the position was measured, in plain words."""
+    if (ac.get("feed") or "adsb_lol") == "adsb_lol":
+        return "ADS-B, community receivers"
+    r = (ac.get("radar") or "").upper()
+    if "MLAT" in r:
+        return "Multilateration (MLAT)"
+    if r.startswith("SAT") or "SAT" in r[:4]:
+        return "Satellite ADS-B"
+    if r.startswith("FAA"):
+        return "Radar (FAA)"
+    if r.startswith("ESTIM") or r.startswith("E-"):
+        return "Estimated"
+    if r.startswith("F-") or r.startswith("T-"):
+        return "Terrestrial ADS-B"
+    return "Flightradar24 receivers"
+
+
+def _profile(details: dict | None, ac: dict) -> list:
+    """Altitude and speed through the flight, [epoch s, altitude ft, ground speed kt], for the
+    card's graph: the details' trail, then the live points since, at most 160."""
+    pts = []
+    last = 0
+    for p in (details or {}).get("trail") or []:
+        if p[3] is not None and p[2] is not None:
+            pts.append([p[3], p[2], p[4] if len(p) > 4 else None])
+            last = p[3]
+    for p in ac.get("trail") or []:
+        if len(p) > 3 and p[3] and p[3] > last and p[2] is not None:
+            pts.append([p[3], p[2], None])
+    if ac.get("altitude_ft") is not None and (not pts or ac["reported"] > pts[-1][0]):
+        pts.append([ac["reported"], ac["altitude_ft"], ac.get("ground_speed_kt")])
+    if len(pts) > 160:
+        step = len(pts) / 160
+        pts = [pts[int(i * step)] for i in range(159)] + [pts[-1]]
+    return pts
+
+
 def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False,
                      details: dict | None = None) -> dict:
     as_of_dt = datetime.fromtimestamp(ac["reported"], timezone.utc)
@@ -204,6 +276,7 @@ def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False,
         E.attr("To", (destination or {}).get("name") or (destination or {}).get("iata")),
         E.attr("Aircraft", model or ac_type),
         E.attr("Registration", reg),
+        E.attr("Registered in", registration_country(reg)),
         E.attr("Altitude (m)", f"{ac['altitude_m']:,} m" if ac.get("altitude_m") is not None else None),
         E.attr("Ground speed (kt)", f"{round(ac['ground_speed_kt'])} kt" if ac.get("ground_speed_kt") is not None else None),
         E.attr("Squawk", ac.get("squawk")),
@@ -251,6 +324,14 @@ def _aircraft_entity(ac: dict, now: datetime, *, recorded: bool = False,
             "scheduled_departure": _hm(d.get("scheduled_departure")),
             "scheduled_arrival": _hm(d.get("scheduled_arrival")),
             "estimated_arrival": _hm(d.get("estimated_arrival")),
+            "times": {k: d.get(k) for k in ("scheduled_departure", "actual_departure",
+                                             "scheduled_arrival", "estimated_arrival",
+                                             "actual_arrival")} if d else None,
+            "photo": d.get("photo"),
+            "registration_country": registration_country(reg),
+            "recent_flights": d.get("history") or [],
+            "profile": _profile(details, ac),
+            "data_source": data_source(ac),
             "feed": feed,
             "feed_label": "Flightradar24" if feed == "flightradar24" else "adsb.lol",
             "fr24_id": ac.get("fr24_id"),
