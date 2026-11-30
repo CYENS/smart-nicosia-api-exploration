@@ -1,6 +1,6 @@
-/* Thunder, planned: what kind it is, when it arrives after its flash, and how each of its layers
-   sounds over time. Pure, so tests/weather-lightning.test.ts can run it; lib/weather/sound.ts
-   plays it from filtered noise.
+/* Thunder, planned: what kind it is, when it arrives after its flash, which real recording plays
+   it and how (`clipFor`), and how each layer of the synthesised stand-in sounds over time. Pure,
+   so tests/weather-lightning.test.ts can run it; lib/weather/sound.ts plays it.
 
    Thunder is as natural as it can be made and still peaceful. It comes after its flash at the
    speed of sound, about three seconds a kilometre. Far off only its low notes reach you, a long
@@ -91,6 +91,47 @@ export function thunderOf(rand: Rand, distance: number | null, strength: number,
   }
   return { kind, delay: thunderDelay(d), seconds: Math.max(...layers.map((l) => l.at + l.seconds)), layers }
 }
+
+// -- recordings --------------------------------------------------------------------------------
+
+// Real thunder, cut from three recordings into whole thunders, each evened out to the same
+// loudness (its loudest 0.4 s at -16 dBFS) and kept in public/sounds/thunder (credits in its
+// README). The synthesised thunder above plays only until they have loaded, or if they can't.
+export const CLIPS: { file: string; kind: ThunderKind }[] = [
+  ...[1, 2, 3].map((i) => ({ file: `rumble-${i}.mp3`, kind: "rumble" as const })),
+  ...[1, 2, 3, 4].map((i) => ({ file: `roll-${i}.mp3`, kind: "roll" as const })),
+  ...[1, 2, 3, 4].map((i) => ({ file: `boom-${i}.mp3`, kind: "boom" as const })),
+  ...[1, 2, 3].map((i) => ({ file: `crack-${i}.mp3`, kind: "crack" as const })),
+]
+
+// How a recording is played for one strike.
+export type ClipPlay = {
+  clip: number // which of CLIPS
+  rate: number // its speed, and so its pitch: a little slower is deeper and bigger
+  lowpass: number // Hz: the air takes the highs off thunder from far away
+  level: number // 0 to 1, before the volume
+}
+
+// Each kind of recording evened out against the others by measure (lib/weather/sound.ts).
+const CLIP_LEVEL: Record<ThunderKind, number> = { rumble: 1, roll: 0.8, boom: 0.75, crack: 1 }
+
+// A recording for a thunder: one of its kind at random, never the one heard just before (`last`)
+// when there is another, a little slower or quicker each time so no two sound the same, the
+// farther the more muffled and the quieter.
+export function clipFor(rand: Rand, t: Thunder, distance: number | null, strength: number, last = -1): ClipPlay {
+  const d = distance ?? 3000 + rand() * 7000
+  const near = Math.max(0, 1 - d / 8000)
+  const ofKind = CLIPS.map((c, i) => (c.kind === t.kind ? i : -1)).filter((i) => i >= 0)
+  const pool = ofKind.length > 1 ? ofKind.filter((i) => i !== last) : ofKind
+  const clip = pool[Math.floor(rand() * pool.length) % pool.length]
+  return {
+    clip,
+    rate: (t.kind === "rumble" ? 0.86 : 0.9) + rand() * 0.16,
+    lowpass: Math.min(MAX_LOWPASS, 600 + 7000 * near ** 1.5),
+    level: Math.max(0, Math.min(1, strength)) * (0.35 + 0.65 * near) * CLIP_LEVEL[t.kind],
+  }
+}
+export const MAX_LOWPASS = 8000
 
 // A swell, then more rolls, each fainter and later, dying away to silence at the end.
 function rolling(rand: Rand, seconds: number, rise: number, more: number): Float32Array {
