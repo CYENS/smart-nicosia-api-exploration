@@ -11,8 +11,8 @@ import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { ALT_MAX, GROUND_COLOR, SELECTED_COLOR, altitudeGradient } from "@/lib/sky/altitude"
 import { FAMILIES, FAMILY_LABELS, iconDataUrl } from "@/lib/sky/icons"
-import { setAircraftOn, setItsOn, showArrivals } from "@/lib/sky/map"
-import { useLiveAircraft, useSkyLayers, type ISSPass } from "@/lib/sky/store"
+import { setAircraftOn, setItsOn, showAirportFlights } from "@/lib/sky/map"
+import { describeFilter, matchesAirports, useLiveAircraft, useSkyLayers, type ISSPass } from "@/lib/sky/store"
 
 function feedText(ac: ReturnType<typeof useSkyLayers.getState>["aircraft"]) {
   if (!ac.feedLabel) return ""
@@ -21,7 +21,7 @@ function feedText(ac: ReturnType<typeof useSkyLayers.getState>["aircraft"]) {
 }
 
 function aircraftSummaryText(ac: ReturnType<typeof useSkyLayers.getState>["aircraft"], past: boolean) {
-  if (!ac.on) return "Live flights over Cyprus with their routes, 24-hour clock replay"
+  if (!ac.on) return "Live flights over Cyprus, and every flight to or from Larnaca and Paphos"
   if (ac.status === "loading" && !ac.fetchedAt) return "Reading live flights over Cyprus"
   if (ac.status === "unavailable") {
     return past
@@ -31,9 +31,11 @@ function aircraftSummaryText(ac: ReturnType<typeof useSkyLayers.getState>["aircr
   if (!ac.count) {
     return `${past ? "No flights recorded" : "No flights seen"} over Cyprus${feedText(ac)}`
   }
-  const parts = [`${fmtCount(ac.airborne)} airborne`]
-  if (ac.onGround) parts.push(`${fmtCount(ac.onGround)} on the ground`)
-  return `${parts.join(", ")} over Cyprus${past ? " then" : ""}${feedText(ac)}`
+  const near = ac.count - ac.far
+  const farText = ac.far && ac.airports.length
+    ? `, and ${fmtCount(ac.far)} more to or from ${ac.airports.join(" and ")} further away`
+    : ""
+  return `${fmtCount(near)} over Cyprus${past ? " then" : ""}${farText}${feedText(ac)}`
 }
 
 const TICKS = [0, 10000, 20000, 30000, 40000]
@@ -73,10 +75,10 @@ registerSystemLayer({
   Summary: function Summary() {
     const ac = useSkyLayers((s) => s.aircraft)
     const past = useClock((s) => s.at !== null)
-    const to = ac.arrivingAt
-    const heading = useLiveAircraft((s) => (to ? Object.values(s.byId).filter((a) => a.destination === to).length : 0))
-    const text = to && ac.on && ac.status !== "loading"
-      ? `${fmtCount(heading)} ${heading === 1 ? "flight" : "flights"} heading to ${to}${feedText(ac)}`
+    const f = ac.airportFilter
+    const shownCount = useLiveAircraft((s) => (f ? Object.values(s.byId).filter((a) => matchesAirports(a, f)).length : 0))
+    const text = f && ac.on && ac.status !== "loading"
+      ? `${fmtCount(shownCount)} ${shownCount === 1 ? "flight" : "flights"} ${describeFilter(f)}${feedText(ac)}`
       : aircraftSummaryText(ac, past)
     return <span aria-live="polite">{text}</span>
   },
@@ -85,10 +87,10 @@ registerSystemLayer({
     const feed = ac.feed ?? "flightradar24"
     return (
       <div className="flex flex-col gap-2.5">
-        {ac.arrivingAt && (
+        {ac.airportFilter && (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-sodium/40 bg-sodium/10 px-2.5 py-1.5 text-[12.5px]">
-            <span>Only flights heading to {ac.arrivingAt}</span>
-            <Button variant="ghost" size="sm" onClick={() => showArrivals(null)}>Show all flights</Button>
+            <span>Only flights {describeFilter(ac.airportFilter)}</span>
+            <Button variant="ghost" size="sm" onClick={() => showAirportFlights(null)}>Show all flights</Button>
           </div>
         )}
         <AltitudeScale />
