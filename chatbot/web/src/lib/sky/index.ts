@@ -1,6 +1,6 @@
 /* Living sky and CyNAP ITS infrastructure plug into the twin here:
    - Inspector kinds: aircraft (ac-*), PWD CCTV cameras (cctv-*), PWD loop detectors (det-*)
-   - Layers rows ("Aircraft over Nicosia", "PWD traffic detectors & CCTV")
+   - Layers rows ("Aircraft over Cyprus", "PWD traffic detectors & CCTV")
    - Outside card section (next visible ISS pass) & City Clock track marks
    - Ctrl K command search entries */
 import { CctvIcon, PlaneIcon, RadarIcon } from "lucide-react"
@@ -27,10 +27,10 @@ registerSearchProvider({
         key: "cmd:aircraft",
         icon: PlaneIcon,
         group: "Commands",
-        title: aircraft.on ? "Hide aircraft over Nicosia" : "Show aircraft over Nicosia",
-        detail: "Live flights within 40 nm via adsb.lol",
+        title: aircraft.on ? "Hide aircraft over Cyprus" : "Show aircraft over Cyprus",
+        detail: "Live flights with routes, from Flightradar24 or adsb.lol",
         run: () => setAircraftOn(!aircraft.on),
-        words: "aircraft planes flights adsb sky fly",
+        words: "aircraft planes flights flight radar flightradar24 adsb sky fly airport larnaca paphos",
       },
       {
         key: "cmd:its",
