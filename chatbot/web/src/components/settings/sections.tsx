@@ -21,7 +21,7 @@ import { setName, useWatch } from "@/lib/watch/store"
 import { setNotify, useNotify } from "@/lib/watch/stream"
 import { RAIN_TUNING_RANGE, conditionsOf, type RainTuning } from "@/lib/weather/look"
 import {
-  isTuned, resetRainTuning, setRainTrial, setRainTuning, setWeatherOn, useWeatherMap, type RainTrial,
+  isTuned, resetRainTuning, setFlashesOn, setRainTrial, setRainTuning, setSound, setWeatherOn, useWeatherMap, type RainTrial,
 } from "@/lib/weather/map"
 
 // -- one row -----------------------------------------------------------------------------------
@@ -106,12 +106,21 @@ const SLIDERS: { key: keyof RainTuning; label: string; description: string }[] =
 
 const percent = (v: number) => `${Math.round(v * 100)}%`
 
+const TRIAL_HINTS: Record<RainTrial, string> = {
+  light: "Light rain on the map while these settings are open",
+  heavy: "Heavy rain on the map while these settings are open",
+  storm: "A thunderstorm on the map while these settings are open",
+}
+
 export function WeatherSettings() {
   const on = useWeatherMap((s) => s.on)
   const word = useWeatherMap((s) => s.word)
   const trial = useWeatherMap((s) => s.trial)
   const tuned = useWeatherMap((s) => isTuned(s.tuning))
   const raining = useWeatherMap((s) => conditionsOf(s.weather).rain > 0.01)
+  const flashes = useWeatherMap((s) => s.flashes)
+  const still = useWeatherMap((s) => s.still)
+  const sound = useWeatherMap((s) => s.sound.on)
   const past = useClock((s) => s.at !== null)
   const tryId = useId()
   // However the section closes (another section, Esc, the window closing), the trial ends.
@@ -120,8 +129,13 @@ export function WeatherSettings() {
   const hint = !on
     ? "Turn on the weather to see the rain"
     : trial
-      ? `${trial === "light" ? "Light" : "Heavy"} rain on the map while these settings are open`
+      ? TRIAL_HINTS[trial]
       : raining ? `The rain as it is ${moment}` : `No rain ${moment}: try light or heavy rain to see a change`
+  const flashHint = still
+    ? "Off while your device asks for less motion"
+    : flashes
+      ? "In a thunderstorm the sky lights up and bolts strike"
+      : "Off: a thunderstorm shows its dark cloud and rain without flashing"
   return (
     <Rows>
       {[
@@ -130,6 +144,15 @@ export function WeatherSettings() {
         }>
           <Switch id="settings-weather" checked={on} onCheckedChange={(v) => setWeatherOn(v)} />
         </Row>,
+        <Row key="flashes" label="Lightning flashes" id="settings-flashes" description={flashHint} disabled={!on || still}>
+          <Switch id="settings-flashes" checked={flashes && !still} disabled={!on || still} onCheckedChange={(v) => setFlashesOn(v)} />
+        </Row>,
+        <Row key="sound" label="Weather sounds" id="settings-sound" description={
+          sound ? "Soft rain while it rains, and thunder after each flash in a storm" : "Off: the weather is silent"
+        } disabled={!on}>
+          <Switch id="settings-sound" checked={sound} disabled={!on} onCheckedChange={(v) => setSound({ on: v })} />
+        </Row>,
+        <VolumeRow key="volume" disabled={!on || !sound} />,
         <Row key="try" label="Try it with" labelId={tryId} description={hint} disabled={!on}>
           <ToggleGroup
             aria-labelledby={tryId}
@@ -143,6 +166,7 @@ export function WeatherSettings() {
             <ToggleGroupItem value="actual">Actual</ToggleGroupItem>
             <ToggleGroupItem value="light">Light rain</ToggleGroupItem>
             <ToggleGroupItem value="heavy">Heavy rain</ToggleGroupItem>
+            <ToggleGroupItem value="storm">Storm</ToggleGroupItem>
           </ToggleGroup>
         </Row>,
         ...SLIDERS.map((s) => <TuningRow key={s.key} which={s.key} label={s.label} description={s.description} disabled={!on} />),
@@ -155,6 +179,33 @@ export function WeatherSettings() {
         </Row>,
       ]}
     </Rows>
+  )
+}
+
+// How loud the weather's sounds are, the same slider as the rain's settings.
+function VolumeRow({ disabled }: { disabled: boolean }) {
+  const id = useId()
+  const value = useWeatherMap((s) => s.sound.volume)
+  return (
+    <Row label="Volume" labelId={id} description="How loud the rain and the thunder are" disabled={disabled}>
+      <div className="flex items-center gap-3 @md/field-group:min-w-56">
+        <Slider
+          aria-labelledby={id}
+          disabled={disabled}
+          min={0.05}
+          max={1}
+          step={0.05}
+          largeStep={0.25}
+          format={{ style: "percent", maximumFractionDigits: 0 }}
+          value={[value]}
+          onValueChange={(v) => {
+            const n = Array.isArray(v) ? v[0] : v
+            if (typeof n === "number") setSound({ volume: n })
+          }}
+        />
+        <span aria-hidden="true" className="w-10 shrink-0 text-right font-readout text-[13px] text-muted-foreground tabular-nums">{percent(value)}</span>
+      </div>
+    </Row>
   )
 }
 
