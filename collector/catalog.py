@@ -30,6 +30,7 @@ GROUPS = (
     "Changes as they happen",
     "Latest readings per device",
     "Traffic and roads",
+    "Weather",
     "The city's devices",
 )
 
@@ -57,6 +58,9 @@ SETTING_LABELS: dict[str, str] = {
     "speed_line_type": "Measure",
     "speed_max_catchup_days": "Catches up at most (days)",
     "camera_csv": "Hand-placed camera list",
+    "open_meteo_url": "Weather model address",
+    "open_meteo_air_url": "Air model address",
+    "weather_catchup_days": "Catches up at most (days)",
     "timeout_s": "Gives up on a request after (seconds)",
     "max_retries": "Retries after a failed request",
     "request_delay_s": "Pause between requests (seconds)",
@@ -214,6 +218,18 @@ JOB_INFO: dict[str, JobInfo] = {
         "Each run, the twin downloads the national feed of travel times between road detectors. "
         "The feed only holds the latest reading, so whatever the twin doesn't keep is lost.",
         "road_speeds", "Traffic and roads"),
+    "weather": JobInfo(
+        "Weather by the hour",
+        "Cloud, rain, wind and dust over the centre",
+        "The modelled weather over central Nicosia for every hour: temperature, cloud at each "
+        "height, how far one can see, rain and snow, wind, and Saharan dust with its haze.",
+        "The weather the map draws when the city clock goes back, and the weather beside an "
+        "incident. Older years come from a weather backfill.",
+        "Each run, the twin asks Open-Meteo for the hours since the newest one it kept, and for "
+        "the dust over the same hours. After a gap it catches up on the days it missed. Open-Meteo "
+        "is free and needs no key, and it isn't the city's platform, so it costs the budget "
+        "nothing.",
+        "open_meteo", "Weather"),
 }
 
 # Live feeds the twin shows but no collector keeps yet: the page lists them so the gap is seen.

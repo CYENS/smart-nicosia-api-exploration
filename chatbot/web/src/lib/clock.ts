@@ -60,6 +60,7 @@ export type Track = {
   kinds: Record<string, number[]>
   events: { t: number; full_bins: number; air: number; faults: number }[]
   earliest: number | null
+  weatherFrom: number | null // the oldest hour of weather the memory holds (it can be years back)
 }
 
 type ClockState = {
@@ -119,11 +120,14 @@ export function wallMs(t: number) {
   return Date.parse(toWall(t))
 }
 
+const yearOf = (t: number) => new Date(t).toLocaleDateString("en-GB", { timeZone: "Asia/Nicosia", year: "numeric" })
+
+// A moment as people read it; the year shows when asked for, and always for another year than this.
 export function fmtMoment(t: number, opts: { year?: boolean; weekday?: boolean } = {}) {
   const d = new Date(t)
   const day = d.toLocaleDateString("en-GB", {
     timeZone: "Asia/Nicosia", weekday: opts.weekday === false ? undefined : "short", day: "numeric", month: "short",
-    year: opts.year ? "numeric" : undefined,
+    year: opts.year || yearOf(t) !== yearOf(Date.now()) ? "numeric" : undefined,
   })
   const time = d.toLocaleTimeString("en-GB", { timeZone: "Asia/Nicosia", hour: "2-digit", minute: "2-digit" })
   return `${day}, ${time}`
@@ -153,10 +157,18 @@ export function spanMs(span: Span) {
   return SPANS.find((s) => s.id === span)!.ms
 }
 
-// The oldest moment the clock goes to: the memory's oldest record, and never past 62 days.
-export function earliest(s = get()) {
+// The oldest moment the devices go back to: the memory's oldest record, and never past 62 days.
+export function devicesFrom(s = get()) {
   const floor = s.now - MAX_BACK_MS
   return snap(Math.max(floor, s.track?.earliest ?? floor))
+}
+
+// The oldest moment the clock goes to: as far as the devices go, or further back while the memory
+// holds the weather from further back (the devices read as unknown there).
+export function earliest(s = get()) {
+  const devices = devicesFrom(s)
+  const weather = s.track?.weatherFrom
+  return weather != null && weather < devices ? snap(weather) : devices
 }
 
 export function compareAt(s = get()): number | null {
@@ -173,7 +185,7 @@ export function moment(s = get()) {
 
 function clampWindow(end: number, span: Span, now: number) {
   const ms = spanMs(span)
-  return Math.min(now, Math.max(end, now - MAX_BACK_MS + ms))
+  return Math.min(now, Math.max(end, Math.min(now, earliest() + ms)))
 }
 
 // Keep `t` inside the track's window, moving the window as little as possible (with a tenth of
@@ -186,8 +198,13 @@ function follow(t: number, s = get()) {
   return clampWindow(end, s.span, s.now)
 }
 
+// A moment asked for (a link, the chat) before the track said how far back the weather goes: it is
+// asked for again once the track is in.
+let wanted: number | null = null
+
 export function setAt(t: number | null, opts: { keepPlaying?: boolean } = {}) {
   const s = get()
+  wanted = t !== null && s.track === null && t < earliest(s) ? t : null
   if (t !== null && s.range?.geometry) t = Math.max(s.range.start, Math.min(s.range.end, t))
   else {
     if (t !== null && t >= s.now - 60e3) t = null
@@ -414,7 +431,8 @@ async function loadMoment(t: number, signal: AbortSignal) {
     const key = `${kind}@${t}`
     if (!statesCache.has(key)) jobs.push(json<StatesAt>(`/api/clock/states?kind=${kind}&${q}`, signal).then((st) => remember(statesCache, key, st)))
   }
-  const trafficDays = clockTrafficDays(t)
+  // The camera counts reach back 62 days, however far back the weather goes.
+  const trafficDays = clockTrafficDays(t).filter((day) => fromWall(`${day}T23:59`) >= get().now - MAX_BACK_MS)
   for (const day of trafficDays) {
     if (!trafficDayCache.has(day)) {
       jobs.push(json<TrafficDayHours>(`/api/traffic-hours?day=${encodeURIComponent(day)}`, signal).then((d) => remember(trafficDayCache, day, d, 16)))
@@ -483,10 +501,12 @@ export async function loadTrack() {
         status: t.status, message: t.message, start, coverage: t.coverage.all, kinds: t.coverage.kinds,
         events: (t.events as { t: string; full_bins: number; air: number; faults: number }[]).map((e) => ({ ...e, t: fromWall(e.t) })),
         earliest: t.earliest ? fromWall(t.earliest) : null,
+        weatherFrom: t.weather?.from ? fromWall(t.weather.from) : null,
       },
     })
+    if (wanted !== null) setAt(wanted)
   } catch {
-    set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null } }))
+    set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null, weatherFrom: null } }))
   }
 }
 

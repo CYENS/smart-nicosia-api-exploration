@@ -5,6 +5,7 @@ fetched; this route never asks a source anything."""
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -140,6 +141,24 @@ def _memory(agent) -> dict:
         return status("unavailable", note="the twin's memory is off")
     earliest = (moments_of(agent).track(31) or {}).get("earliest")
     return status("live", note=None, holds_from=earliest)
+
+
+def _weather_history(agent) -> dict:
+    """How far back the memory holds the weather, and how fresh its newest hour is."""
+    from chatbot.weather_memory import weather_of
+
+    if agent.memory is None:
+        return status("unavailable", note="the twin's memory is off")
+    span = weather_of(agent).span()
+    if span["to"] is None:
+        return status("waiting", note="nothing kept yet: start collecting, or backfill the "
+                                      "weather on the admin page")
+    newest = span["to"].timestamp()
+    old = time.time() - newest > 3 * 3600
+    return status("stalled" if old else "live", newest,
+                  f"hours from {span['from']:%d %b %Y}" + ("; nothing new while collection is "
+                                                          "off" if old else ""),
+                  holds_from=_iso(span["from"].timestamp()))
 
 
 def _overture(agent) -> dict:
@@ -395,6 +414,7 @@ PROBES: dict[str, Callable] = {
     "eea_air": lambda a: _station_feed(a, "eea"),
     "smart_nicosia": lambda a: _cached("city"),
     "open_meteo": lambda a: _cached("weather"),
+    "weather_history": _weather_history,
     "bus_live": _bus_live,
     "bus_timetable": _timetable,
     "road_speeds": _roads,

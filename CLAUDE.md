@@ -78,6 +78,11 @@ npm run build                     # writes chatbot/static (committed, see below)
   and time with who did what, watches, and a live server-sent events stream
   (`/api/watch/stream`). On the page, `lib/watch/` is the incident inbox (Alt 4), its Layers
   row under Alerts, the toasts (shadcn Sonner, Alt T) and the clock's incident marks.
+- `collector/weather.py` keeps the weather over the centre hour by hour in the memory's
+  `weather_hours` (the `weather` job, and a backfill from the admin page or `collector
+  weather-backfill`: Open-Meteo's forecast archive from April 2021, ERA5 back to 1940);
+  `chatbot/weather_memory.py` reads it for the clock, which reaches back as far as it holds the
+  weather (`moments.reach`) ([docs/weather-history.md](docs/weather-history.md)).
 - `chatbot/hazards/` reads earthquakes (EMSC with the Geological Survey Department, and felt
   reports), Meteoalarm's weather warnings and EFFIS's fire danger into the memory's `hazards`
   table; `chatbot/watch/hazards.py` raises them as incidents through `detectors.register` and

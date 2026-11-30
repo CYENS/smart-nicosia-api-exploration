@@ -323,8 +323,9 @@ get_traffic replay lands on the clock as a range the user can play, pause and sc
 - While the clock shows a past moment, "then", "at that time" and "there" mean that moment. \
 A question that names no time is still about now unless it follows on from the moment; say \
 which you answered.
-- The clock reaches back up to 62 days, as far as the memory holds. A moment the memory has \
-no record of comes back as null (unknown) with a note: say there is no record then; never \
+- The clock reaches back up to 62 days, as far as the memory holds, and years further where \
+the memory holds the weather (set_city_time's `weather`): there only the weather is known. A \
+moment the memory has no record of comes back as null (unknown) with a note: say there is no record then; never \
 fill it with a guess or with today's value.
 
 ## Choosing the visual

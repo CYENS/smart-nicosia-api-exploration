@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import logging
 import socket
+import ssl
 import threading
 import time
 import urllib.error
+import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -68,7 +70,15 @@ class Client:
         self.stats = RequestStats()
 
     def _default_fetch(self, url: str, accept: str, timeout: float) -> str:
-        return sn.fetch(url, accept, timeout, self.cfg.insecure, self.cfg.cafile)
+        if url.startswith(self.cfg.base_url):
+            return sn.fetch(url, accept, timeout, self.cfg.insecure, self.cfg.cafile)
+        # Any other public service is told who is asking (Open-Meteo, the national feeds).
+        context = (ssl._create_unverified_context() if self.cfg.insecure
+                   else ssl.create_default_context(cafile=self.cfg.cafile))
+        req = urllib.request.Request(url, method="GET", headers={
+            "accept": accept, "user-agent": self.cfg.user_agent})
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+            return resp.read().decode("utf-8")
 
     def _wait_turn(self) -> None:
         """Space request starts at least request_delay_s apart, across threads."""
@@ -91,7 +101,7 @@ class Client:
                 return self._fetch(url, accept, self.timeout_s)
             except urllib.error.HTTPError as e:
                 retryable = e.code >= 500 or e.code == 429
-                message = f"HTTP {e.code} {e.reason}"
+                message = f"HTTP {e.code} {e.reason}" + _said(e)
             except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
                 retryable = True
                 message = f"{type(e).__name__}: {getattr(e, 'reason', e)}"
@@ -118,6 +128,19 @@ class Client:
     def get_text(self, url: str, name: str, accept: str = "application/xml") -> str:
         """GET a non-Nicosia URL (the national traffic feed). Raises ApiError."""
         return self._get(url, name, {}, accept, nokia=False)
+
+    def get_public_json(self, url: str, name: str, **params: Any) -> Any:
+        """GET a public JSON API that isn't the city's (Open-Meteo), with query parameters.
+        Raises ApiError, with the service's own reason when it gives one."""
+        full = sn.build_url(url, sn.normalize_params(params))
+        body = self._get(full, name, params, "application/json", nokia=False)
+        try:
+            data = json.loads(body)
+        except ValueError as e:
+            raise ApiError(name, params, f"invalid JSON: {e}; body starts {body[:120]!r}") from None
+        if isinstance(data, dict) and data.get("error"):
+            raise ApiError(name, params, str(data.get("reason") or "the service refused"))
+        return data
 
     # -- endpoint helpers ----------------------------------------------------------------------
 
@@ -164,6 +187,20 @@ class Client:
             max_pages=max_pages,
             stop=stop,
         )
+
+
+def _said(e: urllib.error.HTTPError) -> str:
+    """What a refusal's body says, briefly (Open-Meteo explains a 400 or 429 in JSON)."""
+    try:
+        body = e.read(400).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - the status line is enough
+        return ""
+    try:
+        reason = json.loads(body).get("reason")
+    except (ValueError, AttributeError):
+        reason = None
+    text = (reason or body).strip().splitlines()[0][:200] if (reason or body).strip() else ""
+    return f": {text}" if text else ""
 
 
 def page_backwards(

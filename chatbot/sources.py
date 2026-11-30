@@ -201,6 +201,17 @@ SOURCES: tuple[Source, ...] = (
         refresh="Every 15 minutes",
         credit="Weather: Open-Meteo"),
     Source(
+        "weather_history", "Past weather (Open-Meteo and ERA5)", "the weather archive",
+        "Open-Meteo, with the ECMWF ERA5 reanalysis from the Copernicus Climate Change Service",
+        "The weather over central Nicosia hour by hour, kept in the twin's memory for the city "
+        "clock: Open-Meteo's archive of past forecasts from April 2021, with every field the map "
+        "draws, and the ERA5 reanalysis back to 1940, coarser and without visibility. Saharan "
+        "dust from 2019 (CAMS). Filled by the weather job and the admin page's weather backfill",
+        "Weather", url="https://open-meteo.com/en/docs/historical-forecast-api",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Every hour while collecting; older years when a backfill runs",
+        credit="Past weather: Open-Meteo, ERA5 (Copernicus)"),
+    Source(
         "rainviewer", "RainViewer rain radar", "RainViewer", "RainViewer",
         "Where it rains: the radar of the last two hours, ten minutes apart",
         "Weather", url="https://www.rainviewer.com/api.html",
@@ -517,6 +528,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_traffic": ("smart_nicosia", "valhalla"),
     "get_speed": ("smart_nicosia",),
     "get_weather": ("open_meteo",),
+    "set_city_time": ("twin_memory", "weather_history"),
     "geocode": ("geocoding",),
     "find_places": ("openstreetmap", "overture"),
     "locate_web_places": ("web_search", "geocoding", "openstreetmap", "overture"),
@@ -537,7 +549,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "find_chargers": ("nap_chargers",),
     "find_bikes": ("nap_nextbike", "nextbike_live", "nap_bolt", "nap_public_works"),
     "list_incidents": ("twin_memory", "smart_nicosia"),
-    "explain_incident": ("twin_memory", "smart_nicosia", "open_meteo"),
+    "explain_incident": ("twin_memory", "smart_nicosia", "open_meteo", "weather_history"),
     "create_watch": ("smart_nicosia",),
     "sun_and_shade": ("dls",),
     "environment_surface": ("smart_nicosia", "open_meteo"),

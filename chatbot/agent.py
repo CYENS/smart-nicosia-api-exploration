@@ -41,6 +41,7 @@ from chatbot.hazards import Hazards
 from chatbot.memory import Memory
 from chatbot.mobility import Mobility
 from chatbot.moments import Moments
+from chatbot.weather_memory import WeatherMemory
 from chatbot.prompt import SYSTEM_PROMPT
 from chatbot.routing import Router
 from chatbot.scenarios import Lab, ScenarioContext
@@ -254,6 +255,7 @@ class Agent:
         self.entities = Entities(city, places, dls, registers, memory,  # shared with the inspector
                                  mobility=self.mobility, web_places=self.web_places)
         self.moments = Moments(city, memory)  # the city at past moments, for the clock
+        self.weather_memory = WeatherMemory(memory)  # the weather it holds, for the clock
         self.entities.moments = self.moments  # "What's here?" reads parking and lamps from it
         self.watcher = Watcher(city, memory)  # alerts, incidents and watches
         self.watcher.feeds["road_speeds"] = self.mobility.roads.health  # a stalled road feed
@@ -342,7 +344,8 @@ class Agent:
                                terrain=self.terrain,
                                scenarios=self.scenarios, lidar=self.lidar,
                                streets=self.streets, tonight=self.tonight, sky=self.sky,
-                               iss=self.iss, fabric=self.fabric)
+                               iss=self.iss, fabric=self.fabric,
+                               weather_memory=self.weather_memory)
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})

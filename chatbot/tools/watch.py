@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from chatbot.city import KINDS
 from chatbot.geo import haversine_m
 from chatbot.memory import Unavailable
-from chatbot.overview import cached
+from chatbot.overview import past_weather
 from chatbot.store import point
 from chatbot.tools.base import NEAR, ToolContext, ToolError, ToolSet, obj, resolve_point
 from chatbot.watch.detectors import CITY_KINDS, city_kind
@@ -255,9 +255,9 @@ def h_explain_incident(ctx: ToolContext, a: dict) -> dict:
                               "on": c.get("on", 0), "lamps": len(snap.states)}
         except Exception as e:  # noqa: BLE001 - the rest of the answer stands without it
             log.info("explain: lamps at %s unavailable: %s", start, e)
-    from chatbot.context import weather_history
-    past = cached("weather_history", 3600, lambda: weather_history(ctx.settings)) or {}
-    weather = past.get(start.astimezone(TZ).replace(minute=0).strftime("%Y-%m-%dT%H:%M"))
+    weather = past_weather(ctx.weather_memory, ctx.settings, ctx.city.now(), start)
+    if weather:
+        weather = {k: v for k, v in weather.items() if k != "source"}
     timeline.sort(key=lambda r: r["time"])
     res = {
         "incident": {k: d[k] for k in ("id", "title", "summary", "severity", "status", "category",

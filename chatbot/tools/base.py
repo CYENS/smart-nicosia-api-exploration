@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from chatbot.terrain import Terrain
     from chatbot.tonight.service import Tonight
     from chatbot.watch import Watcher
+    from chatbot.weather_memory import WeatherMemory
     from chatbot.webplaces import WebPlaces
 
 TZ = ZoneInfo(TIMEZONE)
@@ -85,6 +86,8 @@ class ToolContext:
     sky: SkyService | None = None  # aircraft, ISS passes, CyNAP ITS sites, bus archive (chatbot/sky)
     iss: ISSTracker | None = None
     fabric: Fabric | None = None  # heat, Kontur population, 15-min access & gradients (chatbot/fabric)
+    # The weather the memory holds, hour by hour (chatbot/weather_memory.py).
+    weather_memory: WeatherMemory | None = None
 
 
 # -- schema helpers -----------------------------------------------------------------------------

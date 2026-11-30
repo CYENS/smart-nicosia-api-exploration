@@ -15,6 +15,7 @@ import { HowSheet } from "@/components/admin/how-sheet"
 import { Dot, JobRow, type Tone } from "@/components/admin/job-row"
 import { SourceLink } from "@/components/admin/source-link"
 import { UnlockButton } from "@/components/admin/unlock"
+import { WeatherSection } from "@/components/admin/weather-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -160,7 +161,7 @@ function BudgetCard({ r }: { r: CollectorsReport }) {
         ) : (
           <p>Budget {number(limit)} a day. {number(last_24h)} sent in the last 24 hours.</p>
         )}
-        {other_per_day > 0 && <p>Road travel times ({number(other_per_day)} a day) don't count.</p>}
+        {other_per_day > 0 && <p>Other services (road travel times, the weather: {number(other_per_day)} a day) don't count.</p>}
       </CardContent>
     </Card>
   )
@@ -403,6 +404,7 @@ export function CollectorsPage() {
                 onDismiss={() => setDismissedRunAt(runKey)}
                 onContinue={(opts) => openBackfillDialog(opts)}
               />
+              <WeatherSection r={report} />
               <Jobs r={report} />
               <Unrecorded r={report} />
               <RecentErrors r={report} />
