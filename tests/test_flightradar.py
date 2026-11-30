@@ -398,3 +398,26 @@ def test_route_and_sources_name_the_live_feed(tmp_path, monkeypatch):
         for sid in ("flightradar24", "adsb_lol"):
             txt = json.dumps(by_id[sid])
             assert "—" not in txt and "–" not in txt and "--" not in txt
+
+
+def test_ctrl_k_finds_a_flight_by_route_and_number(tmp_path):
+    sky, ents, feeds, mem = _service(tmp_path)
+    sky.aircraft.snapshot()
+    for q in ("BEY LCA", "BEY to LCA", "BEY -> LCA", "bey-lca", "CY121", "CYP121", "5B-DEF"):
+        hits = [h for h in ents.search(q) if h["kind"] == "aircraft"]
+        assert hits and hits[0]["id"] == "ac-4c80a6", q
+    hit = next(h for h in ents.search("CY121") if h["kind"] == "aircraft")
+    assert hit["name"] == "CY121" and hit["detail"].startswith("BEY to LCA")
+
+
+def test_search_reads_flights_in_the_background_when_the_layer_is_off(tmp_path):
+    import time as _time
+
+    sky, ents, feeds, mem = _service(tmp_path)
+    assert not [h for h in ents.search("CY121") if h["kind"] == "aircraft"]  # never waits
+    for _ in range(50):
+        if sky.aircraft._last:
+            break
+        _time.sleep(0.05)
+    assert [h for h in ents.search("CY121") if h["kind"] == "aircraft"]
+    assert feeds.count("feed.js") == 1
