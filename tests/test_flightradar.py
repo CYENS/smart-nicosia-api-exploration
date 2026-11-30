@@ -61,8 +61,15 @@ class Feeds:
         if self.fr24_error is not None:
             raise self.fr24_error
         if "clickhandler" in url:
-            assert "flight=42caa24a" in url
+            if "flight=42caa24a" not in url:
+                raise WebError("data-live.flightradar24.com answered HTTP 404: no such flight")
             return DETAILS
+        if "callsign=" in url or "flight=" in url and "clickhandler" not in url:
+            field, code = url.split("?", 1)[1].split("&", 1)[0].split("=")
+            col = 16 if field == "callsign" else 13
+            # Like the real feed, a code matches the start of a callsign or number.
+            found = {k: v for k, v in AIRPORT_FLIGHTS.items() if isinstance(v, list) and v[col].startswith(code)}
+            return {"full_count": 1, "version": 4, **found}
         if "airport=" in url:
             assert url == airports_url()
             return AIRPORT_FLIGHTS
@@ -489,3 +496,45 @@ def test_ctrl_k_finds_a_far_flight_by_code_and_route(tmp_path):
     # Leaving Larnaca, wherever they are now.
     names = {h["name"] for h in ents.search("from LCA") if h["kind"] == "aircraft"}
     assert len(names) >= 4
+
+
+def test_find_a_flight_anywhere_by_callsign_or_number(tmp_path):
+    from chatbot.sky.flightradar import flight_code
+
+    assert [flight_code(x) for x in ("wzz 5668", "W6-4666", "Larnaca", "5B-DEF", "LCA")] == [
+        "WZZ5668", "W64666", None, None, None]
+    sky, ents, feeds, mem = _service(tmp_path)
+    fr = sky.flightradar
+    fr.airports_url = None  # only the island's box, so this flight is nowhere else
+    sky.aircraft.snapshot()
+    assert not [h for h in ents.search("WZZ5668") if h["kind"] == "aircraft"]
+    found = sky.aircraft.find("WZZ5668")
+    assert [a["flight_number"] for a in found] == ["W64666"] and feeds.count("callsign=WZZ5668") == 1
+    # By flight number, asking flight= first.
+    assert sky.aircraft.find("W64666")[0]["callsign"] == "WZZ5668" and feeds.count("flight=W64666") == 1
+    # Cached: asking again inside the TTL sends nothing.
+    sky.aircraft.find("WZZ5668")
+    assert feeds.count("callsign=WZZ5668") == 1
+    # The inspector can open it, and the layer carries it while it is followed.
+    e = ents.get(found[0]["id"])
+    assert e["aircraft"]["origin"]["iata"] == "BCN" and e["aircraft"]["destination"]["iata"] == "LCA"
+    snap = sky.aircraft.with_followed(sky.aircraft.snapshot(), "WZZ5668")
+    assert snap["followed"] == [found[0]["id"]]
+    # Only exact matches: WZZ5 matches the start of WZZ5668 in the feed, but isn't that flight.
+    assert sky.aircraft.find("WZZ5") == []
+    # A code that finds nothing is remembered for a minute.
+    assert sky.aircraft.find("ZZZ999") == []
+    sky.aircraft.find("ZZZ999")
+    assert feeds.count("ZZZ999") == 2  # callsign= then flight=, once
+
+
+def test_find_route(tmp_path, monkeypatch):
+    sky, ents, feeds, mem = _service(tmp_path)
+    bare = FastAPI()
+    bare.include_router(sky_routes.router)
+    bare.state.agent = SimpleNamespace(sky=sky)
+    with TestClient(bare) as client:
+        body = client.get("/api/sky/find", params={"q": "wzz 5668"}).json()
+        assert body["status"] == "found" and body["aircraft"][0]["origin"] == "BCN"
+        assert client.get("/api/sky/find", params={"q": "Larnaca"}).status_code == 400
+        assert client.get("/api/sky/find", params={"q": "ZZZ999"}).json()["status"] == "none"

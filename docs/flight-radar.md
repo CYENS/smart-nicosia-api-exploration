@@ -77,8 +77,16 @@ Same shape as the bounds feed: every flight whose origin or destination is one o
 airports, wherever it is in the world (17 on the evening of 30 November, from Barcelona,
 Budapest, Krakow, London, Dubai and so on). Read at most every 30 s, next to the bounds feed, and
 merged into one list without doubles; flights outside the box carry `far: true`.
-`CHATBOT_FLIGHTRADAR24_AIRPORTS` changes the airports (empty: the box only). The feed also takes
-`callsign=` or `flight=` instead of an area (one flight anywhere), not used yet.
+`CHATBOT_FLIGHTRADAR24_AIRPORTS` changes the airports (empty: the box only).
+
+### One flight anywhere (Ctrl K "Find flight ... anywhere")
+
+`feed.js?callsign=WZZ5668&<flags>` or `feed.js?flight=W64666&<flags>`. The feed matches the
+**start** of the code (`callsign=BAW1` brings BAW135), so the twin keeps exact matches only. Asked
+only when someone chooses the command (callsign first for three letters and digits, else flight
+number, then the other), at most one every 2 s, a hit kept 12 s and a miss 60 s. While that
+flight's card is open, `/api/sky/aircraft?follow=<code>` adds it to the layer through the same
+cache.
 
 Fixture: `tests/fixtures/sky/fr24_airports_lca_pfo.json`.
 
