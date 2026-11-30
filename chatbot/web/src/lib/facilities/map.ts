@@ -15,6 +15,7 @@ import {
   FAC_COLORS, FAC_KINDS, FAC_SOURCES, anyOn, fetchKind, fetchLive, setKindState, setLive, useFacilities,
   type FacFC, type FacKind,
 } from "@/lib/facilities/store"
+import { bayLayout, ensureBayImages, watchBayImages } from "@/lib/map/bays"
 import { firstLabelLayer, getMap, onStyleReady, registerLayerRenderer, themedPaint, type LayerData } from "@/lib/map/engine"
 import { registerClickHandler, registerEmptyClickHandler } from "@/lib/registries/map-clicks"
 import { registerActiveSources } from "@/lib/sources"
@@ -358,13 +359,9 @@ registerLayerRenderer({
     answers.set(ref, d.meta.facilities.kinds ?? [])
     const isFac: any = ["has", "facility_kind"]
     const bay: any = ["==", ["get", "entity_kind"], "parking_sensor"]
-    map.addLayer({
-      id: `${ref}::fac-bay`, type: "circle", source, filter: bay,
-      paint: {
-        "circle-color": ["get", "color"], "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 3, 17, 6],
-        ...themedPaint(`${ref}::fac-bay`, { "circle-stroke-color": { night: NIGHT, day: "#ffffff" } }), "circle-stroke-width": 1.4,
-      },
-    })
+    watchBayImages(map)
+    ensureBayImages(map)
+    map.addLayer({ id: `${ref}::fac-bay`, type: "symbol", source, filter: bay, layout: bayLayout() })
     map.addLayer({
       id: `${ref}::fac-origin`, type: "circle", source, filter: ["==", ["get", "id"], "origin"],
       paint: { "circle-color": "#e4ebf4", "circle-radius": 6, "circle-stroke-color": NIGHT, "circle-stroke-width": 2.5 },

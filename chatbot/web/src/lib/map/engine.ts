@@ -11,6 +11,7 @@ import {
   compileGeometry, geometryFitBounds, geometryPart, geometryReadout,
   type AnswerFeature, type GeometryDetails, type Playback,
 } from "@/lib/map/answer-geometry"
+import { IS_BAY, bayLayout, ensureBayImages, watchBayImages } from "@/lib/map/bays"
 import { lightFor, nicosiaWallToDate, skyAt, skyFor, type Sky } from "@/lib/map/sky"
 import { isLocalId, kindOfId, type MapItemRef } from "@/lib/entities"
 import { parsePlotInstant, stepInstant } from "@/lib/plot-time"
@@ -50,6 +51,7 @@ type Entry = {
   spec: LayerSpec; data: FC; ids: string[]; stats: Stats | null; half?: number
   extruded?: boolean // has 3D footprints
   lamps?: boolean // street lights, which glow after dark
+  bays?: "all" | "some" | null // parking bays, drawn as bay badges (lib/map/bays.ts)
   // How the layer follows the city clock: its features' properties as the answer drew them,
   // the kinds of device it shows, its frames' moments, and what it shows on each side of a
   // comparison (null: as drawn).
@@ -130,6 +132,7 @@ export type LayerSummary = {
   street: { name: string; follows: string | null } | null // `follows`: the total its glow tracks
   sources: string[] // where its data comes from (lib/sources.ts)
   geometryDetails?: GeometryDetails
+  bays: "all" | "some" | null // parking bays among its points: their legend keys show the badge
 }
 // What a time-lapse layer reads at the clock's moment, e.g. "2,716 people" (null outside it).
 export type ReplayUi = { ref: string; title: string; frame: number | null; frames: number; reading: string | null }
@@ -1207,15 +1210,25 @@ function addToMap(entry: Entry) {
     state.pulses.add(id)
   }
   const pulse = spec.style === "pulse"
-  addLayerSafe({
-    id: `${ref}::circle`, type: "circle", source: src, filter: points,
-    paint: {
-      "circle-color": ["get", "color"],
-      "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, pulse ? 5 : 3, 14, pulse ? 8 : 5.5, 17, pulse ? 12 : 9],
-      ...forBase(`${ref}::circle`, { "circle-stroke-color": STROKE }), "circle-stroke-width": 1.6, "circle-opacity": 0.95,
-    },
-  }, entry.ids)
-  bindPopup(`${ref}::circle`)
+  // Parking bays are bay badges (lib/map/bays.ts); every other point is a dot.
+  const dots: any = entry.bays ? ["all", points, ["!", IS_BAY]] : points
+  if (entry.bays !== "all") {
+    addLayerSafe({
+      id: `${ref}::circle`, type: "circle", source: src, filter: dots,
+      paint: {
+        "circle-color": ["get", "color"],
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, pulse ? 5 : 3, 14, pulse ? 8 : 5.5, 17, pulse ? 12 : 9],
+        ...forBase(`${ref}::circle`, { "circle-stroke-color": STROKE }), "circle-stroke-width": 1.6, "circle-opacity": 0.95,
+      },
+    }, entry.ids)
+    bindPopup(`${ref}::circle`)
+  }
+  if (entry.bays) {
+    watchBayImages(map)
+    ensureBayImages(map)
+    addLayerSafe({ id: `${ref}::bays`, type: "symbol", source: src, filter: ["all", points, IS_BAY], layout: bayLayout() }, entry.ids)
+    bindPopup(`${ref}::bays`)
+  }
   if (spec.labels) addLabels(entry, src, points, 1.1)
 }
 
@@ -1404,6 +1417,7 @@ function publishLayers() {
         street: data.street ? { name: data.street.name, follows: totalsOf(entry)?.field ?? null } : null,
         sources: spec.sources ?? [],
         geometryDetails: data.meta?.geometry_details,
+        bays: entry.bays ?? null,
       }
     }),
   })
@@ -1851,7 +1865,9 @@ function timedEntry(spec: LayerSpec, data: FC): Entry {
   const trafficCameras = !times.length && data.features.some(
     (f) => f.geometry?.type === "Point" && f.properties?.state === "camera",
   )
-  const entry: Entry = { spec, data, ids: [], stats: null, orig, kinds, times, trafficCameras, a: null, b: null }
+  const bayCount = counts.get("parking_sensor") ?? 0
+  const bays = bayCount === 0 ? null : bayCount === points ? "all" : "some"
+  const entry: Entry = { spec, data, ids: [], stats: null, orig, kinds, times, trafficCameras, bays, a: null, b: null }
   entry.a = propsAt(entry, clock.at, "a")
   entry.b = clock.compare !== null ? propsAt(entry, clock.compare, "b") : null
   entry.legendNow = legendOf(entry)

@@ -6,6 +6,8 @@ import { useEffect, type ReactNode } from "react"
 import { LinePill, RoadLegend, TrafficCountsLegend } from "@/components/mobility/parts"
 import { Skeleton } from "@/components/ui/skeleton"
 import { openLayers } from "@/lib/layers-sheet"
+import { BayIcon } from "@/components/bay-icon"
+import { BAY_STATES, type BayState } from "@/lib/map/bays"
 import { nicosiaTime } from "@/lib/map/engine"
 import { moonName } from "@/lib/map/sky"
 import { setBusesOn, setRoadsOn, setTrafficCountsOn } from "@/lib/mobility/map"
@@ -45,6 +47,24 @@ export function DotLegend({ items, label }: { items: [string, string][]; label: 
         <li key={text} className="flex items-center gap-1.5">
           <span className="size-2.5 rounded-full ring-1 ring-night/60" style={{ background: color }} aria-hidden="true" />
           {text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const BAY_WORDS: Record<BayState, string> = { free: "Free", occupied: "Taken", unknown: "No reading" }
+
+// Parking bays' legend: the badges the map draws for them (lib/map/bays.ts), for the states the
+// layer's legend names (free and taken until it has said).
+export function BayLegend({ label, legend }: { label: string; legend: Record<string, string> | null | undefined }) {
+  const keys = Object.keys(legend ?? { free: "", occupied: "" })
+  return (
+    <ul aria-label={label} className="flex flex-wrap gap-x-3.5 gap-y-1.5 text-[12.5px] text-muted-foreground">
+      {BAY_STATES.filter((s) => keys.includes(s)).map((s) => (
+        <li key={s} className="flex items-center gap-1.5">
+          <BayIcon state={s} />
+          {BAY_WORDS[s]}
         </li>
       ))}
     </ul>
@@ -126,14 +146,9 @@ function ParkingSummary() {
   )
 }
 
-const PARKING_WORDS: Record<string, string> = { free: "Free", occupied: "Taken", unknown: "No reading" }
-
 function ParkingLegend() {
   const legend = useSystemLayers((s) => s.parking_sensor.meta?.legend)
-  const items = Object.entries(legend ?? { free: "#16a34a", occupied: "#dc2626" })
-    .filter(([k]) => k in PARKING_WORDS)
-    .map(([k, c]): [string, string] => [c, PARKING_WORDS[k]])
-  return <DotLegend label="Parking bays" items={items} />
+  return <BayLegend label="Parking bays" legend={legend} />
 }
 
 registerTopic({
