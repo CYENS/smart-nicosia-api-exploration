@@ -38,6 +38,14 @@ ALT_STOPS: tuple[tuple[int, str], ...] = (
     (40000, "#f472b6"),
 )
 
+# The island's airports by the names people search them by.
+AIRPORT_NAMES = {
+    "LCA": ("Larnaca", "Larnaka"),
+    "PFO": ("Paphos", "Pafos"),
+    "ECN": ("Ercan", "Tymbou"),
+    "AKT": ("Akrotiri",),
+}
+
 # Airports the tools measure arrivals against (lat, lon).
 AIRPORTS = {
     "LCA": (34.8751, 33.6249), "LCLK": (34.8751, 33.6249),
@@ -490,8 +498,17 @@ def flight_search_texts(a: dict) -> list:
     route written the ways people type it (BCN LCA, BCN to LCA, BCN-LCA, BCN -> LCA)."""
     o, d = a.get("origin"), a.get("destination")
     route = [f"{o} to {d}", f"{o}-{d}", f"{o} -> {d}", f"{o}>{d}", f"{o} {d}"] if o and d else []
+    ends = []
+    if d:
+        ends += [f"to {d}", f"arriving {d}", f"landing {d}"]
+        for name in AIRPORT_NAMES.get(d, ()):
+            ends += [f"to {name}", f"arriving {name}", f"landing {name}", f"{name} arrivals", name]
+    if o:
+        ends += [f"from {o}"]
+        for name in AIRPORT_NAMES.get(o, ()):
+            ends += [f"from {name}", f"{name} departures", name]
     return [a["callsign"], a.get("registration"), a.get("type"), a["hex"], a.get("flight_number"),
-            a.get("airline"), o, d, *route, "aircraft flight plane"]
+            a.get("airline"), o, d, *route, *ends, "aircraft flight plane"]
 
 
 def search_sky(ents) -> list[dict]:
@@ -547,4 +564,4 @@ E.register_kind(E.Kind("aircraft", lambda i: i.lower().startswith("ac-"), build_
 E.register_kind(E.Kind("its_cctv", lambda i: i.lower().startswith("cctv-"), build_cctv, ttl_s=600))
 E.register_kind(E.Kind("its_detector", lambda i: i.lower().startswith("det-"), build_detector, ttl_s=600))
 E.register_at("aircraft", aircraft_at)
-E.register_search(search_sky, {"Aircraft": 4, "PWD CCTV cameras": 4, "PWD traffic detectors": 4})
+E.register_search(search_sky, {"Aircraft": 20, "PWD CCTV cameras": 4, "PWD traffic detectors": 4})

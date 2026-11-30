@@ -142,6 +142,8 @@ export type SkyLayersState = {
     feed: Feed | null
     feedLabel: string | null
     fallbackReason: string | null
+    /** Only flights heading to this airport (IATA), or every flight. */
+    arrivingAt: string | null
   }
   its: {
     on: boolean
@@ -176,6 +178,7 @@ export const useSkyLayers = create<SkyLayersState>(() => ({
     feed: null,
     feedLabel: null,
     fallbackReason: null,
+    arrivingAt: null,
   },
   its: {
     on: false,
@@ -235,3 +238,10 @@ export function setLiveAircraft(items: AircraftItem[]) {
   for (const a of items) byId[a.id.toLowerCase()] = a
   useLiveAircraft.setState({ byId })
 }
+
+/** The island's airports a flight can be shown heading to, from the Ctrl K commands. */
+export const CYPRUS_AIRPORTS: { iata: string; name: string; words: string }[] = [
+  { iata: "LCA", name: "Larnaca", words: "larnaca larnaka lca lclk" },
+  { iata: "PFO", name: "Paphos", words: "paphos pafos pfo lcph" },
+  { iata: "ECN", name: "Ercan", words: "ercan tymbou ecn lcen" },
+]

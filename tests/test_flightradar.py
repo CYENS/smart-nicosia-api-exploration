@@ -421,3 +421,17 @@ def test_search_reads_flights_in_the_background_when_the_layer_is_off(tmp_path):
         _time.sleep(0.05)
     assert [h for h in ents.search("CY121") if h["kind"] == "aircraft"]
     assert feeds.count("feed.js") == 1
+
+
+def test_ctrl_k_finds_every_flight_heading_to_an_airport(tmp_path):
+    sky, ents, feeds, mem = _service(tmp_path)
+    sky.aircraft.snapshot()
+    to_lca = {"CY121", "W61791", "A9773", "RJ135"}
+    for q in ("to LCA", "Larnaca", "arriving Larnaka", "landing LCA"):
+        names = {h["name"] for h in ents.search(q) if h["kind"] == "aircraft"}
+        assert names == to_lca, q
+    # Leaving an airport is found by its own words, not mixed into the arrivals.
+    assert {h["name"] for h in ents.search("from ECN") if h["kind"] == "aircraft"} == {"PC1877"}
+    assert {h["name"] for h in ents.search("Ercan departures") if h["kind"] == "aircraft"} == {"PC1877"}
+    # Paphos has no flights in the captured sky, and says so by finding none.
+    assert not [h for h in ents.search("to Pafos") if h["kind"] == "aircraft"]

@@ -3,15 +3,15 @@
    - Layers rows ("Aircraft over Cyprus", "PWD traffic detectors & CCTV")
    - Outside card section (next visible ISS pass) & City Clock track marks
    - Ctrl K command search entries */
-import { CctvIcon, PlaneIcon, RadarIcon } from "lucide-react"
+import { CctvIcon, PlaneIcon, PlaneLandingIcon, RadarIcon } from "lucide-react"
 
 import "@/components/sky/rows"
 import "@/components/sky/sections"
 import { KINDS } from "@/lib/entities"
 import { KIND_ZOOM } from "@/lib/map/engine"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
-import { setAircraftOn, setItsOn, startSkyMap } from "@/lib/sky/map"
-import { useSkyLayers } from "@/lib/sky/store"
+import { setAircraftOn, setItsOn, showArrivals, startSkyMap } from "@/lib/sky/map"
+import { CYPRUS_AIRPORTS, useLiveAircraft, useSkyLayers } from "@/lib/sky/store"
 
 KINDS.aircraft = { label: "Aircraft", icon: PlaneIcon, chip: "place" }
 // A plane is seen with its trail and the way on to its airport, not at street level.
@@ -45,6 +45,32 @@ registerSearchProvider({
         words: "cctv camera detector loop swarco cynap pwd traffic its",
       },
     ]
+    const live = Object.values(useLiveAircraft.getState().byId)
+    for (const port of CYPRUS_AIRPORTS) {
+      const n = live.filter((a) => a.destination === port.iata).length
+      items.push({
+        key: `cmd:arrivals-${port.iata}`,
+        icon: PlaneLandingIcon,
+        group: "Commands",
+        title: `Show flights heading to ${port.name} (${port.iata})`,
+        detail: aircraft.on && aircraft.feed !== "adsb_lol"
+          ? `${n} on the way now, the others hidden until you show all flights`
+          : "Only the flights landing there, on the map",
+        run: () => showArrivals(port.iata),
+        words: `arrivals arriving landing heading to flights inbound ${port.words}`,
+      })
+    }
+    if (aircraft.arrivingAt) {
+      items.push({
+        key: "cmd:arrivals-all",
+        icon: PlaneIcon,
+        group: "Commands",
+        title: "Show all flights again",
+        detail: `Now showing only flights heading to ${aircraft.arrivingAt}`,
+        run: () => showArrivals(null),
+        words: "all flights aircraft clear filter every plane arrivals",
+      })
+    }
     return q ? items.filter((c) => matches(q, c.title, c.detail, c.words)) : []
   },
 })
