@@ -233,8 +233,8 @@ export function setIssState(patch: Partial<SkyLayersState["iss"]>) {
   useSkyLayers.setState((s) => ({ iss: { ...s.iss, ...patch } }))
 }
 
-export async function fetchAircraft(at: string | null, signal?: AbortSignal): Promise<AircraftBody> {
-  const qs = at ? `?at=${encodeURIComponent(at)}` : ""
+export async function fetchAircraft(at: string | null, signal?: AbortSignal, follow?: string | null): Promise<AircraftBody> {
+  const qs = at ? `?at=${encodeURIComponent(at)}` : follow ? `?follow=${encodeURIComponent(follow)}` : ""
   const r = await fetch(`/api/sky/aircraft${qs}`, { signal })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return (await r.json()) as AircraftBody
@@ -268,3 +268,17 @@ export const CYPRUS_AIRPORTS: { iata: string; name: string; words: string }[] = 
   { iata: "PFO", name: "Paphos", words: "paphos pafos pfo lcph" },
   { iata: "ECN", name: "Ercan", words: "ercan tymbou ecn lcen" },
 ]
+
+/** A flight number or callsign as typed (wzz 5668, W6 4666), or null if it is not one. */
+export function flightCode(text: string): string | null {
+  const code = text.replace(/[\s-]/g, "").toUpperCase()
+  return /^[A-Z0-9]{2,3}[0-9]{1,4}[A-Z]{0,2}$/.test(code) && /[A-Z]/.test(code) ? code : null
+}
+
+export type FindBody = { code: string; status: "found" | "none" | "off" | "unavailable"; aircraft: AircraftItem[]; note?: string | null }
+
+export async function findFlight(code: string, signal?: AbortSignal): Promise<FindBody> {
+  const r = await fetch(`/api/sky/find?q=${encodeURIComponent(code)}`, { signal })
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return (await r.json()) as FindBody
+}

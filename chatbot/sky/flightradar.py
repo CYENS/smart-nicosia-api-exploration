@@ -33,6 +33,11 @@ DETAILS_URL = "https://data-live.flightradar24.com/clickhandler/?version=1.5&fli
 # Every flight to or from the island's airports, wherever it is in the world, in one request.
 AIRPORTS = ("LCA", "PFO")
 AIRPORTS_MIN_S = 30.0  # at most one airports request per this many seconds
+# One flight anywhere, by its callsign (WZZ5668) or flight number (W64666), instead of an area.
+FIND_URL = FEED_URL + "?{field}={code}&" + FEED_PARAMS
+FIND_TTL_S = 12.0  # a found flight is asked again at most this often
+FIND_MISS_TTL_S = 60.0  # a code that found nothing is not asked again for this long
+FIND_MIN_S = 2.0  # at most one find request per this many seconds
 WEB_URL = "https://www.flightradar24.com/"
 
 BOUNDS_MIN_S = 12.0  # at most one bounds request per this many seconds
@@ -44,6 +49,15 @@ BACKOFF_MAX_S = 900.0
 BLOCKED_S = 600.0  # the pause after a 403 or 429
 
 _ID = re.compile(r"^[0-9a-f]{6,12}$")
+FLIGHT_CODE = re.compile(r"^[A-Z0-9]{2,3}[0-9]{1,4}[A-Z]{0,2}$")
+
+
+def flight_code(text):
+    """A flight number or callsign as typed (wzz 5668, W6 4666), or None if it is not one."""
+    code = re.sub(r"[\s-]", "", (text or "")).upper()
+    if not FLIGHT_CODE.match(code) or not any(c.isalpha() for c in code):
+        return None
+    return code
 _HTTP = re.compile(r"HTTP (\d{3})")
 
 
@@ -286,6 +300,10 @@ class FlightRadar:
         self.airports = tuple(a.strip().upper() for a in airports if a.strip())
         self.airports_url = airports_url(self.airports) if self.airports else None
         self._airports_payload: dict | None = None
+        self._find_lock = threading.Lock()
+        self._finds: dict[str, tuple[float, dict]] = {}
+        self._last_find = float("-inf")
+        self.find_requests = 0
         self._airports_at = float("-inf")
         self.airports_requests = 0
         self._lock = threading.Lock()
@@ -398,6 +416,46 @@ class FlightRadar:
             self._airports_payload = payload
             return payload
 
+    # -- one flight anywhere ----------------------------------------------------------------
+
+    def find(self, code):
+        """The feed's reply for one flight anywhere, by callsign or flight number. Asked only
+        when someone looks a flight up; kept FIND_TTL_S (a miss FIND_MISS_TTL_S). None when the
+        feed is off, paused or failing."""
+        code = flight_code(code)
+        if code is None or not self.enabled:
+            return None
+        with self._find_lock:
+            now = self.clock()
+            hit = self._finds.get(code)
+            if hit:
+                found = any(isinstance(v, list) for v in hit[1].values())
+                if now - hit[0] < (FIND_TTL_S if found else FIND_MISS_TTL_S):
+                    return hit[1]
+            if not self.available():
+                return hit[1] if hit else None
+            wait = FIND_MIN_S - (now - self._last_find)
+            if wait > 0 and self.clock is time.time:
+                time.sleep(wait)  # someone chose to look a flight up: a short wait
+            # A callsign starts with an airline's three letters (WZZ5668); a flight number two.
+            fields = ("callsign", "flight") if re.match(r"^[A-Z]{3}[0-9]", code) else ("flight", "callsign")
+            payload = {}
+            try:
+                for field in fields:
+                    self._last_find = self.clock()
+                    self.find_requests += 1
+                    payload = self.fetch_json(FIND_URL.format(field=field, code=code))
+                    parse_feed(payload, datetime.fromtimestamp(self.clock()).astimezone())
+                    if any(isinstance(v, list) for v in payload.values()):
+                        break
+            except Exception as e:  # noqa: BLE001
+                self._fail(e)
+                return hit[1] if hit else None
+            self._finds[code] = (self.clock(), payload)
+            if len(self._finds) > 128:
+                self._finds.pop(next(iter(self._finds)))
+            return payload
+
     # -- flight details -------------------------------------------------------------------------
 
     def details(self, fr24_id: str | None) -> dict | None:
@@ -429,7 +487,11 @@ class FlightRadar:
                 payload = self.fetch_json(DETAILS_URL.format(id=fid))
                 parsed = parse_details(payload)
             except Exception as e:  # noqa: BLE001
-                self._fail(e)
+                # A refusal pauses everything; one flight without details (ended, unknown) doesn't.
+                if http_status(e) in (403, 429):
+                    self._fail(e)
+                else:
+                    log.info("no details for flight %s: %s", fid, str(e)[:120])
                 return hit[1] if hit else None
             self._keep(fid, now, parsed)
             self._save(f"details-{fid}.json", {"at": now, "payload": payload})

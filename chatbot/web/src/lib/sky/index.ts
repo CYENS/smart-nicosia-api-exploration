@@ -3,16 +3,16 @@
    - Layers rows ("Aircraft over Cyprus", "PWD traffic detectors & CCTV")
    - Outside card section (next visible ISS pass) & City Clock track marks
    - Ctrl K command search entries */
-import { CctvIcon, PlaneIcon, PlaneLandingIcon, PlaneTakeoffIcon, RadarIcon } from "lucide-react"
+import { CctvIcon, PlaneIcon, PlaneLandingIcon, PlaneTakeoffIcon, RadarIcon, SearchIcon } from "lucide-react"
 
 import "@/components/sky/rows"
 import "@/components/sky/sections"
 import { KINDS } from "@/lib/entities"
 import { KIND_ZOOM } from "@/lib/map/engine"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
-import { setAircraftOn, setItsOn, showAirportFlights, startSkyMap } from "@/lib/sky/map"
+import { findAndOpenFlight, setAircraftOn, setItsOn, showAirportFlights, startSkyMap } from "@/lib/sky/map"
 import {
-  CYPRUS_AIRPORTS, describeFilter, matchesAirports, useLiveAircraft, useSkyLayers, type AirportFilter,
+  CYPRUS_AIRPORTS, describeFilter, flightCode, matchesAirports, useLiveAircraft, useSkyLayers, type AirportFilter,
 } from "@/lib/sky/store"
 
 KINDS.aircraft = { label: "Aircraft", icon: PlaneIcon, chip: "place" }
@@ -81,6 +81,18 @@ registerSearchProvider({
         detail: detail(from),
         run: () => showAirportFlights(from),
         words: `departures leaving taking off from outbound flights ${port.words}`,
+      })
+    }
+    const code = flightCode(q)
+    if (code) {
+      items.push({
+        key: `cmd:find-${code}`,
+        icon: SearchIcon,
+        group: "Commands",
+        title: `Find flight ${code} anywhere`,
+        detail: "Ask Flightradar24 for this callsign or flight number, wherever it is",
+        run: () => void findAndOpenFlight(code),
+        words: `${q} ${code} find flight callsign number`,
       })
     }
     if (aircraft.airportFilter) {

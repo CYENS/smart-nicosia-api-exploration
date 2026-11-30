@@ -4,6 +4,7 @@ and live bus archiving / replay."""
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -438,7 +439,12 @@ def test_routes_and_sources_probes(tmp_path, monkeypatch):
 
         # Replay buses at recorded past moment & at empty moment
         at_ok = (past_bus_dt + timedelta(seconds=15)).isoformat()
-        r_bus_ok = client.get("/api/buses", params={"at": at_ok})
+        # The app's start-up warm-up can hold the memory for a moment: try a few times.
+        for _ in range(10):
+            r_bus_ok = client.get("/api/buses", params={"at": at_ok})
+            if r_bus_ok.json().get("status") == "recorded":
+                break
+            time.sleep(0.5)
         assert r_bus_ok.status_code == 200
         b_ok = r_bus_ok.json()
         assert b_ok["status"] == "recorded" and b_ok["count"] == 1

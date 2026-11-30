@@ -26,7 +26,7 @@ import duckdb
 from collector import db
 
 from chatbot.settings import NICOSIA_CENTER, TIMEZONE
-from chatbot.sky.flightradar import BOUNDS, BOUNDS_MIN_S, FlightRadar, parse_feed
+from chatbot.sky.flightradar import BOUNDS, BOUNDS_MIN_S, FlightRadar, flight_code, parse_feed
 
 log = logging.getLogger(__name__)
 TZ = ZoneInfo(TIMEZONE)
@@ -357,6 +357,7 @@ class AircraftTracker:
         self._count = 0
         self._written: dict[str, int] = {}
         self._trails: dict[str, deque] = {}
+        self._far: dict[str, tuple[float, dict]] = {}  # flights looked up anywhere, by id
         self._schema_ok = False
         self._last_prune = float("-inf")  # prune on the first write, however long the machine has been up
         self.fetches = 0
@@ -493,6 +494,40 @@ class AircraftTracker:
             dq = self._trails[hx]
             if not dq or dq[-1][0] < now_s - TRAIL_S:
                 del self._trails[hx]
+
+    # -- one flight anywhere --------------------------------------------------------------------
+
+    def find(self, code: str) -> list[dict]:
+        """Flights matching a callsign or flight number anywhere (Flightradar24 only), kept so the
+        inspector can open them though they are outside what the layer reads."""
+        if self.fr24 is None:
+            return []
+        payload = self.fr24.find(code)
+        if not payload:
+            return []
+        now_dt = self.now()
+        try:
+            items = parse_fr24(payload, now_dt)
+        except Exception:  # noqa: BLE001
+            return []
+        # The feed matches the start of a code (BAW1 brings BAW135): keep exact matches only.
+        want = flight_code(code)
+        items = [a for a in items if want in ((a.get("flight") or "").upper(), (a.get("flight_number") or "").upper())]
+        for a in items:
+            a["trail"] = []
+            a["found"] = True
+            self._far[a["id"].lower()] = (now_dt.timestamp(), a)
+        return items
+
+    def with_followed(self, snap: dict, code: str | None) -> dict:
+        """The live snapshot plus a looked-up flight it does not hold, while its card is open."""
+        if not flight_code(code) or snap.get("recorded"):
+            return snap
+        ids = {a["id"] for a in snap["aircraft"]}
+        extra = [a for a in self.find(code) if a["id"] not in ids]
+        if not extra:
+            return snap
+        return {**snap, "aircraft": [*snap["aircraft"], *extra], "followed": [a["id"] for a in extra]}
 
     # -- details --------------------------------------------------------------------------------
 
@@ -655,7 +690,14 @@ class AircraftTracker:
     def aircraft(self, eid: str, at: datetime | None = None) -> dict | None:
         key = eid.strip().lower()
         snap = self.at(at) if at is not None else self.snapshot()
-        return next((a for a in snap["aircraft"] if a["id"].lower() == key or a["hex"] == key), None)
+        hit = next((a for a in snap["aircraft"] if a["id"].lower() == key or a["hex"] == key), None)
+        if hit is None and at is None:
+            far = self._far.get(key if key.startswith("ac-") else f"ac-{key}")
+            if far and self.now().timestamp() - far[0] < 600:
+                code = far[1].get("flight") or far[1].get("flight_number")
+                fresh = next((a for a in self.find(code) if a["id"] == far[1]["id"]), None) if code else None
+                hit = fresh or far[1]
+        return hit
 
     def latest_recorded(self, eid: str) -> dict | None:
         """Latest sighting of `eid` stored in `aircraft_positions` (for inspecting past tracks)."""

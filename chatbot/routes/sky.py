@@ -8,22 +8,42 @@ from fastapi.responses import JSONResponse
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
 from chatbot.sky.bus_archive import archive_status
+from chatbot.sky.flightradar import flight_code
 from chatbot.web import WebError
 
 router = APIRouter()
 
 
 @router.get("/api/sky/aircraft")
-def sky_aircraft(request: Request, at: str | None = AT) -> JSONResponse:
+def sky_aircraft(request: Request, at: str | None = AT,
+                 follow: str | None = Query(None, max_length=12)) -> JSONResponse:
     """Live aircraft within 40 nm of Nicosia (cached 30 s), or recorded positions at `?at=`."""
     agent = agent_of(request)
     when = moment(request, at)
     if when is not None:
         body = agent.sky.aircraft.at(when)
         return JSONResponse(body, headers={"Cache-Control": "max-age=300"})
-    body = agent.sky.aircraft.snapshot()
+    body = agent.sky.aircraft.with_followed(agent.sky.aircraft.snapshot(), follow)
     return JSONResponse({k: v for k, v in body.items() if k != "retry_at"},
                         headers={"Cache-Control": "max-age=15"})
+
+
+@router.get("/api/sky/find")
+def sky_find(request: Request, q: str = Query(..., min_length=2, max_length=12)) -> JSONResponse:
+    """One flight anywhere by callsign or flight number (Flightradar24 only, asked on demand)."""
+    agent = agent_of(request)
+    code = flight_code(q)
+    if code is None:
+        raise HTTPException(400, "That is not a flight number or callsign, such as W64666 or WZZ5668")
+    fr = agent.sky.flightradar
+    if not fr.enabled:
+        return JSONResponse({"code": code, "status": "off", "aircraft": [],
+                             "note": "Flightradar24 is switched off, and adsb.lol cannot look a flight up"})
+    items = agent.sky.aircraft.find(code)
+    status = "found" if items else ("unavailable" if fr.error and not fr.available() else "none")
+    return JSONResponse({"code": code, "status": status, "aircraft": items,
+                         "note": fr.error if status == "unavailable" else None},
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/sky/iss")
