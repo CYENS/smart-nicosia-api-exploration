@@ -106,7 +106,7 @@ function commands(): SearchItem[] {
     { key: "cmd:keys", icon: KeyboardIcon, title: "Keyboard shortcuts", run: () => useLayout.setState({ shortcutsOpen: true }), words: "keys help" },
     {
       key: "cmd:settings", icon: SettingsIcon, title: "Settings", detail: "The map, the weather and rain, alerts, keys",
-      run: () => openSettings(undefined, searchOpenerElement()), words: "preferences options rain weather notifications name",
+      run: () => openSettings(undefined, searchOpenerElement()), words: "preferences options rain weather notifications name parking bays symbol",
     },
   ]
   if (inspecting) list.unshift({ key: "cmd:close", icon: XIcon, title: "Close the inspector", run: closeInspector })

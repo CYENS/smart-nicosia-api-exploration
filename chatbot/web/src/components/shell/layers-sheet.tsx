@@ -7,6 +7,7 @@
 import { MoonIcon, NavigationIcon, SquareIcon, SunIcon, SunMoonIcon, XIcon, LocateFixedIcon } from "lucide-react"
 import { useMemo, type KeyboardEvent, type ReactNode } from "react"
 
+import { BayIcon } from "@/components/bay-icon"
 import { useCameraAngles, set3dView } from "@/components/shell/map-controls"
 import { FromSources } from "@/components/sources/from-sources"
 import { WeatherField } from "@/components/weather-field"
@@ -25,6 +26,7 @@ import { useGeometry } from "@/lib/geometry"
 import { closeLayers, layersHandedOff, layersOpener, setLayersGroup, useLayersSheet } from "@/lib/layers-sheet"
 import { PHONE_GAP, useLayout } from "@/lib/layout"
 import type { Basemap } from "@/lib/map/basemap"
+import { bayStateOfKey } from "@/lib/map/bays"
 import { skyAt } from "@/lib/map/sky"
 import {
   RAMP, REGISTERS_REF, fitAnswerLayer, flyRoute, fmt, forgetMyLocation, locateMe, nicosiaTime, removeLayer, setBasemapMode,
@@ -244,12 +246,18 @@ function Keys({ layer }: { layer: LayerSummary }) {
   return (
     <>
       <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-muted-foreground">
-        {keys.map(([k, c]) => (
-          <li key={k} className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full" style={{ background: c }} aria-hidden="true" />
-            {k.replace(/_/g, " ")}
-          </li>
-        ))}
+        {keys.map(([k, c]) => {
+          // A parking bay's state shows the badge the map draws for it.
+          const bay = layer.bays ? bayStateOfKey(k, layer.bays === "all") : null
+          return (
+            <li key={k} className="flex items-center gap-1.5">
+              {bay
+                ? <BayIcon state={bay} />
+                : <span className="size-2.5 rounded-full" style={{ background: c }} aria-hidden="true" />}
+              {k.replace(/_/g, " ")}
+            </li>
+          )
+        })}
       </ul>
       {street}
     </>

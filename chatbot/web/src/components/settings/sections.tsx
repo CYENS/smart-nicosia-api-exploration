@@ -1,20 +1,24 @@
 /* The settings window's sections, each a list of rows: what a setting is and does on the left,
    its control on the right (stacked on a phone). Every setting here is kept on this device and
    is the same one the rest of the page uses: the base map and 3D view the Layers sheet switches,
-   the weather and its rain, the alerts' notifications and the name an incident's history shows. */
+   how the parking bays look, the weather and its rain, the alerts' notifications and the name an
+   incident's history shows. */
 import { MoonIcon, RotateCcwIcon, SunIcon, SunMoonIcon } from "lucide-react"
 import { Fragment, useEffect, useId, useMemo, type ReactNode } from "react"
 
+import { BayIcon } from "@/components/bay-icon"
 import { useCameraAngles, set3dView } from "@/components/shell/map-controls"
 import { ShortcutList, useShortcutRows } from "@/components/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useClock } from "@/lib/clock"
 import type { Basemap } from "@/lib/map/basemap"
+import { BAY_SYMBOLS, setBaySymbol, useBaySymbol, type BaySymbol } from "@/lib/map/bays"
 import { nicosiaTime, setBasemapMode, useMapUi } from "@/lib/map/engine"
 import { skyAt } from "@/lib/map/sky"
 import { setName, useWatch } from "@/lib/watch/store"
@@ -91,8 +95,45 @@ export function MapSettings() {
         <Row key="3d" label="3D buildings" id="settings-3d" description="Tilt the map so the buildings stand up">
           <Switch id="settings-3d" checked={pitch > 10} onCheckedChange={(on) => set3dView(on)} />
         </Row>,
+        <BaySymbolRow key="bays" />,
       ]}
     </Rows>
+  )
+}
+
+// A free and a taken bay in a symbol, side by side, so each choice shows what it looks like.
+function BayPair({ symbol }: { symbol: BaySymbol }) {
+  return (
+    <span className="flex min-w-9 items-center justify-center gap-1">
+      <BayIcon state="free" symbol={symbol} scale={0.68} />
+      <BayIcon state="occupied" symbol={symbol} scale={0.68} />
+    </span>
+  )
+}
+
+// How the parking bays look on the map: shadcn's select, each choice with its pictures.
+function BaySymbolRow() {
+  const symbol = useBaySymbol((s) => s.symbol)
+  const id = useId()
+  const chosen = BAY_SYMBOLS.find((s) => s.id === symbol) ?? BAY_SYMBOLS[0]
+  return (
+    <Row label="Parking bays" labelId={id} description={chosen.description}>
+      {/* Its own box: the row sizes its direct children, and the longest name needs 15rem. */}
+      <div className="shrink-0">
+        <Select value={symbol} onValueChange={(v) => { if (v) setBaySymbol(v as BaySymbol) }}>
+          <SelectTrigger size="sm" aria-labelledby={id} className="w-full @md/field-group:w-60">
+            <SelectValue><BayPair symbol={chosen.id} />{chosen.label}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {BAY_SYMBOLS.map((s) => (
+                <SelectItem key={s.id} value={s.id}><BayPair symbol={s.id} />{s.label}</SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
+    </Row>
   )
 }
 

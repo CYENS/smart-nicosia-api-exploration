@@ -1,7 +1,7 @@
 /* The rows of the Layers sheet's City systems: each system layer's switch and its live summary,
    the readouts the strip across the top used to show (lamps lit, free parking, full bins, air,
    the registers, buses and the slowest road), at the clock's moment. */
-import { DotLegend } from "@/components/topics/builtin"
+import { BayLegend, DotLegend } from "@/components/topics/builtin"
 import { RoadLegend, TrafficCountsLegend } from "@/components/mobility/parts"
 import { cityHeights, cityOsmGrey, setCity3d, setNightLights, showRegisters, useMapUi } from "@/lib/map/engine"
 import { setBusesOn, setRoadsOn, setTrafficCountsOn } from "@/lib/mobility/map"
@@ -62,7 +62,10 @@ registerSystemLayer({
     if (p.unknown) return <>{NO_RECORD}</>
     return <>{`${parkingWord(p)}: ${fmtCount(p.free)} of ${fmtCount(p.total)} bays ${past ? "were free" : "free"}`}</>
   },
-  Legend: () => <MetaLegend id="parking_sensor" label="Parking bays" />,
+  Legend: function Legend() {
+    const legend = useSystemLayers((s) => s.parking_sensor.meta?.legend)
+    return legend ? <BayLegend label="Parking bays" legend={legend} /> : null
+  },
 })
 
 registerSystemLayer({
