@@ -10,10 +10,11 @@ export type VoiceSettings = {
   language: ListenLanguage
   interrupt: boolean // talking over the twin stops it (Space always does)
   sounds: boolean
+  readAloud: boolean // typed questions' answers are read aloud too
 }
 
 const KEY = "nicosia.voice"
-const DEFAULTS: VoiceSettings = { voice: null, speed: 1, language: "auto", interrupt: true, sounds: true }
+const DEFAULTS: VoiceSettings = { voice: null, speed: 1, language: "auto", interrupt: true, sounds: true, readAloud: false }
 
 function load(): VoiceSettings {
   try {
@@ -25,6 +26,7 @@ function load(): VoiceSettings {
       language: ["auto", "en", "el"].includes(s.language) ? s.language : "auto",
       interrupt: s.interrupt !== false,
       sounds: s.sounds !== false,
+      readAloud: s.readAloud === true,
     }
   } catch {
     return DEFAULTS

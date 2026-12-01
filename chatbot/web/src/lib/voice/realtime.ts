@@ -7,6 +7,7 @@
    that are mostly its own are its echo through the speakers and are ignored. */
 import type { Listener, ListenerHooks } from "@/lib/voice/listener"
 import { audioContext } from "@/lib/voice/audio"
+import { screenNames } from "@/lib/voice/hints"
 import { MicError, micProblem, MIC_CONSTRAINTS } from "@/lib/voice/mic"
 import { isEcho, turnOver, wordsOf } from "@/lib/voice/turns"
 
@@ -79,7 +80,7 @@ export class RealtimeListener implements Listener {
     try {
       const res = await fetch("/api/voice/listen", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language: options.language, hints: [] }),
+        body: JSON.stringify({ language: options.language, hints: screenNames() }),
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {

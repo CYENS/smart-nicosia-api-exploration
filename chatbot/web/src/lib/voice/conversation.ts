@@ -40,6 +40,8 @@ let state: State = initial
 let listener: Listener | null = null
 const IDLE_MS = 60_000 // a minute of quiet with nothing going on stops the stream
 const STALL_MS = 4000 // words waiting and nothing new heard for this long: ask what we have
+const SESSION_MS = 20 * 60_000 // one conversation listens for 20 minutes at most
+let sessionStart = 0
 let lastActivity = 0
 let lastHeard = 0
 let idleTimer = 0
@@ -161,12 +163,14 @@ async function openListener() {
   if (!state.on) { await next.close(); return }
   listener = next
   if (state.ptt) listener.hold(true)
-  lastActivity = Date.now()
+  lastActivity = sessionStart = Date.now()
   window.clearInterval(idleTimer)
   idleTimer = window.setInterval(() => {
     const now = Date.now()
     if ((listener?.level() ?? 0) > 0.08) lastHeard = now // still talking (on-device clips have no words yet)
     if (now - lastActivity > IDLE_MS) dispatch({ type: "idle" })
+    // A long talk ends at the next quiet moment, so a forgotten tab can't stream for hours.
+    if (now - sessionStart > SESSION_MS) dispatch({ type: "idle", text: "Stopped listening after 20 minutes. Tap the microphone to carry on." })
     // Part of a question is waiting for more that never came: ask it rather than wait for ever.
     if (state.speaking && state.pending && !state.ptt && now - lastHeard > STALL_MS) dispatch({ type: "final", text: "", language: null })
   }, 1000)
@@ -224,7 +228,13 @@ async function ask(text: string, language: string | null, replace: boolean) {
 
 // -- following the answer ------------------------------------------------------------------------
 
-type Followed = { startedAt: number; said: number; cutter: SentenceCutter; ended: boolean; language: string | null }
+type Followed = { startedAt: number; said: number; cutter: SentenceCutter; ended: boolean; language: string | null; held: boolean }
+
+// Said when the twin goes to a tool before saying anything, so there is no silence while it
+// works (the model usually opens with its own few words; this covers the turns it doesn't).
+const HOLDING: Record<string, string> = {
+  en: "One moment, I'm checking.", el: "Μια στιγμή, το ελέγχω.", tr: "Bir saniye, bakıyorum.", ru: "Минутку, проверяю.",
+}
 let followed: Followed | null = null
 
 // The answer's words so far, as one append-only string (text parts on their own lines).
@@ -256,7 +266,7 @@ function onChat() {
   const turn = useChat.getState().turns.at(-1)
   if (!turn) { followed = null; return }
   if (turn.spoken && turn.status === "running" && followed?.startedAt !== turn.startedAt) {
-    followed = { startedAt: turn.startedAt, said: 0, cutter: new SentenceCutter(), ended: false, language: turn.spoken.language }
+    followed = { startedAt: turn.startedAt, said: 0, cutter: new SentenceCutter(), ended: false, language: turn.spoken.language, held: false }
     if (!asking) marks = { sent: performance.now() } // a chip, Retry or Edit: timed from the click
     asking = false
     dispatch({ type: "turnStarted", question: turn.question })
@@ -264,6 +274,11 @@ function onChat() {
   if (!followed || followed.startedAt !== turn.startedAt || followed.ended) return
   const tool = turn.status === "running" ? working(turn) : null
   if (tool !== useVoice.getState().tool) useVoice.setState({ tool })
+  // A tool before any words: say a holding phrase rather than leave a silence.
+  if (!followed.held && followed.said === 0 && tool && tool !== "Thinking") {
+    followed.held = true
+    say(HOLDING[followed.language ?? "en"] ?? HOLDING.en)
+  }
   const text = spokenText(turn)
   if (text.length > followed.said) {
     mark("text")
@@ -319,6 +334,7 @@ export function previewVoice() {
 
 export function startConversation() {
   unlockAudio() // inside the tap, or the browser keeps the voice silent
+  void import("@/lib/voice/reader").then((r) => r.stopReading()) // one voice at a time
   dispatch({ type: "start" })
 }
 

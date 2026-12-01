@@ -79,6 +79,9 @@ export function VoiceSettings() {
           <Row key="sounds" label="Sounds" id="voice-sounds" description="Quiet tones when it starts listening, hears you and stops">
             <Switch id="voice-sounds" checked={settings.sounds} onCheckedChange={(on) => setVoiceSettings({ sounds: on })} />
           </Row>,
+          <Row key="read" label="Read typed answers aloud" id="voice-read" description={settings.readAloud ? "Answers to typed questions are read aloud as they come" : "Only answers in a spoken conversation are read; Listen under an answer reads that one"}>
+            <Switch id="voice-read" checked={settings.readAloud} onCheckedChange={(on) => setVoiceSettings({ readAloud: on })} />
+          </Row>,
         ]}
       </Rows>
     </div>
