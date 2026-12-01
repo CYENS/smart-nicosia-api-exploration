@@ -1,5 +1,5 @@
-/* Inspector section for `stay` entities: photo, rates across booking partners, amenities,
-   and room-level rate plans & cancellation policies when loaded. */
+/* Inspector section for `stay` entities: compact top summary (thumbnail + rate + rating),
+   booking options across partners, amenities, and room-level rate plans & cancellation policies. */
 import { BedDoubleIcon, CheckIcon, ExternalLinkIcon, StarIcon } from "lucide-react"
 import { useState } from "react"
 
@@ -72,56 +72,57 @@ function StayInspectorSection({ entity }: SectionProps) {
   const rooms = info.room_details?.rooms ?? []
 
   return (
-    <section aria-label="Accommodation rates and rooms" className="flex flex-col gap-4">
-      {hero && !imgBroken ? (
-        <div className="overflow-hidden rounded-xl border border-line bg-raised">
-          <img
-            src={hero}
-            alt={info.name}
-            onError={() => setImgBroken(true)}
-            className="h-44 w-full object-cover"
-          />
-        </div>
-      ) : (
-        <div className="flex h-24 items-center justify-center rounded-xl border border-line bg-raised text-muted-foreground">
-          <BedDoubleIcon className="size-6" aria-hidden="true" />
-        </div>
-      )}
-
-      {(info.price_per_night != null || info.review_score != null) && (
-        <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-line bg-console/60 p-3">
-          <div>
-            {info.price_per_night != null && (
-              <p className="font-readout text-[24px] leading-none font-semibold text-sodium tabular-nums">
-                {currency} {Math.round(info.price_per_night).toLocaleString("en-GB")}
-                <span className="text-[13px] font-normal text-muted-foreground">/night</span>
-              </p>
-            )}
-            {info.price_total != null && info.nights != null && (
-              <p className="mt-1 font-readout text-[12.5px] text-muted-foreground tabular-nums">
-                {currency} {Math.round(info.price_total).toLocaleString("en-GB")} for {info.nights}{" "}
-                {info.nights === 1 ? "night" : "nights"}
-              </p>
-            )}
-          </div>
-          {info.review_score != null && (
-            <div className="text-right">
-              <p className="inline-flex items-center gap-1 font-readout text-[16px] font-semibold text-foreground tabular-nums">
-                {info.stars ? <StarIcon className="size-3.5 fill-sodium text-sodium" aria-hidden="true" /> : null}
-                {info.review_score.toFixed(1)}/10
-              </p>
-              {info.review_count != null && (
-                <p className="text-[12px] text-muted-foreground">
-                  {info.review_count.toLocaleString("en-GB")} reviews
-                </p>
-              )}
-            </div>
+    <section aria-label="Accommodation rates and rooms" className="flex flex-col gap-3">
+      <div className="flex items-center gap-3 rounded-xl border border-line bg-console/65 p-2.5">
+        <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-raised sm:size-24">
+          {hero && !imgBroken ? (
+            <img
+              src={hero}
+              alt={info.name}
+              onError={() => setImgBroken(true)}
+              className="size-full object-cover"
+            />
+          ) : (
+            <BedDoubleIcon className="size-6 text-muted-foreground" aria-hidden="true" />
           )}
         </div>
-      )}
+
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {info.price_per_night != null && (
+            <p className="font-readout text-[20px] leading-none font-semibold text-sodium tabular-nums sm:text-[22px]">
+              {currency} {Math.round(info.price_per_night).toLocaleString("en-GB")}
+              <span className="text-[12.5px] font-normal text-muted-foreground">/night</span>
+            </p>
+          )}
+          {info.price_total != null && info.nights != null && (
+            <p className="font-readout text-[12px] text-muted-foreground tabular-nums">
+              {currency} {Math.round(info.price_total).toLocaleString("en-GB")} for {info.nights}{" "}
+              {info.nights === 1 ? "night" : "nights"}
+            </p>
+          )}
+          {info.review_score != null && (
+            <p className="inline-flex flex-wrap items-center gap-1.5 text-[12.5px] text-foreground">
+              <span className="inline-flex items-center gap-1 font-readout font-semibold tabular-nums">
+                {info.stars ? <StarIcon className="size-3.5 fill-sodium text-sodium" aria-hidden="true" /> : null}
+                {info.review_score.toFixed(1)}/10
+              </span>
+              {info.review_count != null && (
+                <span className="text-muted-foreground">
+                  ({info.review_count.toLocaleString("en-GB")} reviews)
+                </span>
+              )}
+            </p>
+          )}
+          {info.check_in && info.check_out && (
+            <p className="font-readout text-[11.5px] text-muted-foreground tabular-nums">
+              {info.check_in} to {info.check_out}
+            </p>
+          )}
+        </div>
+      </div>
 
       {deals.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5">
           <h3 className="text-[12.5px] text-muted-foreground">Booking options</h3>
           <div className="flex flex-col gap-1.5">
             {deals.map((d, idx) => (
@@ -163,7 +164,7 @@ function StayInspectorSection({ entity }: SectionProps) {
       )}
 
       {info.amenities && info.amenities.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5">
           <h3 className="text-[12.5px] text-muted-foreground">Amenities</h3>
           <div className="flex flex-wrap gap-1.5">
             {info.amenities.map((a) => (
@@ -176,7 +177,7 @@ function StayInspectorSection({ entity }: SectionProps) {
       )}
 
       {rooms.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-[12.5px] text-muted-foreground">Room rates</h3>
             {(info.room_details?.check_in_time || info.room_details?.check_out_time) && (
