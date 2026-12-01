@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from chatbot import auth
 from chatbot.ratelimit import ChatLimiter, SlidingWindowLimiter, client_ip
+from chatbot.routes import chat as chat_route
 from collector import db
 from collector.backup import snapshot_db
 
@@ -190,12 +192,52 @@ def test_cookie_login_flow_healthz_rate_limit_and_logout(monkeypatch):
 def test_proxy_ip_header_is_ignored_unless_trusted(monkeypatch):
     _clear_auth_env(monkeypatch)
     req = SimpleNamespace(
-        headers={"x-real-ip": "203.0.113.9", "x-forwarded-for": "198.51.100.7"},
+        headers={
+            "cf-connecting-ip": "198.51.100.55",
+            "x-real-ip": "203.0.113.9",
+            "x-forwarded-for": "198.51.100.7, 10.0.0.1",
+        },
         client=SimpleNamespace(host="127.0.0.1"),
     )
     assert client_ip(req) == "127.0.0.1"
     monkeypatch.setenv("CHATBOT_TRUST_PROXY", "1")
-    assert client_ip(req) == "203.0.113.9"
+    assert client_ip(req) == "198.51.100.55"
+
+    req_no_cf = SimpleNamespace(
+        headers={"x-real-ip": "203.0.113.9", "x-forwarded-for": "198.51.100.7, 10.0.0.1"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert client_ip(req_no_cf) == "203.0.113.9"
+
+    req_xff = SimpleNamespace(
+        headers={"x-forwarded-for": "198.51.100.7, 10.0.0.1"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert client_ip(req_xff) == "198.51.100.7"
+
+
+def test_chat_sse_emits_keepalive_during_slow_turn(monkeypatch):
+    monkeypatch.setattr(chat_route, "CHAT_KEEPALIVE_S", 0.02)
+
+    class _SlowAgent:
+        def conversation(self, cid=None):
+            return SimpleNamespace(id=cid or "c1", lock=asyncio.Lock(), runs={})
+
+        async def run_turn(self, conv, message, context, emit, *, replace=None, images=None):
+            await asyncio.sleep(0.06)
+            emit({"type": "text", "text": "ok"})
+
+    app = FastAPI()
+    app.state.agent = _SlowAgent()
+    app.include_router(chat_route.router)
+
+    client = TestClient(app)
+    resp = client.post("/api/chat", json={"message": "hello"})
+    assert resp.status_code == 200
+    assert ": keepalive\n\n" in resp.text
+    events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+    assert any(ev.get("type") == "text" and ev.get("text") == "ok" for ev in events)
+    assert events[-1].get("type") == "done"
 
 
 def test_chat_limiter_rate_and_concurrency():

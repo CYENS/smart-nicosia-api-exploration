@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 
 def trust_proxy() -> bool:
-    """Whether X-Real-IP / X-Forwarded-For headers from a reverse proxy are trusted."""
+    """Whether CF-Connecting-IP / X-Real-IP / X-Forwarded-For headers from a reverse proxy are trusted."""
     val = (os.environ.get("CHATBOT_TRUST_PROXY") or "").strip().lower()
     return val in ("1", "true", "yes", "on")
 
@@ -27,6 +27,9 @@ def _header_value(headers: Mapping, name: str) -> str:
 def client_ip_from_headers(headers: Mapping | None, peer_host: str | None) -> str:
     """Resolve client IP from request headers when CHATBOT_TRUST_PROXY is enabled."""
     if headers is not None and trust_proxy():
+        cf_ip = _header_value(headers, "cf-connecting-ip").strip()
+        if cf_ip:
+            return cf_ip
         real_ip = _header_value(headers, "x-real-ip").strip()
         if real_ip:
             return real_ip
