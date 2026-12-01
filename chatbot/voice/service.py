@@ -34,6 +34,7 @@ class Voice:
         self.ledger = ledger or Ledger()
         defaults = VoiceConfig(
             enabled=True,
+            listening=settings.voice_listening if settings.voice_listening in ("realtime", "clips") else "realtime",
             voice_id=settings.voice_id if provider is None or provider.name != "fake" else "fake-calm",
             speaking_model=settings.voice_tts_model, listening_model=settings.voice_stt_model,
             chars_per_day=int(self.daily.chars), seconds_per_day=int(self.daily.seconds),
@@ -83,7 +84,7 @@ class Voice:
         return config
 
     async def admin_report(self) -> dict:
-        from chatbot.voice.config import LISTENING_MODELS, SPEAKING_MODELS
+        from chatbot.voice.config import LISTENING_MODELS, LISTENING_MODES, SPEAKING_MODELS
         voices, voices_error = [], ""
         if self.provider is not None:
             try:
@@ -95,6 +96,7 @@ class Voice:
                 "config": self.config.public(),
                 "defaults": self.store.defaults.public() if self.store else self.config.public(),
                 "voices": voices, "voices_error": voices_error,
+                "listening_modes": [{"id": k, "label": v} for k, v in LISTENING_MODES.items()],
                 "speaking_models": [{"id": k, "label": v} for k, v in SPEAKING_MODELS.items()],
                 "listening_models": [{"id": k, "label": v} for k, v in LISTENING_MODELS.items()],
                 "today": self.daily.public(),
@@ -119,11 +121,32 @@ class Voice:
             voices_error = ""
         except VoiceError as e:  # still usable with the default voice
             voices, voices_error = [], e.message
-        return {"available": True, "provider": self.provider.name, "voices": voices,
+        return {"available": True, "provider": self.provider.name, "listener": self.listener(),
+                "voices": voices,
                 "voices_error": voices_error, "default_voice": self.config.voice_id,
                 "languages": [{"code": c, "name": n} for c, n in LANGUAGES.items()],
                 "sample_rate": self.provider.sample_rate, "speeds": list(SPEEDS),
                 "limits": self.limits.public()}
+
+    def listener(self) -> str:
+        """How the page listens: realtime when chosen and the provider streams (the fake provider
+        stands in with a scripted listener), else on-device clips."""
+        if self.config.listening != "realtime" or self.provider is None:
+            return "clips"
+        return "realtime" if hasattr(self.provider, "listen_token") else "scripted"
+
+    def listened(self, key: str, seconds: object, *, exchange: bool = True) -> float:
+        """Seconds of microphone the page streamed to the speech service (realtime), counted for
+        the day and (`exchange`) for the person's next spoken turn. The page says; it is clamped."""
+        try:
+            s = min(max(float(seconds), 0.0), 3600.0)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0.0
+        if s:
+            self.daily.add_seconds(s)
+            if exchange:
+                self.ledger.add_heard(key, s)
+        return s
 
     async def transcribe(self, clip: Clip, *, key: str, language: str | None,
                          hints: list[str] | None = None, fake_text: str | None = None) -> dict:
@@ -196,6 +219,9 @@ class Voice:
         provider = self.require()
         if not hasattr(provider, "listen_token"):
             raise VoiceError("unavailable", "Realtime listening needs the ElevenLabs provider.", 501)
+        if not self.daily.seconds_left():
+            raise VoiceError("limit", "Today's allowance for listening is used up, so the twin "
+                             "can't hear questions until midnight. Type them instead.", 429)
         self.limits.take_clip(key, 0)
         token = await provider.listen_token()  # type: ignore[attr-defined]
         params: list[tuple[str, str]] = [

@@ -62,6 +62,9 @@ class Settings:
     voice_id: str = "Xb7hH8MSUJpSbSDYk0k2"
     voice_tts_model: str = "eleven_flash_v2_5"  # ELEVENLABS_TTS_MODEL
     voice_stt_model: str = "scribe_v3"  # ELEVENLABS_STT_MODEL
+    # How the twin listens (CHATBOT_VOICE_LISTENING): "realtime" streams the microphone to Scribe
+    # v3 Live while a conversation is on; "clips" endpoints on the device and sends each question.
+    voice_listening: str = "realtime"
 
 
 def _flag(value: str | None, default: bool) -> bool:
@@ -106,6 +109,7 @@ def load_settings() -> Settings:
         voice_id=env.get("ELEVENLABS_VOICE_ID") or Settings.voice_id,
         voice_tts_model=env.get("ELEVENLABS_TTS_MODEL") or Settings.voice_tts_model,
         voice_stt_model=env.get("ELEVENLABS_STT_MODEL") or Settings.voice_stt_model,
+        voice_listening=env.get("CHATBOT_VOICE_LISTENING") or Settings.voice_listening,
         flightradar24_airports=tuple(
             c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
         ),
