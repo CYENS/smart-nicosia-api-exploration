@@ -15,6 +15,7 @@ import { HowSheet } from "@/components/admin/how-sheet"
 import { Dot, JobRow, type Tone } from "@/components/admin/job-row"
 import { SourceLink } from "@/components/admin/source-link"
 import { UnlockButton } from "@/components/admin/unlock"
+import { VoiceSection } from "@/components/admin/voice-section"
 import { WeatherSection } from "@/components/admin/weather-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -405,6 +406,7 @@ export function CollectorsPage() {
                 onContinue={(opts) => openBackfillDialog(opts)}
               />
               <WeatherSection r={report} />
+              <VoiceSection unlocked={report.admin.unlocked} />
               <Jobs r={report} />
               <Unrecorded r={report} />
               <RecentErrors r={report} />

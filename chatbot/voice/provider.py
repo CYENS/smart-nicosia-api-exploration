@@ -9,7 +9,7 @@ can start playing before the sentence is finished. Nothing is ever written to di
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -83,8 +83,10 @@ class Provider(Protocol):
 
     async def transcribe(self, clip: Clip, language: str | None, hints: list[str]) -> Transcript: ...
 
+    # on_billed gets the characters the service says it charged, once it answers.
     def speak(self, text: str, *, voice: str, language: str | None, speed: float,
-              previous_text: str | None) -> AsyncIterator[bytes]: ...
+              previous_text: str | None,
+              on_billed: Callable[[int], None] | None = None) -> AsyncIterator[bytes]: ...
 
     async def voices(self) -> list[VoiceInfo]: ...
 

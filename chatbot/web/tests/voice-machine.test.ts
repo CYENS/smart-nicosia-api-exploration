@@ -204,3 +204,15 @@ test("joining words", () => {
   assert.equal(joinWords("", " Ledras "), "Ledras")
   assert.equal(joinWords("Ledras", ""), "Ledras")
 })
+
+test("a used-up allowance for speech: the talk goes on as text, and says why", () => {
+  const waiting = run([{ type: "saying" }], answering()).s
+  const r = run([{ type: "speakFailed", problem: { kind: "speech_limit", text: "Today's allowance for spoken answers is used up." } }], waiting)
+  assert.equal(r.s.muted, true)
+  const next = run([{ type: "turnEnded" }, { type: "speechStart" }, { type: "speechConfirmed" }, { type: "speechEnd", audio: AUDIO },
+    { type: "heard", id: 2, text: "And parking?", language: "en" }, { type: "turnStarted", question: "And parking?" }, { type: "saying" }], r.s)
+  assert.equal(next.s.voice, "silent") // nothing more is said
+  assert.equal(next.s.problem?.kind, "speech_limit") // and the reason stays on show
+  assert.deepEqual(asked(next.effects).map((e) => e.text), ["And parking?"]) // hearing still works
+  assert.equal(run([{ type: "end" }, { type: "start" }], next.s).s.muted, false) // a new talk tries again
+})
