@@ -61,6 +61,7 @@ from chatbot.webplaces import WebPlaces
 log = logging.getLogger(__name__)
 TZ = ZoneInfo(TIMEZONE)
 BETAS = ["server-side-fallback-2026-07-01"]
+EFFORT_BETA = "mid-conversation-output-config-2026-07-01"  # per-message effort (spoken turns)
 Emit = Callable[[dict], None]
 
 
@@ -190,6 +191,15 @@ def spoken(value: object) -> str | None:
     lang = iso639_1(value.get("language")) if isinstance(value, dict) else None
     heard = f"; they spoke {LANGUAGES[lang]}" if lang in LANGUAGES else ""
     return f"yes, your answer is read aloud, so at most three short sentences{heard}"
+
+
+def effort_in_force(messages: list[dict], default: str) -> str:
+    """The effort the next turn runs at: the last per-message effort message, else the
+    request's own."""
+    for m in reversed(messages):
+        if m.get("role") == "system" and isinstance(m.get("output_config"), dict):
+            return str(m["output_config"].get("effort") or default)
+    return default
 
 
 def format_context(context: dict | None, now: datetime) -> str:
@@ -363,6 +373,13 @@ class Agent:
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})
+        # Spoken turns at their own effort, when set: an effort-only system message right after
+        # the question applies to this answer and keeps the prompt cache; a typed turn after one
+        # puts the usual effort back the same way. History stays append-only.
+        if self.settings.spoken_effort:
+            want = self.settings.spoken_effort if spoken((context or {}).get("spoken")) else self.settings.effort
+            if want != effort_in_force(conv.messages[:-1], self.settings.effort):
+                conv.messages.append({"role": "system", "content": [], "output_config": {"effort": want}})
 
         json_retries = 0
         offered: list[str] = []  # actions the tools asked the page to offer (share_location...)
@@ -431,7 +448,7 @@ class Agent:
             thinking={"type": "adaptive", "display": "summarized"},
             output_config={"effort": self.settings.effort},
             cache_control={"type": "ephemeral"},
-            betas=BETAS,
+            betas=BETAS + ([EFFORT_BETA] if self.settings.spoken_effort else []),
             fallbacks="default",
         ) as stream:
             async for event in stream:

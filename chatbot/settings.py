@@ -65,6 +65,10 @@ class Settings:
     # How the twin listens (CHATBOT_VOICE_LISTENING): "realtime" streams the microphone to Scribe
     # v3 Live while a conversation is on; "clips" endpoints on the device and sends each question.
     voice_listening: str = "realtime"
+    # Effort for spoken turns (CHATBOT_SPOKEN_EFFORT: low, medium, high; unset: the same as
+    # every turn). Set per turn with a per-message effort message, which keeps the prompt cache.
+    # An experiment: off until the chat check shows quality holds (docs/voice-conversation.md).
+    spoken_effort: str = ""
 
 
 def _flag(value: str | None, default: bool) -> bool:
@@ -110,6 +114,8 @@ def load_settings() -> Settings:
         voice_tts_model=env.get("ELEVENLABS_TTS_MODEL") or Settings.voice_tts_model,
         voice_stt_model=env.get("ELEVENLABS_STT_MODEL") or Settings.voice_stt_model,
         voice_listening=env.get("CHATBOT_VOICE_LISTENING") or Settings.voice_listening,
+        spoken_effort=(env.get("CHATBOT_SPOKEN_EFFORT") or "").strip().lower()
+        if (env.get("CHATBOT_SPOKEN_EFFORT") or "").strip().lower() in ("low", "medium", "high") else "",
         flightradar24_airports=tuple(
             c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
         ),
