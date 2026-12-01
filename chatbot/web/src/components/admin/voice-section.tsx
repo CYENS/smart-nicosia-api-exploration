@@ -35,8 +35,9 @@ export function VoiceSection({ unlocked }: { unlocked: boolean }) {
     <section aria-labelledby="voice-title" className="flex flex-col gap-2">
       <h2 id="voice-title" className="flex items-center gap-2 font-medium"><MicIcon className="size-4 text-sodium" aria-hidden="true" />Talking</h2>
       <p className="max-w-2xl text-sm text-muted-foreground">
-        The spoken conversation: whether it is on, its voice, and what it may spend. Changes apply at once. What
-        people say goes from this server to ElevenLabs to be heard, and the answers come back as speech; no audio is kept.
+        The spoken conversation: whether it is on, how it listens, its voice, and what it may spend. Changes apply at
+        once, from the next conversation. What people say goes to ElevenLabs to be heard and the answers come back as
+        speech; this server keeps no audio.
       </p>
       {!report ? (
         error ? (
@@ -51,7 +52,9 @@ function VoiceCards({ r }: { r: VoiceAdminReport }) {
   const locked = !r.admin.unlocked
   const c = r.config
   const saving = useVoiceAdmin((s) => s.saving)
-  const ids = { on: useId(), voice: useId(), speak: useId(), listen: useId() }
+  const ids = { on: useId(), mode: useId(), voice: useId(), speak: useId(), listen: useId() }
+  const modeLabel = (id: string) => (id === "realtime" ? "Live" : "On this device")
+  const mode = r.listening_modes.find((m) => m.id === c.listening)
   const voiceName = r.voices.find((v) => v.id === c.voice_id)?.name ?? c.voice_id
   return (
     <div className="grid gap-3 lg:grid-cols-[3fr_2fr]">
@@ -71,6 +74,19 @@ function VoiceCards({ r }: { r: VoiceAdminReport }) {
             </Field>
             <FieldSeparator />
             <Field data-disabled={locked || undefined}>
+              <FieldLabel id={ids.mode}>Listening</FieldLabel>
+              <Select value={c.listening} disabled={locked || saving}
+                onValueChange={(v) => { if (v && v !== c.listening) void apply({ listening: v as VoiceConfig["listening"] }, `Listening: ${modeLabel(String(v)).toLowerCase()}`) }}>
+                <SelectTrigger aria-labelledby={ids.mode} className="w-full max-w-md"><SelectValue>{modeLabel(c.listening)}</SelectValue></SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {r.listening_modes.map((m) => <SelectItem key={m.id} value={m.id}>{modeLabel(m.id)}</SelectItem>)}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <FieldDescription>{mode?.label}</FieldDescription>
+            </Field>
+            <Field data-disabled={locked || undefined}>
               <FieldLabel id={ids.voice}>Voice</FieldLabel>
               <Select value={c.voice_id} disabled={locked || saving || !r.voices.length}
                 onValueChange={(v) => { if (v && v !== c.voice_id) void apply({ voice_id: String(v) }, `Answers start in ${r.voices.find((x) => x.id === v)?.name ?? v}'s voice`) }}>
@@ -87,8 +103,12 @@ function VoiceCards({ r }: { r: VoiceAdminReport }) {
             </Field>
             <ModelSelect id={ids.speak} label="Speaking model" value={c.speaking_model} options={r.speaking_models} locked={locked || saving}
               onChange={(v) => void apply({ speaking_model: v }, "Speaking model changed")} />
-            <ModelSelect id={ids.listen} label="Listening model" value={c.listening_model} options={r.listening_models} locked={locked || saving}
-              onChange={(v) => void apply({ listening_model: v }, "Listening model changed")} />
+            {c.listening === "clips" ? (
+              <ModelSelect id={ids.listen} label="Listening model" value={c.listening_model} options={r.listening_models} locked={locked || saving}
+                onChange={(v) => void apply({ listening_model: v }, "Listening model changed")} />
+            ) : (
+              <p className="text-sm text-muted-foreground">Live listening uses Scribe v3 Live.</p>
+            )}
           </FieldGroup>
         </CardContent>
       </Card>
@@ -120,7 +140,7 @@ function ModelSelect({ id, label, value, options, locked, onChange }: {
 function Today({ r }: { r: VoiceAdminReport }) {
   const t = r.today
   const said = (t.chars_today / 1000) * (PRICES.speaking[r.config.speaking_model] ?? 0.04)
-  const heard = (t.seconds_today / 3600) * PRICES.listeningPerHour
+  const heard = (t.seconds_today / 3600) * (r.config.listening === "realtime" ? PRICES.liveListeningPerHour : PRICES.listeningPerHour)
   return (
     <Card>
       <CardHeader>

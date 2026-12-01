@@ -1,13 +1,15 @@
 /* The spoken conversation, running: the state machine (machine.ts) with its effects wired to the
-   microphone (mic.ts), the voice (speaker.ts), the server's /api/voice routes and the chat
-   (lib/chat.ts, through send's spoken flag and its store). The page reads useVoice. */
+   listener the server chose (listener.ts: realtime, on-device clips or scripted), the voice
+   (speaker.ts), the server's /api/voice routes and the chat (lib/chat.ts, through send's spoken
+   flag and its store). The page reads useVoice. */
 import { create } from "zustand"
 
 import { send, setSpokenSource, stop as stopChat, toolLabel, useChat, useComposer, type Turn } from "@/lib/chat"
 import { unlockAudio } from "@/lib/voice/audio"
 import { playEarcon } from "@/lib/voice/earcons"
+import { makeListener, type Listener, type ListenerKind } from "@/lib/voice/listener"
 import { initial, phase, step, type Effect, type Event, type Phase, type Problem, type State } from "@/lib/voice/machine"
-import { Mic, micProblem, wavBlob } from "@/lib/voice/mic"
+import { micProblem } from "@/lib/voice/mic"
 import { SentenceCutter, sayable, sentenceLanguage, speakable } from "@/lib/voice/sentences"
 import { useVoiceSettings } from "@/lib/voice/settings"
 import { Speaker } from "@/lib/voice/speaker"
@@ -16,6 +18,7 @@ export type Capabilities = {
   available: boolean
   reason?: string
   provider?: string
+  listener?: ListenerKind
   voices?: { id: string; name: string; languages: string[]; description: string; preview_url: string | null }[]
   default_voice?: string
   limits?: { max_clip_s: number; max_text: number }
@@ -25,15 +28,19 @@ export type VoiceView = {
   phase: Phase
   problem: Problem | null
   caption: string | null // the sentence being said
+  heard: string // their words so far (realtime listening), as they say them
   asked: string // the question being answered
   tool: string | null // what the twin is doing, from TOOL_LABELS
   caps: Capabilities | null
 }
 
-export const useVoice = create<VoiceView>(() => ({ phase: "off", problem: null, caption: null, asked: "", tool: null, caps: null }))
+export const useVoice = create<VoiceView>(() => ({ phase: "off", problem: null, caption: null, heard: "", asked: "", tool: null, caps: null }))
 
 let state: State = initial
-const mic = new Mic()
+let listener: Listener | null = null
+const IDLE_MS = 60_000 // a minute of quiet with nothing going on stops the stream
+let lastActivity = 0
+let idleTimer = 0
 
 // Where the time goes between the end of a question and the first sound (the latency report).
 type Marks = { spoke?: number; heard?: number; sent?: number; text?: number; sentence?: number; firstByte?: number; sound?: number }
@@ -53,9 +60,13 @@ function mark(key: keyof Marks) {
     for (const [k, v] of Object.entries(marks)) row[k] = Math.round((v as number) - t0)
     timings.push(row)
     window.__voiceTimings = timings
-    console.info("[voice] ms from end of speech:", row)
+    console.info("[voice] ms from the end of their turn:", row)
   }
 }
+
+// What the twin has just been saying, so the listener knows its echo from the person.
+let recent: string[] = []
+let echoTail = 0
 
 const speaker = new Speaker({
   options: () => {
@@ -64,7 +75,12 @@ const speaker = new Speaker({
     return { voice: voice ?? undefined, speed, run: useChat.getState().turns.at(-1)?.run }
   },
   onStart: () => { mark("sound"); dispatch({ type: "audioStarted" }) },
-  onIdle: () => dispatch({ type: "audioDone" }),
+  onIdle: () => {
+    dispatch({ type: "audioDone" })
+    // The room still rings for a moment: keep recognising the echo, then forget it.
+    window.clearTimeout(echoTail)
+    echoTail = window.setTimeout(() => { recent = []; listener?.twinSays(null) }, 1500)
+  },
   onCaption: (caption) => useVoice.setState({ caption }),
   onError: (problem) => dispatch({ type: "speakFailed", problem }),
   onFirstByte: () => mark("firstByte"),
@@ -72,8 +88,8 @@ const speaker = new Speaker({
 
 export function dispatch(ev: Event) {
   // With "interrupt by voice" off, only Space and Esc cut the twin short.
-  if (!useVoiceSettings.getState().interrupt && state.voice === "playing"
-      && (ev.type === "speechStart" || ev.type === "speechConfirmed" || ev.type === "speechEnd")) return
+  if (ev.type === "words" && !useVoiceSettings.getState().interrupt && (state.voice !== "silent" || state.turn === "running")) return
+  if (ev.type === "words" || ev.type === "final" || ev.type === "turnStarted" || ev.type === "audioStarted") lastActivity = Date.now()
   const r = step(state, ev)
   state = r.state
   useVoice.setState({ phase: phase(state), problem: state.problem, asked: state.asked })
@@ -82,10 +98,9 @@ export function dispatch(ev: Event) {
 
 function run(fx: Effect) {
   switch (fx.type) {
-    case "openMic": void openMic(); break
-    case "closeMic": void mic.close(); break
-    case "strict": mic.setStrict(fx.on); break
-    case "transcribe": void transcribe(fx.id, fx.audio); break
+    case "openMic": void openListener(); break
+    case "closeMic": void closeListener(); break
+    case "commit": listener?.commit(); break
     case "ask": void ask(fx.text, fx.language, fx.replace); break
     case "stopTurn":
       if (followed) followed.ended = true // its end is not this conversation's news any more
@@ -107,52 +122,71 @@ export function loadCapabilities(fresh = false): Promise<Capabilities> {
       .catch(() => ({ available: false, reason: "The server could not be reached. Check the connection and try again." }))
       .then((caps: Capabilities) => {
         useVoice.setState({ caps })
-        if (!caps.available) capsLoad = null // ask again next time: it may have been set up since
+        capsLoad = null // ask again next time: an admin may have changed something
         return caps
       })
   }
   return capsLoad
 }
 
-// -- the effects ---------------------------------------------------------------------------------
+// -- the listener --------------------------------------------------------------------------------
 
-async function openMic() {
+async function openListener() {
   const caps = await loadCapabilities()
   if (!state.on) return
   if (!caps.available) {
     dispatch({ type: "micFailed", problem: { kind: "unavailable", text: caps.reason ?? "Talking is not set up on this server. Typing works as usual." } })
     return
   }
+  const next = await makeListener(caps.listener ?? "clips")
   try {
-    await mic.open({
-      onSpeechStart: () => dispatch({ type: "speechStart" }),
-      onSpeechConfirmed: () => dispatch({ type: "speechConfirmed" }),
-      onMisfire: () => dispatch({ type: "misfire" }),
-      onSpeechEnd: (audio) => { marks = { spoke: performance.now() }; dispatch({ type: "speechEnd", audio }) },
-    })
-    if (state.ptt) mic.startRecording()
-    dispatch({ type: "micReady" })
+    await next.open({
+      words: (count) => dispatch({ type: "words", count }),
+      partial: (text) => { lastActivity = Date.now(); useVoice.setState({ heard: text }) },
+      committing: () => { marks = { spoke: performance.now() }; dispatch({ type: "committing" }) },
+      final: (text, language) => {
+        if (marks.spoke === undefined || state.ptt) marks = { spoke: performance.now() }
+        mark("heard")
+        dispatch({ type: "final", text, language })
+      },
+      failed: (problem) => dispatch({ type: "listenFailed", problem }),
+    }, { language: useVoiceSettings.getState().language })
   } catch (e) {
+    await next.close().catch(() => {})
     dispatch({ type: "micFailed", problem: micProblem(e) })
+    return
+  }
+  if (!state.on) { await next.close(); return }
+  listener = next
+  if (state.ptt) listener.hold(true)
+  lastActivity = Date.now()
+  window.clearInterval(idleTimer)
+  idleTimer = window.setInterval(() => {
+    if (Date.now() - lastActivity > IDLE_MS) dispatch({ type: "idle" })
+  }, 5000)
+  dispatch({ type: "micReady" })
+}
+
+async function closeListener() {
+  window.clearInterval(idleTimer)
+  const closing = listener
+  listener = null
+  useVoice.setState({ heard: "" })
+  if (!closing) return
+  reportListened(closing.takeListened())
+  await closing.close()
+}
+
+// Seconds streamed after the last question (realtime), for the server's daily count.
+function reportListened(seconds: number) {
+  if (seconds <= 0) return
+  const body = new Blob([JSON.stringify({ seconds })], { type: "application/json" })
+  if (!navigator.sendBeacon?.("/api/voice/listened", body)) {
+    void fetch("/api/voice/listened", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true }).catch(() => {})
   }
 }
 
-async function transcribe(id: number, audio: Float32Array) {
-  const { language } = useVoiceSettings.getState()
-  try {
-    const res = await fetch(`/api/voice/transcribe?language=${language}`, { method: "POST", body: wavBlob(audio), headers: { "Content-Type": "audio/wav" } })
-    const body = await res.json().catch(() => null)
-    if (!res.ok) {
-      const kind = body?.kind === "unavailable" || body?.kind === "limit" || body?.kind === "too_long" ? body.kind : "hear_failed"
-      dispatch({ type: "hearFailed", id, problem: { kind, text: typeof body?.detail === "string" ? body.detail : `What you said could not be heard (HTTP ${res.status}). Try again.` } })
-      return
-    }
-    mark("heard")
-    dispatch({ type: "heard", id, text: String(body?.text ?? ""), language: typeof body?.language === "string" ? body.language : null })
-  } catch {
-    dispatch({ type: "hearFailed", id, problem: { kind: "hear_failed", text: "What you said could not be sent: the connection dropped. Try again." } })
-  }
-}
+// -- asking --------------------------------------------------------------------------------------
 
 function whenIdle(): Promise<void> {
   if (!useChat.getState().busy) return Promise.resolve()
@@ -162,6 +196,7 @@ function whenIdle(): Promise<void> {
 }
 
 async function ask(text: string, language: string | null, replace: boolean) {
+  useVoice.setState({ heard: "" })
   if (useChat.getState().busy) {
     if (followed) followed.ended = true
     stopChat()
@@ -173,7 +208,7 @@ async function ask(text: string, language: string | null, replace: boolean) {
   mark("sent")
   asking = true
   void send(text, {
-    spoken: { language },
+    spoken: { language, listened_s: listener?.takeListened() ?? 0 },
     replace: replace && last?.spoken && last.status === "stopped" ? last : undefined,
     subjects: subjects.length ? subjects : undefined,
     images: images.length ? images : undefined,
@@ -200,10 +235,13 @@ function working(turn: Turn): string | null {
 }
 
 function say(sentence: string) {
-  if (!state.on || state.silenced || !followed) return
+  if (!state.on || state.silenced || state.muted || !followed) return
   const words = speakable(sentence)
   if (!sayable(words)) return
   mark("sentence")
+  recent = [...recent.slice(-2), words]
+  window.clearTimeout(echoTail)
+  listener?.twinSays(recent.join(" "))
   speaker.say(words, sentenceLanguage(words, followed.language))
   dispatch({ type: "saying" })
 }
@@ -241,7 +279,7 @@ function onChat() {
 }
 
 useChat.subscribe(onChat)
-setSpokenSource(() => (state.on ? { language: state.language } : null))
+setSpokenSource(() => (state.on ? { language: state.language, listened_s: listener?.takeListened() ?? 0 } : null))
 
 // -- what the page calls -------------------------------------------------------------------------
 
@@ -282,11 +320,12 @@ export function pushToTalk(down: boolean) {
     if (state.ptt) return
     unlockAudio()
     dispatch({ type: "pttDown" })
-    if (mic.isOpen) mic.startRecording()
+    listener?.hold(true)
   } else {
     if (!state.ptt) return
     marks = { spoke: performance.now() }
-    dispatch({ type: "pttUp", audio: mic.stopRecording() })
+    dispatch({ type: "pttUp" }) // its commit effect ends the turn
+    listener?.hold(false)
   }
 }
 
@@ -294,7 +333,7 @@ export function conversationOn() {
   return state.on
 }
 
-// How loud: the person while they talk, the twin while it does.
+// How loud the person is right now (the listening level).
 export function micLevel() {
-  return mic.level
+  return listener?.level() ?? 0
 }
