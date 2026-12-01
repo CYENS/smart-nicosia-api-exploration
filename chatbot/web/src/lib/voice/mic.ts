@@ -1,5 +1,6 @@
-/* The microphone and its endpointing: Silero VAD (@ricky0123/vad-web, its model and the ONNX
-   runtime served from the page's own /vad/ path), loaded the first time the mic is used. Capture
+/* The microphone and, for on-device listening (clips.ts), its endpointing: Silero VAD
+   (@ricky0123/vad-web, its model and the ONNX runtime served from the page's own /vad/ path),
+   loaded the first time that listener is used. Capture
    has echo cancellation, noise suppression and automatic gain on. While the twin talks the
    endpointing is stricter (higher thresholds, longer speech to confirm), so its own voice coming
    back through the speakers does not count as the person talking. */
@@ -20,7 +21,7 @@ export type MicHandlers = {
 const NORMAL = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, redemptionMs: 700, preSpeechPadMs: 300, minSpeechMs: 250 }
 const STRICT = { positiveSpeechThreshold: 0.85, negativeSpeechThreshold: 0.7, minSpeechMs: 450 }
 
-const CONSTRAINTS: MediaStreamConstraints = {
+export const MIC_CONSTRAINTS: MediaStreamConstraints = {
   audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
 }
 
@@ -44,7 +45,7 @@ export function micProblem(e: unknown): Problem {
   if (name === "NotReadableError" || name === "AbortError") {
     return { kind: "mic_failed", text: "The microphone is busy or stopped working. Close other apps using it, then try again." }
   }
-  return { kind: "model_failed", text: "The listening model could not load. Check the connection and try again; typing still works." }
+  return { kind: "mic_failed", text: "Listening could not start. Check the connection and try again; typing still works." }
 }
 
 export class Mic {
@@ -61,7 +62,7 @@ export class Mic {
       throw new MicError({ kind: "unsupported", text: "This browser cannot record audio for the page. Try a recent Chrome, Edge, Safari or Firefox." })
     }
     // Asked first and on its own, so a refusal is told apart from a model that fails to load.
-    const stream = await navigator.mediaDevices.getUserMedia(CONSTRAINTS)
+    const stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS)
     if (this.vad) {
       stream.getTracks().forEach((t) => t.stop())
       await this.vad.start()
@@ -82,11 +83,11 @@ export class Mic {
         audioContext: audioContext(),
         ...NORMAL,
         getStream: async () => {
-          const s = first ?? (await navigator.mediaDevices.getUserMedia(CONSTRAINTS))
+          const s = first ?? (await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS))
           first = null
           return s
         },
-        resumeStream: () => navigator.mediaDevices.getUserMedia(CONSTRAINTS),
+        resumeStream: () => navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS),
         ortConfig: (ort) => {
           ort.env.logLevel = "error"
           ort.env.wasm.numThreads = 1 // threads need cross-origin isolation the page does not have

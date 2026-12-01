@@ -6,6 +6,7 @@ import { adminHeaders } from "@/lib/collectors"
 
 export type VoiceConfig = {
   enabled: boolean
+  listening: "realtime" | "clips"
   voice_id: string
   speaking_model: string
   listening_model: string
@@ -22,6 +23,7 @@ export type VoiceAdminReport = {
   defaults: VoiceConfig
   voices: { id: string; name: string; description: string; languages: string[] }[]
   voices_error: string
+  listening_modes: { id: string; label: string }[]
   speaking_models: { id: string; label: string }[]
   listening_models: { id: string; label: string }[]
   today: { chars_per_day: number; seconds_per_day: number; chars_today: number; seconds_today: number }
@@ -29,10 +31,12 @@ export type VoiceAdminReport = {
 }
 
 // ElevenLabs' list prices (elevenlabs.io/pricing/api, read 1 December 2026), US dollars, the same
-// on every plan: speech per 1,000 characters, listening (Scribe, batch) per hour.
+// on every plan: speech per 1,000 characters, listening per hour (Scribe batch for clips, Scribe
+// v3 Live for live listening; name hints add $0.05 an hour to either).
 export const PRICES = {
   speaking: { eleven_flash_v2_5: 0.04, eleven_multilingual_v2: 0.08 } as Record<string, number>,
   listeningPerHour: 0.2,
+  liveListeningPerHour: 0.22,
 }
 
 export const useVoiceAdmin = create<{ report: VoiceAdminReport | null; error: string | null; saving: boolean }>(() => ({

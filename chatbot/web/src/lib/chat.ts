@@ -86,8 +86,9 @@ export type Part =
   | { kind: "card"; card: string; data: Record<string, unknown> } // lib/registries/turn-cards.ts
 
 // A turn asked during a spoken conversation (lib/voice): the answer is read aloud, and the
-// server's <context> says so. `language` is the one the question was heard in.
-export type Spoken = { language: string | null }
+// server's <context> says so. `language` is the one the question was heard in; `listened_s` the
+// seconds of microphone streamed to the speech service since the last question (the cost log).
+export type Spoken = { language: string | null; listened_s?: number }
 
 export type Turn = {
   id: string
@@ -333,7 +334,7 @@ export async function send(text: string, opts: { subjects?: readonly ChatSubject
       inspecting_map_item: open && local ? { name: local.title, kind: local.kind, at: local.center, layer: local.layerRef } : null,
       subjects,
       viewing: viewContext(),
-      spoken: spoken ? { language: spoken.language } : undefined,
+      spoken: spoken ? { language: spoken.language, listened_s: spoken.listened_s ?? 0 } : undefined,
     }
     const res = await fetch("/api/chat", {
       method: "POST",

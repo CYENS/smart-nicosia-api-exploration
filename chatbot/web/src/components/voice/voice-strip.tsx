@@ -27,14 +27,15 @@ const PROBLEM_TITLES: Partial<Record<ProblemKind, string>> = {
   unsupported: "This browser can't record",
   mic_denied: "Microphone blocked",
   no_mic: "No microphone found",
-  mic_failed: "Microphone busy",
-  model_failed: "Couldn't start listening",
+  mic_failed: "Couldn't start listening",
   unavailable: "Talking isn't set up here",
   limit: "Limit reached",
+  listen_failed: "Lost the speech service",
+  idle: "Stopped listening",
 }
 
 // Problems worth another try straight away.
-const RETRY: ReadonlySet<ProblemKind> = new Set(["mic_denied", "no_mic", "mic_failed", "model_failed"])
+const RETRY: ReadonlySet<ProblemKind> = new Set(["mic_denied", "no_mic", "mic_failed", "listen_failed", "idle"])
 
 export function VoiceStrip({ className }: { className?: string }) {
   const phase = useVoice((s) => s.phase)
@@ -42,12 +43,14 @@ export function VoiceStrip({ className }: { className?: string }) {
   const caption = useVoice((s) => s.caption)
   const asked = useVoice((s) => s.asked)
   const tool = useVoice((s) => s.tool)
+  const heard = useVoice((s) => s.heard)
 
   if (phase === "off") {
     if (!problem) return null
-    // Why the talk could not start or had to end, and what to do about it.
+    // Why the talk could not start or had to end, and what to do about it. Stopping after a quiet
+    // minute is news, not a fault.
     return (
-      <div role="alert" className={cn("flex items-start gap-3 rounded-xl border border-line bg-console px-3 py-2.5", className)}>
+      <div role={problem.kind === "idle" ? "status" : "alert"} className={cn("flex items-start gap-3 rounded-xl border border-line bg-console px-3 py-2.5", className)}>
         <MicOffIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <p className="text-[14px] font-semibold">{PROBLEM_TITLES[problem.kind] ?? "Talking stopped"}</p>
@@ -57,7 +60,7 @@ export function VoiceStrip({ className }: { className?: string }) {
           {RETRY.has(problem.kind) && (
             <Button size="sm" variant="secondary" className="max-md:h-10" onClick={() => startConversation()}>
               <RotateCcwIcon data-icon="inline-start" />
-              Try again
+              {problem.kind === "idle" ? "Talk again" : "Try again"}
             </Button>
           )}
           <Button size="icon-sm" variant="ghost" aria-label="Dismiss" className="max-md:size-10" onClick={() => dismissProblem()}>
@@ -71,8 +74,9 @@ export function VoiceStrip({ className }: { className?: string }) {
   const working = phase === "transcribing" || phase === "thinking" || phase === "starting"
   const title = phase === "thinking" ? (tool ?? TITLES.thinking) : TITLES[phase]
   const detail = phase === "speaking" ? caption
-    : phase === "thinking" || phase === "transcribing" ? (asked ? `“${asked}”` : null)
-    : phase === "hearing" ? "Pause when you're done."
+    : phase === "transcribing" ? (heard ? `“${heard}”` : asked ? `“${asked}”` : null)
+    : phase === "thinking" ? (asked ? `“${asked}”` : null)
+    : phase === "hearing" ? (heard ? `“${heard}”` : "Pause when you're done.")
     : phase === "starting" ? "If the browser asks, allow the microphone."
     : null
   const listeningLevel = phase === "listening" || phase === "hearing"
