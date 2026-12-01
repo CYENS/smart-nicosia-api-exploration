@@ -120,12 +120,24 @@ Claude's opening words ("Let me check the cameras.") stream as text before the t
 said at once; when it goes to a tool first, a holding phrase ("One moment, I'm checking.") fills
 the gap.
 
-**Not applied, for a decision:** saying spoken turns at a lower effort (`low`) with a per-message
-effort message (beta `mid-conversation-output-config-2026-07-01`, Sonnet 5.5 with adaptive
-thinking). It keeps the prompt cache, where changing the top-level effort would invalidate it, and
-should shorten the time to the first words and the answers, but it trades away some of the
-model's care with tools. It needs the chat check's questions (`tools/chat_check`) as an eval
-before it is turned on.
+**Lower effort for spoken turns: tried, and left off.** `CHATBOT_SPOKEN_EFFORT=low` answers spoken
+turns at effort `low` through a per-message effort message (beta
+`mid-conversation-output-config-2026-07-01`, Sonnet 5.5 with adaptive thinking), which keeps the
+prompt cache where a top-level change would invalidate it. On 1 December 2026 the chat check
+(PR #57) asked 14 everyday questions as spoken turns, at medium twice and at low once, at the same
+time against two backends:
+
+| | Medium, run 1 | Medium, run 2 | Low |
+| --- | --- | --- | --- |
+| Passed the check's rules (ids aside) | 13 of 14 | 13 of 14 | 12 of 14 |
+| First words, median | 0.7 s | 0.7 s | 0.6 s |
+| Whole answer, median | 5.5 s | 5.2 s | 5.5 s |
+| Output tokens, median | 352 | 381 | 322 |
+| Cost of the 14 | $0.52 | $0.58 | $0.57 |
+
+The two medium runs differ by 0.1 s on the first words, so low's gain is within the noise; it saves
+about a tenth of the output and nothing in cost, and it lost a chart (the busiest time for parking
+answered without one). So it stays off. The switch remains for trying again on a later model.
 
 ## Configuration
 
@@ -145,6 +157,7 @@ ELEVENLABS_API_KEY=            # talking needs it; unset, the microphone says it
 # CHATBOT_VOICE_MAX_CLIP_S=30
 # CHATBOT_VOICE_MAX_TEXT=600
 # CHATBOT_VOICE_MAX_CONCURRENT=6
+# CHATBOT_SPOKEN_EFFORT=       # low: spoken turns at low effort; tried and left off (see Speed)
 ```
 
 The microphone needs a secure page: `https`, or `localhost`.

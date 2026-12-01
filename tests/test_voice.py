@@ -488,3 +488,49 @@ def test_a_clips_hints_reach_the_speech_service():
     assert r.status_code == 200 and r.json()["text"] == "Parking near Onasagorou Street?"
     body = seen["body"]
     assert b"CYENS" in body and b"Plateia Eleftherias" in body and b"Onasagorou Street" in body
+
+
+# -- spoken turns at their own effort (CHATBOT_SPOKEN_EFFORT, an experiment, off by default) ------
+
+
+def test_spoken_turns_can_run_at_their_own_effort_without_touching_the_cache():
+    from types import SimpleNamespace
+
+    from chatbot.agent import EFFORT_BETA, Agent, effort_in_force
+    from tests.test_chat_basics import FakeClaude, block, final
+
+    def agent_with(effort: str):
+        fake = FakeClaude([final([block("text", text="Busy.")]) for _ in range(4)])
+        betas = []
+        stream = fake._stream
+
+        def recording(**kw):
+            betas.append(kw["betas"])
+            return stream(**kw)
+
+        fake.beta = SimpleNamespace(messages=SimpleNamespace(stream=recording))
+        city = SimpleNamespace(now=lambda: NOW)
+        return fake, betas, Agent(Settings(spoken_effort=effort), city, None, None, client=fake)
+
+    def ask(agent, conv, ctx):
+        asyncio.run(agent.run_turn(conv, "How busy is it?", ctx, lambda e: None))
+
+    fake, betas, agent = agent_with("low")
+    conv = agent.conversation(None)
+    ask(agent, conv, {"spoken": {"language": "en"}})
+    ask(agent, conv, {"spoken": {"language": "en"}})  # still low: nothing more to say
+    ask(agent, conv, {})  # typed: back to the usual effort
+    roles = [m["role"] for m in conv.messages]
+    assert roles == ["user", "system", "assistant", "user", "assistant", "user", "system", "assistant"]
+    assert conv.messages[1] == {"role": "system", "content": [], "output_config": {"effort": "low"}}
+    assert conv.messages[6]["output_config"] == {"effort": "medium"}
+    assert effort_in_force(conv.messages, "medium") == "medium"
+    assert all(EFFORT_BETA in b for b in betas)
+    # Earlier requests are a prefix of later ones: the cache keeps them.
+    assert fake.calls[1][:3] == fake.calls[0][:2] + [conv.messages[2]]
+
+    fake, betas, agent = agent_with("")  # off: nothing changes
+    conv = agent.conversation(None)
+    ask(agent, conv, {"spoken": {"language": "en"}})
+    assert [m["role"] for m in conv.messages] == ["user", "assistant"]
+    assert all(EFFORT_BETA not in b for b in betas)
