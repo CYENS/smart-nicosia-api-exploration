@@ -4,6 +4,7 @@
    so a long pause mid-sentence splits it (the conversation joins the parts). While the twin talks
    the endpointing is stricter, so its own voice through the speakers does not count. */
 import type { Listener, ListenerHooks } from "@/lib/voice/listener"
+import { screenNames } from "@/lib/voice/hints"
 import { Mic, wavBlob } from "@/lib/voice/mic"
 
 export class ClipsListener implements Listener {
@@ -30,7 +31,8 @@ export class ClipsListener implements Listener {
 
   private async hear(audio: Float32Array) {
     try {
-      const res = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(this.language)}`, {
+      const query = new URLSearchParams([["language", this.language], ...screenNames().map((n) => ["hint", n])])
+      const res = await fetch(`/api/voice/transcribe?${query}`, {
         method: "POST", body: wavBlob(audio), headers: { "Content-Type": "audio/wav" },
       })
       const body = await res.json().catch(() => null)

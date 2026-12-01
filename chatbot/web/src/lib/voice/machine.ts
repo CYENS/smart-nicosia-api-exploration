@@ -54,7 +54,7 @@ export type Event =
   | { type: "committing" } // their turn has ended (the listener is sure enough)
   | { type: "final"; text: string; language: string | null } // the words of a turn, settled
   | { type: "listenFailed"; problem: Problem }
-  | { type: "idle" } // nothing said for a while
+  | { type: "idle"; text?: string } // nothing said for a while (or the session's time is up)
   | { type: "pttDown" }
   | { type: "pttUp" }
   | { type: "turnStarted"; question: string }
@@ -177,7 +177,7 @@ export function step(s: State, ev: Event): Out {
       // A minute of quiet with nothing going on: stop streaming, so an open tab doesn't bill.
       if (!s.on || s.speaking || s.committing || s.ptt || s.turn === "running" || s.voice !== "silent") return out(s)
       fx.push({ type: "closeMic" }, { type: "earcon", sound: "end" })
-      return out(off({ kind: "idle", text: "Stopped listening after a minute of quiet. Tap the microphone to talk again." }))
+      return out(off({ kind: "idle", text: ev.text ?? "Stopped listening after a minute of quiet. Tap the microphone to talk again." }))
 
     case "pttDown": {
       if (s.ptt) return out(s)

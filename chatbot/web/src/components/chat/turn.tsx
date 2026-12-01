@@ -18,6 +18,7 @@ import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ACTIONS } from "@/lib/actions"
+import { ListenButton } from "@/components/voice/listen-button"
 import { answerText, edit, focusComposer, focusStage, retry, runAction, send, subjectKey, useStage, type Part, type Turn } from "@/lib/chat"
 import { ID_IN_TEXT, kindMeta, kindOfId } from "@/lib/entities"
 import { inspect } from "@/lib/inspector"
@@ -225,6 +226,7 @@ function TurnFooter({ turn, latest }: { turn: Turn; latest: boolean }) {
   return (
     <MessageFooter className="-ml-1.5 gap-0.5 px-0">
       {text && <CopyAnswer text={text} />}
+      {text && <ListenButton turn={turn} />}
       {latest && (
         <ActionButton
           label="Retry"

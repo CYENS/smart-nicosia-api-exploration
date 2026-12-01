@@ -217,3 +217,9 @@ test("joining words", () => {
   assert.equal(joinWords("", " Ledras "), "Ledras")
   assert.equal(joinWords("Ledras", ""), "Ledras")
 })
+
+test("the session's time running out ends the talk with its own words", () => {
+  const r = run([{ type: "idle", text: "Stopped listening after 20 minutes." }], listening)
+  assert.equal(r.s.problem?.text, "Stopped listening after 20 minutes.")
+  assert.equal(phase(r.s), "off")
+})
