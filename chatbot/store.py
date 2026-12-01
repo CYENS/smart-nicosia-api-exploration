@@ -33,6 +33,9 @@ STATE_COLORS: dict[str, str] = {
     "taller": "#34d399", "lower": "#fbbf24", "gone": "#f43f5e",
     # Tonight in Nicosia (whats_on_tonight).
     "on duty": "#10b981", "event": "#ec4899", "open now": "#f59e0b",
+    # Accommodation price tiers (search_accommodation).
+    "budget": "#22c55e", "midrange": "#38bdf8", "upscale": "#a855f7",
+    "luxury": "#ffae45", "directory": "#94a3b8",
 }
 
 

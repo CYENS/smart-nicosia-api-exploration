@@ -25,6 +25,7 @@ from chatbot.tools import energy
 from chatbot.tools import hazards
 from chatbot.tools import tonight
 from chatbot.tools import sky
+from chatbot.tools import accommodation
 from chatbot.tools.base import Handler, LocationNotShared, Tool, ToolContext, ToolError
 from chatbot.web import WebError
 
@@ -49,6 +50,8 @@ DOMAINS += (sky,)
 DOMAINS += (fabric,)
 # Geodata imports, drawn geometry, and geodesic buffers.
 DOMAINS += (geodata,)
+# Accommodation search, room rates, and price trends (Nicosia and worldwide).
+DOMAINS += (accommodation,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]

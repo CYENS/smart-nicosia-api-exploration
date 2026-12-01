@@ -70,6 +70,17 @@ class Settings:
     # An experiment: off until the chat check shows quality holds (docs/voice-conversation.md).
     spoken_effort: str = ""
 
+    # Accommodation MCP search (Nicosia-first, worldwide-capable).
+    accommodation: bool = True
+    accommodation_trivago_url: str = "https://mcp.trivago.com/mcp"
+    accommodation_stayker_url: str = "https://mcp.stayker.com/mcp"
+    booking_mcp_url: str = "https://demandapi-mcp.booking.com/v1/sp/mcp/"
+    booking_mcp_affiliate_id: str = ""
+    booking_mcp_api_key: str = ""
+    airbnb_mcp_enabled: bool = False
+    airbnb_mcp_command: str = "npx -y @openbnb/mcp-server-airbnb"
+    airbnb_mcp_ignore_robots: bool = False
+
 
 def _flag(value: str | None, default: bool) -> bool:
     if value is None or value.strip() == "":
@@ -119,4 +130,13 @@ def load_settings() -> Settings:
         flightradar24_airports=tuple(
             c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
         ),
+        accommodation=_flag(env.get("CHATBOT_ACCOMMODATION"), True),
+        accommodation_trivago_url=env.get("ACCOMMODATION_TRIVAGO_URL", Settings.accommodation_trivago_url),
+        accommodation_stayker_url=env.get("ACCOMMODATION_STAYKER_URL", Settings.accommodation_stayker_url),
+        booking_mcp_url=env.get("BOOKING_MCP_URL", Settings.booking_mcp_url),
+        booking_mcp_affiliate_id=env.get("BOOKING_MCP_AFFILIATE_ID", ""),
+        booking_mcp_api_key=env.get("BOOKING_MCP_API_KEY", ""),
+        airbnb_mcp_enabled=_flag(env.get("AIRBNB_MCP_ENABLED"), False),
+        airbnb_mcp_command=env.get("AIRBNB_MCP_COMMAND", Settings.airbnb_mcp_command),
+        airbnb_mcp_ignore_robots=_flag(env.get("AIRBNB_MCP_IGNORE_ROBOTS"), False),
     )

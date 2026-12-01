@@ -413,6 +413,16 @@ def _cynap_gradients(agent) -> dict:
     return status(h.get("state"), h.get("as_of"), h.get("note"))
 
 
+def _accommodation(provider_id: str) -> Callable:
+    def probe(agent) -> dict:
+        acc = getattr(agent, "accommodation", None)
+        if acc is None:
+            return status(None)
+        h = acc.provider_health(provider_id)
+        return status(h.get("state"), h.get("as_of"), h.get("note"))
+    return probe
+
+
 def _fabric_bundle(agent, part: str) -> dict:
     fab = getattr(agent, "fabric", None)
     if fab is None or not fab.ready:
@@ -474,6 +484,9 @@ PROBES: dict[str, Callable] = {
     "kontur_population": lambda a: _fabric_bundle(a, "kontur"),
     "landsat_lst": lambda a: _fabric_bundle(a, "landsat"),
     "overture_base": lambda a: _fabric_bundle(a, "overture"),
+    "trivago_mcp": _accommodation("trivago_mcp"),
+    "stayker_mcp": _accommodation("stayker_mcp"),
+    "booking_mcp": _accommodation("booking_mcp"),
 }
 
 

@@ -24,6 +24,7 @@ import anthropic
 from anthropic.types import ImageBlockParam
 
 from chatbot import history
+from chatbot.accommodation import AccommodationService
 from chatbot.chat_images import check_conversation_images
 from chatbot.city import CityData
 from chatbot.dls import DLS
@@ -311,6 +312,9 @@ class Agent:
         # Tonight in Nicosia: duty pharmacies, Visit Cyprus events, open-now OSM places.
         self.tonight = Tonight(settings, self.places, memory, router)
         self.entities.tonight = self.tonight
+        # Accommodation search (Nicosia and worldwide) via Trivago, 1Stay and optional MCPs.
+        self.accommodation = AccommodationService(settings, places=places, web_places=self.web_places)
+        self.entities.accommodation = self.accommodation
         # Living sky (aircraft, ISS visible passes) and CyNAP PWD ITS sites + bus archive.
         self.sky = SkyService(settings, memory=memory, mobility=self.mobility)
         self.entities.sky = self.sky
@@ -369,7 +373,8 @@ class Agent:
                                scenarios=self.scenarios, lidar=self.lidar,
                                streets=self.streets, tonight=self.tonight, sky=self.sky,
                                iss=self.iss, fabric=self.fabric,
-                               weather_memory=self.weather_memory)
+                               weather_memory=self.weather_memory,
+                               accommodation=self.accommodation)
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})

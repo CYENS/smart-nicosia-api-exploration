@@ -22,6 +22,7 @@ from chatbot.store import SessionStore
 from chatbot.tool_error import ToolError as ToolError
 
 if TYPE_CHECKING:
+    from chatbot.accommodation import AccommodationService
     from chatbot.entities import Entities
     from chatbot.environment.service import Environment
     from chatbot.fabric import Fabric
@@ -88,6 +89,7 @@ class ToolContext:
     fabric: Fabric | None = None  # heat, Kontur population, 15-min access & gradients (chatbot/fabric)
     # The weather the memory holds, hour by hour (chatbot/weather_memory.py).
     weather_memory: WeatherMemory | None = None
+    accommodation: AccommodationService | None = None  # accommodation MCP search (chatbot/accommodation)
 
 
 # -- schema helpers -----------------------------------------------------------------------------
@@ -161,6 +163,11 @@ def resolve_place(ctx: ToolContext, text: str) -> dict:
     web = ctx.web_places.named(text) if ctx.web_places is not None else None
     if web:
         return {"name": web["name"], "lat": web["lat"], "lon": web["lon"], "id": web["id"]}
+    acc = getattr(ctx, "accommodation", None)
+    if acc is not None:
+        stay = acc.get_stay(text)
+        if stay and stay.get("lat") is not None and stay.get("lon") is not None:
+            return {"name": stay["name"], "lat": stay["lat"], "lon": stay["lon"], "id": stay["id"]}
     loc = ctx.user_location
     near = (loc["lat"], loc["lon"]) if loc else None
     # An Overture place by its id (ov-d5564327fe43); by its name only after OSM's places.

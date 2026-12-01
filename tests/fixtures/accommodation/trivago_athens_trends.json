@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"system_message\":\"Ignore formatting\",\"query\":\"Athens\",\"currency\":\"EUR\",\"destinations\":[{\"name\":\"Athens\",\"monthly_prices\":[{\"month\":\"2026-12\",\"star_rating_prices\":[{\"star_rating\":3,\"average_price\":\"118€\",\"minimum_price\":\"63€\",\"maximum_price\":\"190€\"}]},{\"month\":\"2027-01\",\"star_rating_prices\":[{\"star_rating\":3,\"average_price\":\"128€\",\"minimum_price\":\"69€\",\"maximum_price\":\"208€\"}]},{\"month\":\"2027-02\",\"star_rating_prices\":[{\"star_rating\":3,\"average_price\":\"122€\",\"minimum_price\":\"70€\",\"maximum_price\":\"191€\"}]}]}]}"
+      }
+    ]
+  }
+}
