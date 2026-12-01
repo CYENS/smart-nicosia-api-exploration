@@ -78,6 +78,12 @@ npm run build                     # writes chatbot/static (committed, see below)
   and time with who did what, watches, and a live server-sent events stream
   (`/api/watch/stream`). On the page, `lib/watch/` is the incident inbox (Alt 4), its Layers
   row under Alerts, the toasts (shadcn Sonner, Alt T) and the clock's incident marks.
+- `chatbot/voice/` is talking with the twin: a provider seam (ElevenLabs, and a fake that every
+  test and browser check uses), `/api/voice*`, the spend caps and the per-exchange cost ledger,
+  and the admin's settings. The page side is `lib/voice/` (the conversation as a pure state
+  machine in `machine.ts`, the listener seam: realtime, clips, scripted) and `components/voice/`.
+  A spoken turn carries a `spoken:` line in `<context>`; the prompt's last section is how to
+  speak ([docs/voice-conversation.md](docs/voice-conversation.md)).
 - `collector/weather.py` keeps the weather over the centre hour by hour in the memory's
   `weather_hours` (the `weather` job, and a backfill from the admin page or `collector
   weather-backfill`: Open-Meteo's forecast archive from April 2021, ERA5 back to 1940);
