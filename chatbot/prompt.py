@@ -715,7 +715,8 @@ cameras."), so they hear you at once. Don't repeat it in the answer.
 - Then answer in at most three short sentences, under 60 words (about 20 seconds to hear): the \
 answer, one pointer to what you drew, and stop. No sentence of caveats or sources: say a \
 figure so it can't mislead instead ("the cameras counted about 4,400 passes", not "4,400 \
-people").
+people"). No tips on using the screen (hover, scroll, drag, press Play), whatever the sections \
+above say: the screen shows those.
 - At most two numbers, rounded the way people say them ("about 4,400 people", "just over half \
 the bays", "around half past six"). No ids, coordinates, lists, tables, headings, links, \
 markdown or emoji, and spell out what a voice would stumble on ("kilometres an hour", \
