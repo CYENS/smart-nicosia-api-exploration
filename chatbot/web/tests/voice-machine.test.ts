@@ -223,3 +223,37 @@ test("the session's time running out ends the talk with its own words", () => {
   assert.equal(r.s.problem?.text, "Stopped listening after 20 minutes.")
   assert.equal(phase(r.s), "off")
 })
+
+test("Space let go before the microphone opened: nothing hangs, and it says why", () => {
+  let r = run([{ type: "pttDown" }, { type: "pttUp" }])
+  assert.deepEqual(r.types, ["openMic"]) // no commit: there is no listener yet
+  assert.equal(r.s.committing, false)
+  assert.equal(r.s.problem?.kind, "nothing_heard")
+  assert.equal(phase(run([{ type: "micReady" }], r.s).s), "listening")
+  // During a talk whose microphone is reopening, a stopped question is asked again.
+  const reopening = { ...answering(), micReady: false }
+  r = run([{ type: "pttDown" }, { type: "pttUp" }], reopening)
+  assert.deepEqual(asked(r.effects), [{ type: "ask", text: "How busy is the centre", language: "en", replace: true }])
+})
+
+test("an empty final ends a turn we ended, whether or not there was a question waiting", () => {
+  const committed = run([{ type: "words", count: 2 }, { type: "committing" }], listening).s
+  assert.equal(phase(run([{ type: "final", text: "", language: null }], committed).s), "listening")
+  const pushed = run([{ type: "pttDown" }, { type: "pttUp" }], listening).s
+  assert.equal(phase(pushed), "transcribing")
+  assert.equal(phase(run([{ type: "final", text: "", language: null }], pushed).s), "listening")
+})
+
+test("the session's end is hard: it ends the talk while it answers, speaks or waits for words", () => {
+  for (const from of [
+    run([{ type: "saying" }, { type: "audioStarted" }], answering()).s,
+    run([{ type: "words", count: 3 }, { type: "committing" }], listening).s,
+    run([{ type: "words", count: 3 }], listening).s,
+  ]) {
+    const r = run([{ type: "sessionOver" }], from)
+    assert.equal(phase(r.s), "off")
+    assert.deepEqual(r.types, ["stopAudio", "closeMic", "earcon:end"])
+    assert.match(r.s.problem?.text ?? "", /20 minutes/)
+  }
+  assert.deepEqual(run([{ type: "sessionOver" }]).effects, []) // off already: nothing
+})

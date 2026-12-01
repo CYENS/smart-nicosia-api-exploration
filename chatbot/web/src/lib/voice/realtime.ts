@@ -9,7 +9,7 @@ import type { Listener, ListenerHooks } from "@/lib/voice/listener"
 import { audioContext } from "@/lib/voice/audio"
 import { screenNames } from "@/lib/voice/hints"
 import { MicError, micProblem, MIC_CONSTRAINTS } from "@/lib/voice/mic"
-import { isEcho, turnOver, wordsOf } from "@/lib/voice/turns"
+import { isEcho, settles, turnOver, wordsOf } from "@/lib/voice/turns"
 
 const WORKLET = `
 class NicosiaCapture extends AudioWorkletProcessor {
@@ -62,9 +62,11 @@ export class RealtimeListener implements Listener {
   private changedAt = 0
   private language: string | null = null
   private said = ""
+  private echoSeen = false // a partial was set aside as the twin's echo while it spoke
   private loud = 0
   private streamed = 0 // seconds sent since last taken
   private timer = 0
+  private emptyTimer = 0 // a turn ended with no words heard: closed empty if none come
   private lastFinal = { text: "", at: 0 }
 
   async open(hooks: ListenerHooks, options: { language: string }) {
@@ -140,7 +142,7 @@ export class RealtimeListener implements Listener {
 
   private partial(text: string, probability: number | null, language: string | null) {
     if (!wordsOf(text).length) return
-    if (!this.talking && this.said && isEcho(text, this.said)) return // the twin, heard back
+    if (!this.talking && this.said && isEcho(text, this.said)) { this.echoSeen = true; return } // the twin, heard back
     // After we ended the turn, Scribe may still refine its words: the same turn, not more talk.
     const sameTurn = this.committed && isEcho(text, this.committedText)
     if (text !== this.text) { this.text = text; this.changedAt = performance.now() }
@@ -153,17 +155,19 @@ export class RealtimeListener implements Listener {
   }
 
   private settled(text: string, language: string | null) {
+    window.clearTimeout(this.emptyTimer)
     const now = performance.now()
     // The same turn comes twice (with and without timestamps): once is enough.
     if (text === this.lastFinal.text && now - this.lastFinal.at < 1500) return
-    const theirs = this.talking || this.committed || this.holding
+    // A turn we (or Space) ended always gets its final, words or none, so the conversation never
+    // waits for ever; a turn that was never theirs (noise, the twin's echo) is dropped.
+    const goes = settles({ talking: this.talking, committed: this.committed, holding: this.holding }, text)
     this.lastFinal = { text, at: now }
     this.talking = false
     this.committed = false
     this.text = ""
     this.probability = null
-    if (!theirs || (!wordsOf(text).length && !this.holding)) return
-    this.hooks?.final(text.trim(), language ?? this.language)
+    if (goes) this.hooks?.final(text.trim(), language ?? this.language)
   }
 
   private trouble(code: string) {
@@ -186,6 +190,14 @@ export class RealtimeListener implements Listener {
     if (!this.committed && this.talking) this.hooks?.committing()
     this.committed = true
     this.committedText = this.text
+    // Space let go with no words heard: words still on their way get a moment, then the turn is
+    // closed empty (the service may never answer an empty commit).
+    if (!this.talking) {
+      window.clearTimeout(this.emptyTimer)
+      this.emptyTimer = window.setTimeout(() => {
+        if (this.committed && !this.talking) { this.committed = false; this.hooks?.final("", null) }
+      }, 2500)
+    }
   }
 
   hold(on: boolean) {
@@ -195,6 +207,11 @@ export class RealtimeListener implements Listener {
 
   twinSays(text: string | null) {
     this.said = text ?? ""
+    if (!text) this.echoSeen = false
+  }
+
+  heardEcho() {
+    return this.echoSeen
   }
 
   level() {
@@ -210,6 +227,7 @@ export class RealtimeListener implements Listener {
   async close() {
     this.closing = true
     window.clearInterval(this.timer)
+    window.clearTimeout(this.emptyTimer)
     this.ws?.close()
     this.ws = null
     for (const n of this.nodes) n.disconnect()

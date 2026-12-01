@@ -49,7 +49,8 @@ export class ClipsListener implements Listener {
   }
 
   commit() {
-    if (!this.holding) return
+    // Space let go: its recording is the turn. With nothing held, the turn ends empty.
+    if (!this.holding) { this.hooks?.final("", null); return }
     this.holding = false
     const audio = this.mic.stopRecording()
     if (audio && audio.length >= 16000 * 0.25) void this.hear(audio)
@@ -63,6 +64,10 @@ export class ClipsListener implements Listener {
 
   twinSays(text: string | null) {
     this.mic.setStrict(Boolean(text))
+  }
+
+  heardEcho() {
+    return false // the stricter endpointing handles echo here
   }
 
   level() {
