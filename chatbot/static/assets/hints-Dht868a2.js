@@ -1,0 +1,1 @@
+import{Hn as e,Vn as t}from"./index-a2-MaT7S.js";function n(){let n=new Set,r=t()?.name;r&&n.add(r);for(let t of e().visible_markers?.items??[]){let e=t.name;e&&n.add(e.replace(/\s*\(.*?\)\s*/g,` `).trim())}return[...n].filter(e=>e.length>=3).slice(0,20)}export{n as t};
