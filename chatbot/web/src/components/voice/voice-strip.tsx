@@ -58,12 +58,12 @@ export function VoiceStrip({ className }: { className?: string }) {
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {RETRY.has(problem.kind) && (
-            <Button size="sm" variant="secondary" className="max-md:h-10" onClick={() => startConversation()}>
+            <Button size="sm" variant="secondary" className="max-md:h-11" onClick={() => startConversation()}>
               <RotateCcwIcon data-icon="inline-start" />
               {problem.kind === "idle" ? "Talk again" : "Try again"}
             </Button>
           )}
-          <Button size="icon-sm" variant="ghost" aria-label="Dismiss" className="max-md:size-10" onClick={() => dismissProblem()}>
+          <Button size="icon-sm" variant="ghost" aria-label="Dismiss" className="max-md:size-11" onClick={() => dismissProblem()}>
             <XIcon />
           </Button>
         </div>
@@ -111,13 +111,13 @@ export function VoiceStrip({ className }: { className?: string }) {
         </span>
         <p role="status" aria-live="polite" className="min-w-0 flex-1 truncate text-[14px] font-semibold">{title}</p>
         {phase === "speaking" && (
-          <Button size="sm" variant="secondary" className="max-md:h-10" onClick={() => stopSpeaking()} aria-keyshortcuts="Escape">
+          <Button size="sm" variant="secondary" className="max-md:h-11" onClick={() => stopSpeaking()} aria-keyshortcuts="Escape">
             <SquareIcon data-icon="inline-start" className="fill-current" />
             Stop
             <Kbd className="max-md:hidden">Esc</Kbd>
           </Button>
         )}
-        <Button size="icon-sm" variant="ghost" aria-label="End the conversation" className="max-md:size-10" onClick={() => endConversation()}>
+        <Button size="icon-sm" variant="ghost" aria-label="End the conversation" className="max-md:size-11" onClick={() => endConversation()}>
           <XIcon />
         </Button>
       </div>

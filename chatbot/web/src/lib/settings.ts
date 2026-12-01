@@ -3,7 +3,7 @@
    by the cog beside "Weather on the map", Ctrl or Cmd and a comma, and the Ctrl K command. */
 import { create } from "zustand"
 
-export type SettingsSection = "map" | "weather" | "alerts" | "keyboard"
+export type SettingsSection = "map" | "weather" | "alerts" | "voice" | "keyboard"
 
 export const useSettings = create<{ open: boolean; section: SettingsSection }>(() => ({ open: false, section: "map" }))
 
