@@ -215,7 +215,8 @@ def test_budgets():
     limits.enter()
 
 
-def test_which_provider():
+def test_which_provider(monkeypatch):
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)  # other tests load .env, which may have one
     assert voice_provider({}) == "off"
     assert voice_provider({"ELEVENLABS_API_KEY": "k"}) == "elevenlabs"
     assert voice_provider({"ELEVENLABS_API_KEY": "k", "CHATBOT_VOICE": "fake"}) == "fake"
