@@ -9,6 +9,9 @@ Running the collector inside the `chatbot` container avoids cross-process DuckDB
 
 Files: [`compose.yaml`](../compose.yaml), [`chatbot.Dockerfile`](chatbot.Dockerfile) (multi-stage Node + Python), [`Caddyfile`](Caddyfile), [`setup-server.sh`](setup-server.sh), [`backup.sh`](backup.sh), and [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
 
+> [!TIP]
+> **Hosting on a personal Windows PC (WSL2) instead of a cloud VM?** Use [`compose.tunnel.yaml`](../compose.tunnel.yaml), [`.env.tunnel.example`](../.env.tunnel.example), and [`setup-wsl.sh`](setup-wsl.sh) with a Named Cloudflare Tunnel — see [`wsl-cloudflare.md`](wsl-cloudflare.md).
+
 ---
 
 ## 1. Provision the VM (Oracle Cloud Always Free, ARM64)
