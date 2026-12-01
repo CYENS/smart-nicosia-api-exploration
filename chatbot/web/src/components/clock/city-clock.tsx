@@ -1,26 +1,31 @@
 /* The city clock: one time control for the whole twin. Folded into the now line by default; shown,
    it runs across the top of the open map. Live by default; drag the track (or use the arrow
-   keys) back to any moment the twin's memory holds.
+   keys) back to any moment the twin's memory holds, or go to a day: years back where the memory
+   holds the weather (the devices read as unknown there).
    A replay from the chat is a range on it with play, pause and speed. Compare holds a second
    moment and splits the map with a swipe. */
 import {
-  ChevronUpIcon, ColumnsIcon, EllipsisIcon, FilmIcon, HistoryIcon, PauseIcon, PlayIcon, RadioIcon,
-  XIcon,
+  CalendarIcon, ChevronUpIcon, ColumnsIcon, EllipsisIcon, FilmIcon, HistoryIcon, PauseIcon, PlayIcon,
+  RadioIcon, XIcon,
 } from "lucide-react"
+import { useState, type FormEvent } from "react"
 
 import { ClockTrack } from "@/components/clock/track"
 import { CLOCK_ID } from "@/components/shell/now-line"
 import { Button } from "@/components/ui/button"
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
+import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
-  SPANS, ago, clearRange, compareAt, compareName, cycleSpeed, fmtMoment, focusClock, goLive, setCompare, setExpanded,
-  setSpan, togglePlay, useClock, type Compare, type Span,
+  SPANS, ago, clearRange, compareAt, compareName, cycleSpeed, devicesFrom, earliest, fmtMoment, focusClock, fromWall,
+  goLive, setAt, setCompare, setExpanded, setSpan, toWall, togglePlay, useClock, type Compare, type Span,
 } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { CLOCK_H } from "@/lib/layout"
@@ -37,9 +42,11 @@ function nothingRecorded(strip: ReturnType<typeof useClock.getState>["strip"]) {
 function MomentLabel() {
   const at = useClock((s) => s.at)
   const now = useClock((s) => s.now)
+  const forecast = useClock((s) => !!s.range?.geometry && s.range.end > s.now)
   const loading = useClock((s) => s.loading)
   const strip = useClock((s) => s.strip)
   const empty = at !== null && !loading && nothingRecorded(strip)
+  const weatherOnly = empty && !!strip?.weather // years back, the memory may hold only the weather
   return (
     <div className="flex min-w-0 flex-col justify-center gap-0.5 leading-none">
       {at === null ? (
@@ -48,9 +55,9 @@ function MomentLabel() {
           Live
         </span>
       ) : (
-        <span className={cn("flex items-center gap-1 truncate text-[12px]", empty ? "text-signal" : "text-muted-foreground")}>
+        <span className={cn("flex items-center gap-1 truncate text-[12px]", empty && !weatherOnly ? "text-signal" : "text-muted-foreground")}>
           <HistoryIcon className="size-3.5 shrink-0" aria-hidden="true" />
-          {empty ? "No record of this moment" : loading ? "Reading the twin's memory" : ago(at, now)}
+          {forecast ? "Forecast" : weatherOnly ? "Only the weather is held" : empty ? "No record of this moment" : loading ? "Reading the twin's memory" : ago(at, now)}
         </span>
       )}
       <span className={cn("truncate font-readout text-[17px] font-semibold", at !== null && "text-sodium")}>
@@ -154,22 +161,87 @@ function CompareMenu() {
   )
 }
 
+const dayLabel = (t: number) =>
+  new Date(t).toLocaleDateString("en-GB", { timeZone: "Asia/Nicosia", day: "numeric", month: "short", year: "numeric" })
+
+// Go to a day, at the same time of day as the clock shows: back to the oldest weather the memory
+// holds, which can be years before the devices' 62 days.
+function GoToDay() {
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState("")
+  const now = useClock((s) => s.now)
+  const floor = useClock((s) => earliest(s))
+  const devices = useClock((s) => devicesFrom(s))
+  const geometry = useClock((s) => !!s.range?.geometry)
+  if (geometry) return null
+  const min = toWall(floor).slice(0, 10)
+  const max = toWall(now).slice(0, 10)
+  const bad = !value ? "Choose a day." : value < min ? `The clock goes back to ${dayLabel(floor)}.` : value > max ? "That day hasn't come yet." : null
+
+  function go(e: FormEvent) {
+    e.preventDefault()
+    if (bad) return
+    const s = useClock.getState()
+    setAt(fromWall(`${value}T${toWall(s.at ?? s.now).slice(11)}`))
+    setOpen(false)
+    if (!s.expanded) setExpanded(true)
+    focusClock("track")
+  }
+
+  return (
+    <Popover open={open} onOpenChange={(o) => {
+      setOpen(o)
+      if (o) { const s = useClock.getState(); setValue(toWall(s.at ?? s.now).slice(0, 10)) }
+    }}>
+      <Tooltip>
+        <TooltipTrigger render={<PopoverTrigger render={<Button variant="ghost" size="sm" aria-label="Go to a day" className="h-7 gap-1.5 px-2 data-popup-open:bg-accent" />} />}>
+          <CalendarIcon data-icon="inline-start" />
+          <span className="hidden @[720px]:inline">Day</span>
+        </TooltipTrigger>
+        <TooltipContent>Go to a day</TooltipContent>
+      </Tooltip>
+      <PopoverContent align="end" className="w-72">
+        <form onSubmit={go} className="flex flex-col gap-3">
+          <PopoverHeader>
+            <PopoverTitle>Go to a day</PopoverTitle>
+            <PopoverDescription>
+              Back to {dayLabel(floor)}.{floor < devices ? ` Before ${dayLabel(devices)} only the weather is held.` : ""}
+            </PopoverDescription>
+          </PopoverHeader>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="clock-day">Day</Label>
+            <Input id="clock-day" type="date" min={min} max={max} value={value} aria-invalid={!!value && !!bad}
+              aria-describedby={value && bad ? "clock-day-error" : undefined} onChange={(e) => setValue(e.target.value)} />
+            {value && bad && <p id="clock-day-error" className="text-xs text-signal">{bad}</p>}
+          </div>
+          <Button type="submit" size="sm" disabled={!!bad}>Go</Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 // On a narrow clock: the span and the speed, in a menu.
 function MoreMenu() {
   const span = useClock((s) => s.span)
   const speed = useClock((s) => s.speed)
+  const geometry = useClock((s) => s.range?.geometry)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More clock settings" className="@[640px]:hidden" />}>
         <EllipsisIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuGroup>
+        {geometry ? (
+          <DropdownMenuItem onClick={() => { clearRange(); goLive(); focusClock("play") }}>
+            Close playback range
+          </DropdownMenuItem>
+        ) : <DropdownMenuGroup>
           <DropdownMenuLabel>The track shows</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={span} onValueChange={(v) => setSpan(v as Span)}>
             {SPANS.map((s) => <DropdownMenuRadioItem closeOnClick key={s.id} value={s.id}>{s.label === "6 h" ? "6 hours" : `A ${s.label.toLowerCase()}`}</DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+        </DropdownMenuGroup>}
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>Playback speed</DropdownMenuLabel>
@@ -276,7 +348,8 @@ export function CityClock() {
                 <TooltipContent>Playback speed</TooltipContent>
               </Tooltip>
             )}
-            <SpanToggle className="hidden @[640px]:flex" />
+            {!range?.geometry && <SpanToggle className="hidden @[640px]:flex" />}
+            <GoToDay />
             <CompareMenu />
             {/* On a desktop the now line keeps its Live button beside it; a phone's console stands in for the now line. */}
             {!g.desktop && <LiveButton />}

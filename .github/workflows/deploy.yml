@@ -1,0 +1,173 @@
+name: Build and Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Optional existing tag to deploy or roll back to (leave empty to build from HEAD)
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}-chatbot
+
+jobs:
+  test:
+    name: Tests and page checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: chatbot/web/package-lock.json
+      - working-directory: chatbot/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+
+  build:
+    name: Build and push Docker image
+    needs: test
+    if: github.event_name != 'workflow_dispatch' || inputs.image_tag == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image tag
+        id: meta
+        run: |
+          short_sha="${GITHUB_SHA::12}"
+          echo "tag=sha-${short_sha}" >> "$GITHUB_OUTPUT"
+          repo_lower=$(printf '%s' "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${repo_lower}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/chatbot.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            CHATBOT_COMMIT=${{ github.sha }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to VM
+    needs: [test, build]
+    if: always() && needs.test.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deployment secrets
+        id: check
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "Deployment secrets (DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY) are not configured; skipping SSH deploy."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          repo_lower=$(printf '%s' "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          tag="${{ inputs.image_tag }}"
+          if [ -z "$tag" ]; then
+            tag="${{ needs.build.outputs.image_tag }}"
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "image=${repo_lower}:${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure SSH and deploy with healthcheck rollback
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          TARGET_IMAGE: ${{ steps.check.outputs.image }}
+          GHCR_USER: ${{ secrets.GHCR_USERNAME || github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          port="${DEPLOY_PORT:-22}"
+          ssh-keyscan -p "$port" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/deploy_key -p "$port" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "TARGET_IMAGE='$TARGET_IMAGE' DEPLOY_DIR='${DEPLOY_DIR:-~/smart-nicosia}' GHCR_USER='$GHCR_USER' GHCR_TOKEN='$GHCR_TOKEN' bash -s" <<'EOF'
+          set -euo pipefail
+          eval cd "$DEPLOY_DIR"
+
+          if [ -n "${GHCR_TOKEN:-}" ]; then
+            printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
+          fi
+
+          git fetch origin main
+          git pull --ff-only origin main
+
+          prev_image=""
+          if [ -f .deploy-current ]; then
+            prev_image=$(cat .deploy-current)
+          fi
+
+          export CHATBOT_IMAGE="$TARGET_IMAGE"
+          docker compose pull chatbot
+          docker compose up -d --remove-orphans
+
+          healthy=0
+          for _ in $(seq 1 15); do
+            if docker compose exec -T chatbot /app/.venv/bin/python -c \
+              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)" >/dev/null 2>&1; then
+              healthy=1
+              break
+            fi
+            sleep 3
+          done
+
+          if [ "$healthy" = "1" ]; then
+            printf '%s\n' "$TARGET_IMAGE" > .deploy-current
+            docker image prune -f >/dev/null 2>&1 || true
+            echo "Deployed $TARGET_IMAGE cleanly."
+            exit 0
+          fi
+
+          echo "Healthcheck failed for $TARGET_IMAGE"
+          if [ -n "$prev_image" ] && [ "$prev_image" != "$TARGET_IMAGE" ]; then
+            echo "Rolling back to $prev_image"
+            export CHATBOT_IMAGE="$prev_image"
+            docker compose up -d --remove-orphans
+          fi
+          exit 1
+          EOF

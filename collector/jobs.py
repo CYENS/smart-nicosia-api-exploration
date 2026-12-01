@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import duckdb
 
-from collector import db, interpret, parse
+from collector import db, interpret, parse, weather
 from collector.config import Config
 from collector.http import ApiError, Client
 
@@ -140,6 +140,10 @@ class Job:
     def cost_note(self, counts: dict[str, int], cfg: Config) -> str:
         """Why a run costs `requests_per_run`, in a sentence (override it beside that method)."""
         return "One request a run."
+
+    def call_url(self, endpoint: str, cfg: Config) -> str:
+        """The address an endpoint in `calls` is fetched from, for "How it's collected"."""
+        return f"{cfg.base_url}/{endpoint}" if self.nokia else cfg.nap_url
 
 
 # -- inventory ---------------------------------------------------------------------------------
@@ -874,6 +878,66 @@ class CamerasMapJob(Job):
         return "Two requests: the camera feeds, and the kinds of things they count."
 
 
+# -- the weather -------------------------------------------------------------------------------
+
+
+class WeatherJob(Job):
+    """The modelled weather of the hours just gone over central Nicosia (collector/weather.py):
+    one request to Open-Meteo's forecast API, whose past hours are each model run's first hours,
+    and one to its air quality API for Saharan dust and its haze. A run reads from the day before
+    the newest hour kept (after a gap, at most `weather_catchup_days` back) up to now, and writes
+    the hours again, so the model's later word on an hour wins. Not the city's API: it costs the
+    request budget nothing."""
+
+    name = "weather"
+    nokia = False
+    calls = ("forecast", "air-quality")
+    writes = ("weather_hours",)
+    settings = ("open_meteo_url", "open_meteo_air_url", "weather_catchup_days")
+
+    def prepare(self, con, ctx):
+        try:
+            newest = con.execute(
+                "SELECT max(ts) FROM weather_hours WHERE source = 'forecast'").fetchone()[0]
+        except duckdb.CatalogException:
+            newest = None
+        return newest
+
+    def fetch(self, client, newest, ctx):
+        cfg = ctx.cfg
+        today = ctx.now.astimezone(ZoneInfo("UTC")).date()
+        floor = today - timedelta(days=max(1, cfg.weather_catchup_days))
+        first = max(floor, newest.astimezone(ZoneInfo("UTC")).date() - timedelta(days=1)
+                    ) if newest else today - timedelta(days=1)
+        out: dict[str, Any] = {"first": first, "last": today}
+        out["weather"] = weather.fetch_weather(client, cfg, "forecast", first, today)
+        try:
+            out["air"] = weather.fetch_air(client, cfg, first, today)
+        except ApiError as e:  # the weather stands without the dust
+            return Fetched(out, [e])
+        return Fetched(out)
+
+    def store(self, con, fetched, ctx):
+        d = fetched.data
+        until = ctx.now_ms
+        rows = weather.parse(d["weather"], weather.HOURLY, until, need="temperature_2m")
+        hours = weather.store_hours(con, rows, "forecast", ctx.now)
+        air = weather.store_air(con, weather.parse(d["air"], weather.AIR_HOURLY, until),
+                                ctx.now) if d.get("air") else 0
+        return Stored(hours + air, f"{d['first']}..{d['last']} (UTC): {hours} hours of weather, "
+                                   f"{air} of dust")
+
+    def requests_per_run(self, counts, cfg):
+        return 2.0
+
+    def cost_note(self, counts, cfg):
+        return ("Two requests to Open-Meteo, never the city's platform: the weather model and the "
+                "air model.")
+
+    def call_url(self, endpoint, cfg):
+        return cfg.open_meteo_air_url if endpoint == "air-quality" else cfg.open_meteo_url
+
+
 # -- registry ----------------------------------------------------------------------------------
 
 
@@ -896,6 +960,7 @@ def build_jobs() -> dict[str, Job]:
         TrafficHourlyJob(),
         TrafficLinesJob(),
         SpeedJob(),
+        WeatherJob(),
     ]
     return {j.name: j for j in jobs}
 

@@ -19,6 +19,7 @@ from chatbot.overture import OV_ID
 from chatbot.routing import Router
 from chatbot.settings import TIMEZONE, Settings
 from chatbot.store import SessionStore
+from chatbot.tool_error import ToolError as ToolError
 
 if TYPE_CHECKING:
     from chatbot.entities import Entities
@@ -28,18 +29,16 @@ if TYPE_CHECKING:
     from chatbot.mobility import Mobility
     from chatbot.moments import Moments
     from chatbot.scenarios.lab import Lab
-    from chatbot.streets import Streets
+    from chatbot.sky.iss import ISSTracker
     from chatbot.sky.service import SkyService
+    from chatbot.streets import Streets
     from chatbot.terrain import Terrain
     from chatbot.tonight.service import Tonight
     from chatbot.watch import Watcher
+    from chatbot.weather_memory import WeatherMemory
     from chatbot.webplaces import WebPlaces
 
 TZ = ZoneInfo(TIMEZONE)
-
-
-class ToolError(Exception):
-    """A problem the model can fix (bad name, nothing found). Sent back with is_error."""
 
 
 class LocationNotShared(ToolError):
@@ -85,7 +84,10 @@ class ToolContext:
     streets: Streets | None = None  # the street rules: limits, zones, crossings (chatbot/streets)
     tonight: Tonight | None = None  # duty pharmacies, city events, open-now places (chatbot/tonight)
     sky: SkyService | None = None  # aircraft, ISS passes, CyNAP ITS sites, bus archive (chatbot/sky)
+    iss: ISSTracker | None = None
     fabric: Fabric | None = None  # heat, Kontur population, 15-min access & gradients (chatbot/fabric)
+    # The weather the memory holds, hour by hour (chatbot/weather_memory.py).
+    weather_memory: WeatherMemory | None = None
 
 
 # -- schema helpers -----------------------------------------------------------------------------

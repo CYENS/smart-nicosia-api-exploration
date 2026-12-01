@@ -23,11 +23,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useClock } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { closeLayers, layersHandedOff, layersOpener, setLayersGroup, useLayersSheet } from "@/lib/layers-sheet"
-import { GAP, PHONE_GAP, STRIP_H, useLayout } from "@/lib/layout"
+import { PHONE_GAP, useLayout } from "@/lib/layout"
 import type { Basemap } from "@/lib/map/basemap"
 import { skyAt } from "@/lib/map/sky"
 import {
-  RAMP, REGISTERS_REF, flyRoute, fmt, forgetMyLocation, locateMe, nicosiaTime, removeLayer, setBasemapMode,
+  RAMP, REGISTERS_REF, fitAnswerLayer, flyRoute, fmt, forgetMyLocation, locateMe, nicosiaTime, removeLayer, setBasemapMode,
   stopFlight, useMapUi, type LayerSummary,
 } from "@/lib/map/engine"
 import { cap } from "@/lib/readouts"
@@ -288,6 +288,18 @@ function OnTheMap() {
               </div>
               {Own ? <Own layer={l} /> : <Keys layer={l} />}
               <FromSources ids={l.sources} />
+              {l.geometryDetails && (
+                <>
+                  <div className="space-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    <p><span className="font-medium text-foreground">Source</span> {l.geometryDetails.source}</p>
+                    <p><span className="font-medium text-foreground">Precision</span> {l.geometryDetails.precision}</p>
+                  </div>
+                  <Button variant="outline" size="sm" className="self-start"
+                    aria-label={`Fit ${l.title} on the map`} onClick={() => fitAnswerLayer(l.ref)}>
+                    Fit on map
+                  </Button>
+                </>
+              )}
               {l.style === "route" && (
                 <Button variant="outline" size="sm" className="self-start" aria-pressed={flying === l.ref} onClick={() => (flying === l.ref ? stopFlight() : flyRoute(l.ref))}>
                   {flying === l.ref ? <SquareIcon data-icon="inline-start" /> : <NavigationIcon data-icon="inline-start" />}
@@ -334,7 +346,7 @@ export function LayersSheet() {
   const open = useLayout((s) => s.layersOpen)
   const g = useGeometry()
   const style = g.desktop
-    ? { top: STRIP_H + GAP, right: GAP, bottom: GAP + g.layersBottom, width: g.sideW, height: "auto", maxWidth: "none" }
+    ? { top: g.sidePanelTop, right: g.sidePanelRight, bottom: g.sidePanelBottom, width: g.sideW, height: "auto", maxWidth: "none" }
     : { left: PHONE_GAP, right: PHONE_GAP, bottom: PHONE_GAP, maxHeight: "62%", width: "auto" }
   return (
     <Sheet

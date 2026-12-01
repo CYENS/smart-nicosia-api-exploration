@@ -6,16 +6,21 @@
 import { create } from "zustand"
 
 import { ACTIONS, knownActions } from "@/lib/actions"
+import { readImageFile, selectImageFiles, type ChatImage } from "@/lib/chat-images"
 import type { ChartPayload } from "@/lib/charts"
 import { applyClockCommand, clockContext } from "@/lib/clock"
-import type { EntityRef } from "@/lib/entities"
-import { closeInspector, inspectId, inspectingRef } from "@/lib/inspector"
+import type { ChatSubject } from "@/lib/entities"
+import { closeInspector, inspectId, inspectingRef, useInspector } from "@/lib/inspector"
 import { useLayout } from "@/lib/layout"
-import { applyMapUi, mapContext, removeLayer, resetForNewChat } from "@/lib/map/engine"
+import { applyMapUi, mapContext, removeLayer, resetForNewChat, useMapUi } from "@/lib/map/engine"
+import { enabledSystemLayers } from "@/lib/registries/layers"
+import { activeTopic } from "@/lib/registries/topics"
 import { turnCard } from "@/lib/registries/turn-cards"
+import { useWorkspace } from "@/lib/registries/workspaces"
 import { openScenarioRun } from "@/lib/scenarios/open"
 import { applyViewCommand, viewContext } from "@/lib/view"
 import type { VisualPayload } from "@/lib/visual"
+import { useWeatherMap } from "@/lib/weather/map"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,10 +60,12 @@ export const TOOL_LABELS: Record<string, string> = {
   get_grid: "Reading the island's grid",
   get_hazards: "Reading the earthquake, warning and fire danger feeds",
   whats_on_tonight: "Checking what's on tonight",
-  get_sky: "Scanning the sky and ISS orbit", get_its_infrastructure: "Reading PWD traffic detectors and CCTV",
+  get_sky: "Reading flights over Cyprus and the ISS orbit", get_its_infrastructure: "Reading PWD traffic detectors and CCTV",
   heat_exposure: "Reading summer ground heat and exposure",
   accessibility_15min: "Measuring 15-minute and step-free access",
   population_reach: "Counting modelled 2022 residents",
+  draw_geometry: "Preparing map geometry", fetch_geodata: "Importing map geometry",
+  geodesic_buffer: "Computing the distance boundary",
 }
 
 export function toolLabel(name: string) {
@@ -81,7 +88,8 @@ export type Part =
 export type Turn = {
   id: string
   question: string
-  subject?: EntityRef // the thing the question was asked about (a chip in the composer)
+  images?: readonly ChatImage[]
+  subjects: readonly ChatSubject[]
   parts: Part[]
   status: "running" | "done" | "stopped"
   startedAt: number
@@ -121,17 +129,29 @@ type StageState = {
 
 export const useStage = create<StageState>(() => ({ items: [], focusId: null, open: false, expanded: false }))
 
+const isPhone = () => typeof window !== "undefined" && window.innerWidth < 768
+
 export function focusStage(id: string) {
   useStage.setState({ focusId: id, open: true })
+  if (isPhone()) useLayout.setState({ chatOpen: false })
 }
 
 export function setStageOpen(open: boolean) {
   useStage.setState(open ? { open } : { open, expanded: false })
+  if (open && isPhone()) useLayout.setState({ chatOpen: false })
 }
 
 export function toggleStageExpanded() {
   useStage.setState((s) => ({ expanded: !s.expanded, open: true }))
+  if (isPhone()) useLayout.setState({ chatOpen: false })
 }
+
+// On phones, Stage and Conversation share the lower screen as mutually exclusive sheets.
+useLayout.subscribe((s, prev) => {
+  if (s.chatOpen && !prev.chatOpen && isPhone() && useStage.getState().open) {
+    useStage.setState({ open: false, expanded: false })
+  }
+})
 
 let seq = 0
 const nextId = (p: string) => `${p}${++seq}`
@@ -203,6 +223,7 @@ function handleEvent(turnId: string, ev: any) {
             : { visual: ev as VisualPayload }),
         }
         useStage.setState((s) => ({ items: [...s.items, item], focusId: item.id, open: true }))
+        if (isPhone()) useLayout.setState({ chatOpen: false })
         updateTurn(turnId, (t) => ({ ...t, parts: [...t.parts, { kind: "stage", stageId: item.id, title: item.title, visual: item.kind }] }))
       } else if (ev.action === "clock") {
         applyClockCommand(ev)
@@ -266,29 +287,54 @@ function clearTurn(turn: Turn) {
   })
 }
 
-export async function send(text: string, opts: { subject?: EntityRef | null; replace?: Turn } = {}) {
+export async function send(text: string, opts: { subjects?: readonly ChatSubject[]; replace?: Turn; images?: readonly ChatImage[] } = {}) {
   const { busy } = useChat.getState()
-  if (busy || !text.trim()) return
   const { replace } = opts
+  const images = opts.images ?? replace?.images ?? []
+  if (busy || (!text.trim() && !images.length)) return
   if (replace) clearTurn(replace)
   const { conversationId } = useChat.getState()
-  const subject = opts.subject ?? undefined
+  const subjects = opts.subjects ?? replace?.subjects ?? []
   const turn: Turn = {
-    id: replace?.id ?? nextId("t"), question: text.trim(), subject, parts: [], status: "running",
+    id: replace?.id ?? nextId("t"), question: text.trim(), images, subjects, parts: [], status: "running",
     startedAt: performance.now(), usage: { input: 0, output: 0, cacheRead: 0 }, layers: [],
   }
   const controller = new AbortController()
   running = { turnId: turn.id, controller }
   useChat.setState((s) => ({ busy: true, turns: [...s.turns.filter((t) => t.id !== replace?.id), turn] }))
   try {
-    const context = { ...mapContext(), clock: clockContext(), inspecting: inspectingRef(), subject: subject ?? null, viewing: viewContext() }
+    const { active, list } = useWorkspace.getState()
+    const { basemap, basemapMode } = useMapUi.getState()
+    const { open, local } = useInspector.getState()
+    const context = {
+      ...mapContext(),
+      app_view: {
+        workspace: list.find((workspace) => workspace.id === active)?.label,
+        topic: activeTopic()?.label, basemap, basemap_mode: basemapMode, weather_on: useWeatherMap.getState().on,
+      },
+      enabled_system_layers: enabledSystemLayers(),
+      clock: clockContext(),
+      inspecting: inspectingRef(),
+      inspecting_map_item: open && local ? { name: local.title, kind: local.kind, at: local.center, layer: local.layerRef } : null,
+      subjects,
+      viewing: viewContext(),
+    }
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: turn.question, conversation_id: conversationId, context, replace_turn: replace?.index ?? null }),
+      body: JSON.stringify({
+        message: turn.question, conversation_id: conversationId, context, replace_turn: replace?.index ?? null,
+        ...(images.length ? { images: images.map((image) => ({ media_type: image.mediaType, data: image.data })) } : {}),
+      }),
       signal: controller.signal,
     })
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+    if (!res.ok || !res.body) {
+      const body = await res.json().catch(() => null)
+      const detail = typeof body?.detail === "string" ? body.detail
+        : Array.isArray(body?.detail) ? body.detail[0]?.msg : undefined
+      note(turn.id, detail || (res.status === 413 ? "This message is too large. Attach up to 5 MiB of images in total." : `HTTP ${res.status}`), true)
+      return
+    }
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
     let buf = ""
@@ -328,7 +374,7 @@ export function stop() {
 
 // Ask the latest question again, in place of its answer.
 export function retry(turn: Turn) {
-  return send(turn.question, { subject: turn.subject, replace: turn })
+  return send(turn.question, { replace: turn })
 }
 
 // An action chip. When it gave the turn what it was missing (the location), the turn's question
@@ -359,8 +405,8 @@ export async function runAction(turnId: string, key: string, opts: { opener?: HT
 }
 
 // Ask a changed question in place of the latest one.
-export function edit(turn: Turn, text: string) {
-  return send(text, { subject: turn.subject, replace: turn })
+export function edit(turn: Turn, text: string, subjects = turn.subjects) {
+  return send(text, { subjects, replace: turn })
 }
 
 // The answer as markdown, for Copy: the text the user read, without the trace or the tags.
@@ -374,23 +420,76 @@ export function newChat() {
   if (conversationId) fetch(`/api/reset/${conversationId}`, { method: "POST" })
   useChat.setState({ conversationId: null, turns: [] })
   useStage.setState({ items: [], focusId: null, open: false, expanded: false })
-  useComposer.setState({ subject: null })
+  clearComposerDraft()
   closeInspector()
   resetForNewChat()
 }
 
-// The composer's chip: the thing the next question is about ("Ask about this" in the inspector).
-type ComposerState = { subject: EntityRef | null; focusAt: number }
-export const useComposer = create<ComposerState>(() => ({ subject: null, focusAt: 0 }))
+export const MAX_CHAT_SUBJECTS = 20
+
+export function subjectKey(ref: ChatSubject) {
+  return ref.id ?? ("at" in ref ? JSON.stringify([ref.layer, ref.name, ...ref.at.map((n) => n.toFixed(5))]) : "")
+}
+
+// Items added to the next question from the map or inspector.
+type ComposerState = {
+  subjects: ChatSubject[]
+  focusAt: number
+  text: string
+  images: ChatImage[]
+  readingImages: boolean
+  imageError: string
+}
+export const useComposer = create<ComposerState>(() => ({
+  subjects: [], focusAt: 0, text: "", images: [], readingImages: false, imageError: "",
+}))
+let imageReadId = 0
+
+export function clearComposerDraft() {
+  imageReadId++
+  useComposer.setState({ subjects: [], text: "", images: [], readingImages: false, imageError: "" })
+}
+
+export async function attachImages(files: File[]) {
+  const { images, readingImages } = useComposer.getState()
+  if (!files.length || readingImages || useChat.getState().busy) return
+  const { selected, error } = selectImageFiles(files, images)
+  useComposer.setState({ imageError: error, readingImages: selected.length > 0 })
+  if (!selected.length) return
+  const readId = ++imageReadId
+  const results = await Promise.allSettled(selected.map((file) => readImageFile(file, nextId("image"))))
+  if (readId !== imageReadId) return
+  const attachments = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])
+  useComposer.setState((s) => ({
+    images: [...s.images, ...attachments],
+    readingImages: false,
+    imageError: error || (attachments.length < selected.length ? "An image could not be read. Try attaching it again." : ""),
+  }))
+}
+
+export function removeImage(id: string) {
+  useComposer.setState((s) => ({ images: s.images.filter((image) => image.id !== id), imageError: "" }))
+}
 
 // Put the keyboard in the composer (after a turn the keyboard was in went away).
 export function focusComposer() {
   useComposer.setState({ focusAt: Date.now() })
 }
 
-export function askAbout(ref: EntityRef) {
-  useComposer.setState({ subject: ref, focusAt: Date.now() })
-  useLayout.setState({ chatOpen: true })
-  // A phone has room for one sheet: the conversation takes over from the inspector.
-  if (!window.matchMedia("(min-width: 768px)").matches) closeInspector()
+export function removeSubject(key: string) {
+  useComposer.setState((s) => ({ subjects: s.subjects.filter((subject) => subjectKey(subject) !== key) }))
+}
+
+export function askAbout(ref: ChatSubject) {
+  const key = subjectKey(ref)
+  useComposer.setState((s) => {
+    if (s.subjects.some((subject) => subjectKey(subject) === key)) {
+      return { subjects: s.subjects.map((subject) => subjectKey(subject) === key ? { ...subject, ...ref } : subject) }
+    }
+    return s.subjects.length < MAX_CHAT_SUBJECTS ? { subjects: [...s.subjects, ref] } : s
+  })
+  const desktop = window.matchMedia("(min-width: 768px)").matches
+  useLayout.setState(desktop ? { chatOpen: true } : { chatOpen: true, layersOpen: false })
+  if (!desktop) closeInspector({ returnFocus: false })
+  focusComposer()
 }

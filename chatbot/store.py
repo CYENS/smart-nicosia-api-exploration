@@ -52,7 +52,8 @@ class SessionStore:
                   title: str, legend: dict[str, str] | None = None,
                   value_fields: list[str] | None = None, frames: dict | None = None,
                   count: int | None = None, street: dict | None = None,
-                  sources: list[str] | None = None) -> str:
+                  sources: list[str] | None = None, geometry_details: dict | None = None,
+                  playback: dict | None = None) -> str:
         """`frames` makes a time-lapse layer: per-frame states and values for each feature
         (and, optionally, `totals` per value field for the layer as a whole).
         `count` is what the legend counts, when that isn't one per feature (a building layer
@@ -62,7 +63,7 @@ class SessionStore:
         `sources` names where the data comes from (chatbot/sources.py); by default the sources
         of the tool that made the layer."""
         ref = self._ref("L", hint)
-        self.layers[ref] = {
+        layer = {
             "type": "FeatureCollection",
             "features": features,
             "meta": {"ref": ref, "title": title, "geometry": geometry,
@@ -72,9 +73,15 @@ class SessionStore:
                      "sources": data_sources.known(data_sources.current() if sources is None else sources)},
         }
         if frames:
-            self.layers[ref]["frames"] = frames
+            layer["frames"] = frames
         if street:
-            self.layers[ref]["street"] = street
+            layer["street"] = street
+        if geometry_details is not None:
+            layer["meta"]["geometry_details"] = geometry_details
+            layer["bbox"] = geometry_details["bbox"]
+        if playback is not None:
+            layer["playback"] = playback
+        self.layers[ref] = layer
         return ref
 
     def add_dataset(self, hint: str, rows: list[dict], *, title: str,

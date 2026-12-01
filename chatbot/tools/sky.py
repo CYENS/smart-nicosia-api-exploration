@@ -3,12 +3,14 @@ cameras and urban loop detectors)."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from chatbot.geo import haversine_m
+from chatbot.geodata import save_geometry
 from chatbot.moments import OutOfRange, parse_at
 from chatbot.sky.aircraft import COVERAGE_NOTE
-from chatbot.sky.entities import AC_COLOR, AC_GROUND_COLOR
+from chatbot.sky.entities import AIRPORTS, altitude_color, altitude_legend
+from chatbot.sky.iss import TLE_URL
 from chatbot.sky.its import CCTV_COLOR, DETECTOR_CYCLE_COLOR, DETECTOR_VEH_COLOR
 from chatbot.store import point
 from chatbot.tools.base import NEAR, ToolContext, ToolError, ToolSet, obj, resolve_point
@@ -26,24 +28,77 @@ def _sky(ctx: ToolContext):
 
 
 @tool("get_sky",
-      "What is flying over Nicosia right now (or at a past moment of the city clock, `at`), "
-      "and when the International Space Station (ISS) next passes visibly overhead. Aircraft "
-      "positions come from adsb.lol (40 nautical miles around Nicosia) and are recorded for "
-      "24 hours so the city clock can replay them. Note: community receiver coverage around "
-      "Cyprus is partial, especially at low altitude and on quiet evenings. Returns live or "
-      "recorded aircraft, ISS current position and next visible twilight passes over Nicosia, "
-      "a layer_ref of aircraft (show with style 'points') and a data_ref for tables or charts.",
+      "What is flying over Cyprus right now (or at a past moment of the city clock, `at`), and "
+      "when the International Space Station (ISS) next passes visibly overhead. Live flights "
+      "come from Flightradar24's web feed over the whole island and its approaches, plus every "
+      "flight to or from Larnaca and Paphos wherever it is in the world (`far` true) (callsign, "
+      "flight number, airline, origin and destination airports, type, registration, altitude, "
+      "speed, vertical rate, squawk); when that feed fails, adsb.lol's community receivers take "
+      "over and `aircraft.feed` says which one answered. Positions are recorded for 24 hours so "
+      "the city clock can replay them. Filter to flights arriving at or departing from an "
+      "airport (`airport` as an IATA code: LCA Larnaca, PFO Paphos, ECN Ercan) or to the planes "
+      "nearest a place (`near_place`, e.g. 'the old town'); with a near, the nearest flight's "
+      "full route is read too. Returns the flights, a layer_ref of aircraft (show with style "
+      "'points') and a data_ref for tables or charts.",
       obj({
           "what": {"type": "string", "enum": ["all", "aircraft", "iss"],
                    "description": "What to read: 'all' (default), 'aircraft' only, or 'iss' passes only."},
           "at": {"type": "string",
                  "description": "Past local ISO moment (e.g. 2026-11-27T19:00) for recorded aircraft and ISS."},
+          "airport": {"type": "string", "minLength": 3, "maxLength": 4,
+                      "description": "IATA (or ICAO) airport code: keep only flights to or from it."},
+          "direction": {"type": "string", "enum": ["arriving", "departing", "both"],
+                        "description": "With `airport`: flights landing there, leaving there, or both (default)."},
+          "near_place": NEAR["near_place"],
+          "near_lat": NEAR["near_lat"],
+          "near_lon": NEAR["near_lon"],
+          "within_km": {"type": "number", "minimum": 1, "maximum": 200,
+                        "description": "With a near: only planes within this ground distance (default 25 km)."},
+          "include_ground": {"type": "boolean",
+                             "description": "Keep planes on the ground (default true; false for 'overhead')."},
           "days": {"type": "integer", "minimum": 1, "maximum": 7,
                    "description": "Days ahead to look for visible ISS passes (default 4)."},
+          "ground_track_minutes": {"type": "integer", "minimum": 1, "maximum": 180,
+                                   "description": "Ground track duration from now, in minutes, returned as a geometry layer."},
       }))
 def h_get_sky(ctx: ToolContext, a: dict) -> dict:
-    sky = _sky(ctx)
     what = a.get("what") or "all"
+    minutes = a.get("ground_track_minutes")
+    sky = getattr(ctx, "sky", None)
+    iss_tracker = (sky.iss if sky is not None else None) or getattr(ctx, "iss", None)
+    if minutes is not None:
+        if iss_tracker is None:
+            raise ToolError("The ISS orbit service is unavailable.")
+        if a.get("at"):
+            raise ToolError("ground_track_minutes is a forecast from now. Omit at to draw it.")
+        start = ctx.city.now().replace(microsecond=0)
+        end = start + timedelta(minutes=minutes)
+        try:
+            tle, samples = iss_tracker.ground_track(start, end, timedelta(seconds=60))
+        except (ToolError, WebError, OSError, ValueError) as error:
+            raise ToolError(f"ISS ground track unavailable: {error}. Try again when fresh CelesTrak elements are available.") from None
+        positions = [s["coordinates"] for s in samples]
+        path = {"type": "Feature", "geometry": {"type": "LineString", "coordinates": positions},
+                "properties": {"name": "Predicted ISS ground track", "color": "#38bdf8"}}
+        marker = {"type": "Feature", "geometry": {"type": "Point", "coordinates": positions[0]},
+                  "properties": {"name": "Predicted ISS position", "label": "ISS", "color": "#ffae45"},
+                  "when": {"samples": samples}}
+        source = f"CelesTrak ISS two-line elements, epoch {tle.epoch.isoformat()} ({TLE_URL})"
+        result = save_geometry(ctx, {"type": "FeatureCollection", "features": [path, marker]},
+                               title="ISS ground track", source=source,
+                               precision="SGP4 forecast at one-minute intervals. Position uncertainty grows with element age.",
+                               playback={"start": start.isoformat(), "end": end.isoformat(), "step_seconds": 60})
+        return {**result, "tle_epoch": tle.epoch.isoformat(), "sample_count": len(samples)}
+    if what == "iss" and sky is None and iss_tracker is not None:
+        at = None
+        if a.get("at"):
+            try:
+                at = parse_at(a["at"], ctx.city.now())
+            except OutOfRange as e:
+                raise ToolError(str(e)) from None
+        iss = iss_tracker.summary(at=at, look_ahead_days=int(a.get("days") or 4))
+        return {"iss": iss, "_summary": "ISS position and visible passes"}
+    sky = _sky(ctx)
     at = None
     if a.get("at"):
         try:
@@ -57,47 +112,107 @@ def h_get_sky(ctx: ToolContext, a: dict) -> dict:
 
     if what in ("all", "aircraft"):
         ac_snap = sky.aircraft.at(at) if at is not None else sky.aircraft.snapshot()
-        aircraft = ac_snap["aircraft"]
+        aircraft = list(ac_snap["aircraft"])
+        filters: list[str] = []
+        if a.get("include_ground") is False:
+            aircraft = [x for x in aircraft if not x.get("on_ground")]
+            filters.append("airborne only")
+        code = (a.get("airport") or "").strip().upper()
+        if code:
+            direction = a.get("direction") or "both"
+            if ac_snap.get("feed") == "adsb_lol" and not any(x.get("origin") or x.get("destination") for x in aircraft):
+                res["route_note"] = ("adsb.lol, the feed answering now, carries no routes, so flights "
+                                     "can't be matched to an airport; only Flightradar24 has them.")
+
+            def keep(x: dict) -> bool:
+                o = (x.get("origin") or "").upper()
+                d = (x.get("destination") or "").upper()
+                if direction == "arriving":
+                    return d == code
+                if direction == "departing":
+                    return o == code
+                return code in (o, d)
+            aircraft = [x for x in aircraft if keep(x)]
+            port = AIRPORTS.get(code)
+            if port is not None:
+                for x in aircraft:
+                    x["distance_to_airport_km"] = round(haversine_m(port[0], port[1], x["lat"], x["lon"]) / 1000, 1)
+                aircraft.sort(key=lambda x: (x.get("on_ground") and direction == "arriving",
+                                             x.get("distance_to_airport_km", 0)))
+            filters.append(f"{direction} {code}" if direction != "both" else f"to or from {code}")
+        pt = resolve_point(ctx, a.get("near_place"), a.get("near_lat"), a.get("near_lon"))
+        nearest_route = None
+        if pt is not None:
+            plat, plon, pname = pt
+            within = float(a.get("within_km") or 25)
+            near = []
+            for x in aircraft:
+                dist = haversine_m(plat, plon, x["lat"], x["lon"]) / 1000
+                if dist <= within:
+                    near.append({**x, "distance_from_place_km": round(dist, 1)})
+            near.sort(key=lambda x: (x.get("on_ground"), x["distance_from_place_km"]))
+            aircraft = near
+            filters.append(f"within {within:g} km of {pname}")
+            if aircraft and at is None:
+                det = sky.aircraft.details(aircraft[0])
+                if det:
+                    nearest_route = {
+                        "flight": det.get("flight_number"),
+                        "airline": det.get("airline_name"),
+                        "aircraft": det.get("model"),
+                        "from": (det.get("origin") or {}).get("name"),
+                        "to": (det.get("destination") or {}).get("name"),
+                        "status": det.get("status_text"),
+                    }
         for item in aircraft:
-            color = AC_GROUND_COLOR if item.get("on_ground") else AC_COLOR
-            state = "on_ground" if item.get("on_ground") else "airborne"
             alt_text = "ground" if item.get("on_ground") else (
                 f"{item['altitude_ft']:,} ft" if item.get("altitude_ft") is not None else "?"
             )
             spd_text = f"{round(item['speed_kmh'])} km/h" if item.get("speed_kmh") is not None else "?"
+            route = " to ".join(x for x in (item.get("origin"), item.get("destination")) if x)
+            name = item.get("flight_number") or item["callsign"]
             feats.append(point(item["lon"], item["lat"], {
                 "id": item["id"],
-                "label": item["callsign"],
-                "state": state,
-                "color": color,
+                "label": name,
+                "callsign": item["callsign"],
+                "state": "on_ground" if item.get("on_ground") else "airborne",
+                "color": altitude_color(item.get("altitude_ft"), item.get("on_ground")),
                 "entity_kind": "aircraft",
                 "heading": item.get("track_deg"),
                 "altitude_ft": item.get("altitude_ft"),
                 "speed_kmh": item.get("speed_kmh"),
                 "on_ground": item.get("on_ground"),
-                "popup": f"{item['callsign']} ({item.get('type') or 'Aircraft'})\n{alt_text}, {spd_text}",
+                "family": item.get("family"),
+                "origin": item.get("origin"),
+                "destination": item.get("destination"),
+                "popup": f"{name} ({item.get('type') or 'Aircraft'}){', ' + route if route else ''}\n{alt_text}, {spd_text}",
             }))
-            rows.append({
-                "id": item["id"],
-                "callsign": item["callsign"],
-                "type": item.get("type"),
-                "registration": item.get("registration"),
-                "altitude_ft": item.get("altitude_ft"),
-                "speed_kmh": item.get("speed_kmh"),
-                "heading": item.get("track_deg"),
-                "on_ground": item.get("on_ground"),
-                "distance_km": item.get("distance_km"),
-            })
+            rows.append({k: item.get(k) for k in (
+                "id", "callsign", "flight_number", "airline", "origin", "destination", "type",
+                "registration", "altitude_ft", "speed_kmh", "vertical_rate_fpm", "heading",
+                "squawk", "on_ground", "far", "distance_km",
+            )} | ({"distance_to_airport_km": item["distance_to_airport_km"]} if "distance_to_airport_km" in item else {})
+              | ({"distance_from_place_km": item["distance_from_place_km"]} if "distance_from_place_km" in item else {}))
+        rows_keys = ("id", "callsign", "flight_number", "airline", "origin", "destination", "type",
+                     "registration", "altitude_ft", "speed_kmh", "vertical_rate_fpm", "track_deg",
+                     "squawk", "on_ground", "far", "distance_km", "distance_to_airport_km",
+                     "distance_from_place_km")
         res["aircraft"] = {
             "status": ac_snap["status"],
+            "feed": ac_snap.get("feed"),
+            "feed_label": ac_snap.get("feed_label"),
             "count": len(aircraft),
             "airborne": sum(1 for x in aircraft if not x.get("on_ground")),
             "on_ground": sum(1 for x in aircraft if x.get("on_ground")),
-            "coverage_note": COVERAGE_NOTE,
-            "items": [{k: x[k] for k in ("id", "callsign", "type", "registration", "altitude_ft",
-                                         "speed_kmh", "track_deg", "on_ground", "distance_km")
-                       if x.get(k) is not None} for x in aircraft[:15]],
+            "coverage_note": ac_snap.get("coverage_note") or COVERAGE_NOTE,
+            "items": [{k: x[k] for k in rows_keys if x.get(k) is not None} for x in aircraft[:15]],
         }
+        if filters:
+            res["aircraft"]["filters"] = filters
+        if nearest_route:
+            res["aircraft"]["nearest_route"] = nearest_route
+        if ac_snap.get("fallback_reason"):
+            res["aircraft"]["fallback_reason"] = ac_snap["fallback_reason"]
         if ac_snap.get("error"):
             res["aircraft"]["note"] = ac_snap["error"]
 
@@ -123,8 +238,8 @@ def h_get_sky(ctx: ToolContext, a: dict) -> dict:
             } for p in iss["upcoming"]]
 
     if feats:
-        title = "Recorded aircraft around Nicosia" if at is not None else "Aircraft around Nicosia"
-        legend = {"airborne": AC_COLOR, "on_ground": AC_GROUND_COLOR}
+        title = "Recorded aircraft over Cyprus" if at is not None else "Aircraft over Cyprus"
+        legend = altitude_legend()
         layer_ref = ctx.store.add_layer(
             "sky_aircraft", feats, geometry="point", title=title, legend=legend,
             value_fields=["altitude_ft", "speed_kmh"],
@@ -135,7 +250,7 @@ def h_get_sky(ctx: ToolContext, a: dict) -> dict:
         res["layer_ref"] = layer_ref
 
     if rows:
-        data_title = "Aircraft around Nicosia" if what != "iss" else "Visible ISS passes over Nicosia"
+        data_title = "Aircraft over Cyprus" if what != "iss" else "Visible ISS passes over Nicosia"
         link = {"key": "id"} if any("id" in r for r in rows) else None
         res["data_ref"] = ctx.store.add_dataset("sky", rows, title=data_title, link=link)
 
@@ -147,7 +262,9 @@ def h_get_sky(ctx: ToolContext, a: dict) -> dict:
             if nxt else "no visible ISS pass soon"
         )
     else:
-        res["_summary"] = f"{ac_n} aircraft" + (f", ISS pass {nxt['start'][11:16]}" if nxt else "")
+        feed = (res.get("aircraft") or {}).get("feed_label")
+        res["_summary"] = f"{ac_n} aircraft" + (f" ({feed})" if feed else "") + (
+            f", ISS pass {nxt['start'][11:16]}" if nxt else "")
     return res
 
 

@@ -103,6 +103,134 @@ export type CollectorJob = JobSettings & {
   next_due: string | null
 }
 
+export type BackfillWhat = "traffic" | "speed" | "events" | "telemetry"
+
+export type BackfillTypeProgress = {
+  type: string
+  label: string
+  done: number
+  total: number
+  oldest: string | null
+}
+
+export type BackfillRequest = {
+  what: BackfillWhat[]
+  types?: string[]
+  since_days?: number
+  since?: string
+  max_requests: number
+  concurrency: 1 | 2
+  reset: boolean
+}
+
+export type BackfillReport = {
+  status: "idle" | "running" | "stopping" | "done" | "stopped" | "error"
+  started_at: string | null
+  finished_at: string | null
+  options: {
+    what: BackfillWhat[]
+    types: string[]
+    since_days: number | null
+    since: string
+    max_requests: number
+    concurrency: 1 | 2
+    reset: boolean
+  } | null
+  step: string | null
+  requests: number
+  max_requests: number
+  rows: Record<string, number>
+  devices_done: number
+  devices_pending: number
+  stopped_by_budget: boolean
+  errors: string[]
+  recent_log: string[]
+  elsewhere_now: boolean
+  last_run: {
+    status: string
+    started: string | null
+    seconds: number | null
+    requests: number | null
+    rows: number | null
+    message: string | null
+  } | null
+  progress: {
+    devices_done: number
+    devices_total: number
+    by_type: BackfillTypeProgress[]
+  }
+  defaults: {
+    since_days: number
+    what: BackfillWhat[]
+    types: string[]
+    max_requests: number
+    min_requests: number
+    max_requests_limit: number
+    concurrency: 1 | 2
+  }
+}
+
+// The weather the memory holds, and its backfill (collector/weather.py, chatbot/collectors.py).
+export type WeatherSource = "forecast" | "history" | "era5"
+
+export type WeatherHeld = {
+  hours: number
+  from: string | null
+  to: string | null
+  missing_hours: number // hours between the first and the last that the memory lacks
+  by_source: Partial<Record<WeatherSource, number>>
+  air_hours: number
+  air_from: string | null
+  air_to: string | null
+  years: { year: number; hours: number; of: number }[]
+  readable: boolean // false: the memory was busy just now, and these are zeros
+}
+
+export type WeatherBackfillRequest = {
+  first: string // YYYY-MM-DD, UTC
+  last?: string
+  air: boolean
+  redo: boolean
+  max_calls: number
+}
+
+export type WeatherBackfill = {
+  status: "idle" | "running" | "stopping" | "done" | "stopped" | "error"
+  started_at: string | null
+  finished_at: string | null
+  options: WeatherBackfillRequest | null
+  months_total: number
+  months_done: number
+  months_held: number
+  hours: number
+  air_hours: number
+  calls: number
+  requests: number
+  reached: string | null // the oldest day filled so far
+  month: string | null // the month being fetched
+  errors: string[]
+  recent_log: string[]
+  stopped_by_cap: boolean
+  stopped_by_limit: boolean
+  elsewhere_now: boolean
+  last_run: { status: string; started: string | null; seconds: number | null; requests: number | null; rows: number | null; message: string | null } | null
+}
+
+export type WeatherReport = {
+  held: WeatherHeld
+  backfill: WeatherBackfill
+  limits: {
+    earliest: string; history_from: string; air_from: string; today: string
+    free_calls_per_day: number; default_max_calls: number; min_calls: number; max_calls_limit: number
+  }
+  sources: Record<WeatherSource, string>
+}
+
+export type WeatherEstimate = {
+  months: number; months_held: number; held_unknown: boolean // the memory was busy: held months weren't counted
+  calls: number; minutes: number; free_calls_per_day: number
+}
+
 export type CollectorsReport = {
   now: string
   collecting: boolean
@@ -130,6 +258,8 @@ export type CollectorsReport = {
   changed_at: string | null
   // configured: the server has an admin password; unlocked: this page sent the right one.
   admin: { configured: boolean; unlocked: boolean }
+  backfill: BackfillReport
+  weather: WeatherReport
 }
 
 // One job in depth: GET /api/admin/collectors/jobs/{name}/how (chatbot/collectors.py, how()).
@@ -272,12 +402,19 @@ export async function lockChanges() {
   await loadCollectors()
 }
 
+// A busy memory answers with no weather held (readable false): keep the last one read instead.
+function keepHeld(next: CollectorsReport): CollectorsReport {
+  const prev = useCollectors.getState().report
+  if (next.weather.held.readable || !prev?.weather.held.readable) return next
+  return { ...next, weather: { ...next.weather, held: { ...prev.weather.held, readable: false } } }
+}
+
 let inflight: Promise<void> | null = null
 
 export function loadCollectors(): Promise<void> {
   if (inflight) return inflight
   inflight = call("")
-    .then((report) => useCollectors.setState({ report, status: "ready", error: null }))
+    .then((report) => useCollectors.setState({ report: keepHeld(report), status: "ready", error: null }))
     .catch((e: Error) => useCollectors.setState((s) => ({ status: s.report ? "ready" : "error", error: e.message })))
     .finally(() => { inflight = null })
   return inflight
@@ -288,7 +425,7 @@ async function change(key: string, path: string, init: RequestInit): Promise<boo
   useCollectors.setState((s) => ({ pending: { ...s.pending, [key]: true } }))
   try {
     const report = await call(path, init)
-    useCollectors.setState({ report, status: "ready", error: null })
+    useCollectors.setState({ report: keepHeld(report), status: "ready", error: null })
     return true
   } catch (e) {
     useCollectors.setState({ error: (e as Error).message })
@@ -324,13 +461,40 @@ export const resetJob = (name: string) =>
 export const runJobNow = (name: string) =>
   change(name, `/jobs/${encodeURIComponent(name)}/run`, { method: "POST" })
 
-// Keeps the report fresh while the page is visible: every 5 s, every 1.5 s while a job runs.
+export const startBackfill = (req: BackfillRequest) =>
+  change("backfill", "/backfill", { method: "POST", body: json(req) })
+
+export const stopBackfill = () =>
+  change("backfill_stop", "/backfill/stop", { method: "POST", body: json({}) })
+
+export const startWeatherBackfill = (req: WeatherBackfillRequest) =>
+  change("weather_backfill", "/weather/backfill", { method: "POST", body: json(req) })
+
+export const stopWeatherBackfill = () =>
+  change("weather_backfill_stop", "/weather/backfill/stop", { method: "POST", body: json({}) })
+
+// What a weather backfill of these days would fetch, against what the memory holds. Reading only.
+export function estimateWeather(req: Pick<WeatherBackfillRequest, "first" | "last" | "air" | "redo">, signal?: AbortSignal) {
+  const q = new URLSearchParams({ first: req.first, air: String(req.air), redo: String(req.redo) })
+  if (req.last) q.set("last", req.last)
+  return request<WeatherEstimate>(`/weather/estimate?${q}`, { signal })
+}
+
+// Keeps the report fresh while the page is visible: every 5 s, every 1.5 s while a job or backfill runs.
 export function startPolling(): () => void {
   let timer: number | undefined
   const tick = async () => {
     if (document.visibilityState === "visible") await loadCollectors()
     const r = useCollectors.getState().report
-    const busy = !!r && (r.running !== null || r.queued.length > 0)
+    const busy = !!r && (
+      r.running !== null ||
+      r.queued.length > 0 ||
+      r.backfill.status === "running" ||
+      r.backfill.status === "stopping" ||
+      r.backfill.elsewhere_now ||
+      r.weather.backfill.status === "running" ||
+      r.weather.backfill.status === "stopping"
+    )
     timer = window.setTimeout(tick, busy ? 1500 : 5000)
   }
   const onVisible = () => { if (document.visibilityState === "visible") void loadCollectors() }

@@ -14,7 +14,7 @@ import {
 } from "@/lib/fabric/map"
 import { loadFabricSummary, useFabric, type AccessMode, type SlopeFilter } from "@/lib/fabric/store"
 import { useMapUi } from "@/lib/map/engine"
-import { registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
 import { cn } from "@/lib/utils"
 
 export const FABRIC_GROUP = "fabric"
@@ -92,7 +92,7 @@ registerSystemLayer({
   group: FABRIC_GROUP,
   order: 0,
   label: "Summer ground heat",
-  useOn: () => useFabric((s) => s.heat.on),
+  ...layerToggle(useFabric, (s) => s.heat.on),
   setOn: setHeatOn,
   Summary: HeatSummary,
   Legend: HeatLegend,
@@ -140,7 +140,7 @@ registerSystemLayer({
   group: FABRIC_GROUP,
   order: 10,
   label: "People",
-  useOn: () => useFabric((s) => s.people.on),
+  ...layerToggle(useFabric, (s) => s.people.on),
   setOn: setPeopleOn,
   Summary: PeopleSummary,
   Legend: PeopleLegend,
@@ -209,7 +209,7 @@ registerSystemLayer({
   group: FABRIC_GROUP,
   order: 20,
   label: "15-minute access",
-  useOn: () => useFabric((s) => s.access.on),
+  ...layerToggle(useFabric, (s) => s.access.on),
   setOn: setAccessOn,
   Summary: AccessSummary,
   Legend: AccessLegend,
@@ -279,7 +279,7 @@ registerSystemLayer({
   group: FABRIC_GROUP,
   order: 30,
   label: "Street slopes",
-  useOn: () => useFabric((s) => s.slopes.on),
+  ...layerToggle(useFabric, (s) => s.slopes.on),
   setOn: setSlopesOn,
   Summary: SlopesSummary,
   Legend: SlopesLegend,

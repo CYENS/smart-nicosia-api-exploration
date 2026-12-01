@@ -364,10 +364,15 @@ def parse_analytics(payload: Mapping) -> list[CameraFeed]:
     feeds = []
     for a in payload.get("analytics") or []:
         stream = a.get("stream") or {}
+        res = stream.get("resolution") or {}
+        w, h = res.get("width"), res.get("height")
+        dim = {"w": int(w), "h": int(h)} if w and h else {}
         lines = (a.get("module") or {}).get("lines") or []
         slim_lines = [
-            {k: line.get(k) for k in ("id", "name", "direction", "count_type", "types",
-                                      "x1", "y1", "x2", "y2")}  # ends: fractions of the picture
+            {**{k: line.get(k) for k in ("id", "name", "direction", "count_type", "types",
+                                         "x1", "y1", "x2", "y2")},  # ends: fractions of the picture
+             **({"color": line["color"]} if line.get("color") else {}),
+             **dim}
             for line in lines
         ]
         feeds.append(

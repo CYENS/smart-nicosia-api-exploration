@@ -213,6 +213,34 @@ CREATE TABLE IF NOT EXISTS backfill_progress (
     updated_at TIMESTAMPTZ,
     PRIMARY KEY (device, keys)
 );
+-- The modelled weather over central Nicosia, hour by hour (collector/weather.py): what the city
+-- clock draws at a past moment. Open-Meteo's values at the hour; rain and snow are the hour's
+-- sums up to it. The air columns are filled separately, from Open-Meteo's air quality API.
+CREATE TABLE IF NOT EXISTS weather_hours (
+    ts TIMESTAMPTZ PRIMARY KEY,
+    temperature_c DOUBLE,
+    humidity_pct DOUBLE,
+    is_day BOOLEAN,
+    cloud_pct DOUBLE,
+    cloud_low_pct DOUBLE,
+    cloud_mid_pct DOUBLE,
+    cloud_high_pct DOUBLE,
+    visibility_m DOUBLE,             -- NULL before April 2021 (ERA5 has none)
+    precipitation_mm DOUBLE,
+    rain_mm DOUBLE,
+    showers_mm DOUBLE,
+    snowfall_cm DOUBLE,
+    wind_kmh DOUBLE,
+    wind_gusts_kmh DOUBLE,
+    wind_from_deg DOUBLE,
+    weather_code INTEGER,
+    source VARCHAR,                  -- forecast | history | era5 (collector/weather.py SOURCES)
+    fetched_at TIMESTAMPTZ,
+    dust_ugm3 DOUBLE,
+    aod DOUBLE,                      -- aerosol optical depth: the haze dust makes
+    air_source VARCHAR,              -- cams, once the air quality API was asked for this hour
+    air_fetched_at TIMESTAMPTZ
+);
 """
 
 LOCK_HINTS = ("lock", "being used by another process", "conflicting lock")

@@ -48,11 +48,38 @@ export type Series = {
   error?: string
 }
 
+export type CountingLine = {
+  analytics_id?: number | null
+  feed?: string | null
+  name: string
+  direction: number
+  direction_label: string
+  types: string[]
+  color?: string | null
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+  w?: number
+  h?: number
+  total?: number
+  dir1?: number
+  dir2?: number
+  vehicles?: number
+  people?: number
+  bike?: number
+}
+
+export type CameraPhoto = { id: string; url: string; caption?: string; uploaded_at?: string }
+
 export type Entity = {
   id: string; kind: EntityKind; kind_label: string; name: string; subtitle: string | null
   geometry: GeoJSON.Geometry | null; center: [number, number] | null; footprints: Footprint[]
   state: EntityState | null; readings: Reading[]; attributes: Attribute[]; relations: Relation[]
   sources: Source[]; as_of: string | null; has_series: boolean
+  counting_lines?: CountingLine[]; counting_lines_day?: string | null
+  location_edit?: { analytics_ids: number[]; source: string; note?: string | null }
+  photos?: CameraPhoto[]
   // Set when the entity is read at a past moment of the city clock.
   moment?: { at: string; label: string; known: boolean; applies: boolean; note?: string }
   pending?: boolean // a placeholder shown while the record loads (see placeholderEntity)
@@ -65,11 +92,16 @@ export type Band = { points: { t: string; mid: number | null; lo: number | null;
 // What a chip, a search result or the composer knows about a thing before it is fetched.
 export type EntityRef = { id: string; kind?: EntityKind | string; name?: string }
 
+// A rendered map item may have a label and position without a record in the twin.
+export type MapItemRef = { id?: string; kind?: string; name: string; at: [number, number]; layer?: string }
+export type ChatSubject = EntityRef | MapItemRef
+
 // Something on the map the twin has no record for (a route, a stop, a reachable area, "you"):
 // the inspector shows what the layer says about it.
 export type LocalThing = {
   title: string; kind: string; color?: string; lines: string[]; center: [number, number]
   geometry?: GeoJSON.Geometry
+  layerRef?: string
 }
 
 type KindMeta = { label: string; icon: LucideIcon; chip: string }
@@ -118,7 +150,7 @@ const ID_KINDS: [RegExp, EntityKind][] = [
   [/^duty-(?:\d{4}-\d{2}-\d{2}-)?[a-z0-9]+$/i, "duty_pharmacy"],
   [/^event-[a-z0-9]+$/i, "city_event"],
   [/^INC-\d{1,7}$/, "incident"],
-  [/^ac-[0-9a-f]{6}$/i, "aircraft"],
+  [/^ac-~?[0-9a-f]{6,12}$/i, "aircraft"],
   [/^cctv-\d{1,6}$/i, "its_cctv"],
   [/^det-\d{1,6}$/i, "its_detector"],
   [/^spot-\d{1,2}\.\d{1,6}-\d{1,2}\.\d{1,6}$/, "spot"],
@@ -200,6 +232,13 @@ async function getJson(url: string, signal?: AbortSignal) {
 export function cachedEntity(id: string, moment?: string | null) {
   const hit = cache.get(`${id.toLowerCase()}@${moment ?? ""}`)
   return hit && Date.now() - hit.at < TTL_MS * (moment ? 10 : 1) ? hit.entity : null
+}
+
+export function evictEntity(id: string) {
+  const prefix = `${id.toLowerCase()}@`
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(prefix)) cache.delete(key)
+  }
 }
 
 export async function fetchEntity(id: string, at?: [number, number] | null, signal?: AbortSignal, moment?: string | null): Promise<Entity> {

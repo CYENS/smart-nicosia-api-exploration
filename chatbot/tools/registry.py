@@ -17,7 +17,7 @@ from collector.http import ApiError
 
 from chatbot import sources
 from chatbot.settings import TIMEZONE
-from chatbot.tools import (buildings, charts, city, clock, entities, environment, fabric, maps,
+from chatbot.tools import (buildings, charts, city, clock, entities, environment, fabric, geodata, maps,
                            memory, mobility, places, routes, scenarios, views, watch)
 from chatbot.tools import streets
 from chatbot.tools import facilities
@@ -47,6 +47,8 @@ DOMAINS += (tonight,)
 DOMAINS += (sky,)
 # Urban fabric (heat exposure, 15-min access, Kontur 2022 population reach), appended at the end.
 DOMAINS += (fabric,)
+# Geodata imports, drawn geometry, and geodesic buffers.
+DOMAINS += (geodata,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]

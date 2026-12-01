@@ -6,7 +6,8 @@ import {
 import { marked } from "marked"
 import { createElement, memo, useEffect, useMemo, useRef, useState } from "react"
 
-import { SubjectChip } from "@/components/chat/composer"
+import { ImagePreviews } from "@/components/chat/attachments"
+import { SubjectChips } from "@/components/chat/composer"
 import { Trace, seconds } from "@/components/chat/trace"
 import { WallsMark } from "@/components/walls-mark"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -18,7 +19,7 @@ import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ACTIONS } from "@/lib/actions"
-import { answerText, edit, focusComposer, focusStage, retry, runAction, send, useStage, type Part, type Turn } from "@/lib/chat"
+import { answerText, edit, focusComposer, focusStage, retry, runAction, send, subjectKey, useStage, type Part, type Turn } from "@/lib/chat"
 import { ID_IN_TEXT, kindMeta, kindOfId } from "@/lib/entities"
 import { inspect } from "@/lib/inspector"
 import { turnCard } from "@/lib/registries/turn-cards"
@@ -317,10 +318,12 @@ function FollowUps({ turnId, actions, items, choices }: { turnId: string; action
 function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(turn.question)
+  const [subjects, setSubjects] = useState(turn.subjects)
   const area = useRef<HTMLTextAreaElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const open = editing && editable
+  const images = turn.images ?? []
 
   useEffect(() => {
     if (open) {
@@ -338,9 +341,9 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
     setEditing(false)
   }
   const submit = () => {
-    if (!draft.trim()) return
+    if (!draft.trim() && !images.length) return
     setEditing(false)
-    void edit(turn, draft)
+    void edit(turn, draft, subjects)
     focusComposer()
   }
 
@@ -349,6 +352,15 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
       <Message align="end">
         <form className="w-full" onSubmit={(e) => { e.preventDefault(); submit() }}>
           <InputGroup className="rounded-xl bg-night/70 dark:bg-night/70">
+            {(subjects.length > 0 || images.length > 0) && (
+              <InputGroupAddon align="block-start" className="min-w-0 flex-col items-start gap-1.5 pt-2.5 pb-0">
+                {subjects.length > 0 && <SubjectChips subjects={subjects} onRemove={(key) => {
+                  setSubjects((items) => items.filter((item) => subjectKey(item) !== key))
+                  area.current?.focus()
+                }} />}
+                {images.length > 0 && <ImagePreviews images={images} />}
+              </InputGroupAddon>
+            )}
             <InputGroupTextarea
               ref={area}
               value={draft}
@@ -366,7 +378,7 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
                 <Kbd>Enter</Kbd> asks, <Kbd>Esc</Kbd> cancels
               </InputGroupText>
               <InputGroupButton variant="ghost" size="sm" className="ml-auto" onClick={cancel}>Cancel</InputGroupButton>
-              <InputGroupButton type="submit" variant="default" size="sm" disabled={!draft.trim()}>Ask</InputGroupButton>
+              <InputGroupButton type="submit" variant="default" size="sm" disabled={!draft.trim() && !images.length}>Ask</InputGroupButton>
             </InputGroupAddon>
           </InputGroup>
         </form>
@@ -377,16 +389,19 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
   return (
     <Message align="end">
       <MessageContent>
-        {turn.subject && <div className="flex justify-end"><SubjectChip subject={turn.subject} /></div>}
-        <Bubble variant="secondary" align="end">
-          <BubbleContent className="text-[14.5px] whitespace-pre-wrap">{turn.question}</BubbleContent>
-        </Bubble>
+        {turn.subjects.length > 0 && <div className="flex justify-end"><SubjectChips subjects={turn.subjects} /></div>}
+        {images.length > 0 && <ImagePreviews images={images} />}
+        {turn.question && (
+          <Bubble variant="secondary" align="end">
+            <BubbleContent className="text-[14.5px] whitespace-pre-wrap">{turn.question}</BubbleContent>
+          </Bubble>
+        )}
         {editable && (
           <MessageFooter className="-mr-1.5 px-0">
             <ActionButton
               label="Edit the question"
               buttonRef={editButton}
-              onClick={() => { setDraft(turn.question); setEditing(true) }}
+              onClick={() => { setDraft(turn.question); setSubjects(turn.subjects); setEditing(true) }}
             >
               <PencilIcon />
             </ActionButton>

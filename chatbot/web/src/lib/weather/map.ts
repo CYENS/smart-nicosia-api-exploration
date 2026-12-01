@@ -5,10 +5,15 @@
    - the ground layer (lib/weather/ground.ts): cloud shadows, the weather's wash, haze and mist,
      clouds in a tilted view's sky, wet roads;
    - the rain canvas (lib/weather/rain.ts);
+   - in a thunderstorm, the lightning canvas (lib/weather/lightning.ts);
+   - the sound of the rain and the thunder (lib/weather/sound.ts);
    - the lamps' halo in wet or misty air.
    A switch in the Layers sheet turns it off (remembered on this device): the map is then exactly
-   as it was before the weather came to it. Reduced motion: no falling rain or drifting cloud,
-   still haze, and the weather changes at once rather than easing.
+   as it was before the weather came to it, and silent. A cog beside it tunes the rain, turns the
+   lightning's flashes off and sets the sound (all remembered), and lays light or heavy rain or a
+   thunderstorm over the moment's weather to try it on (never remembered). Reduced motion: no
+   falling rain, drifting cloud or flashes (the thunder can still be heard), still haze, and the
+   weather changes at once rather than easing.
 
    On a slow machine it measures itself: when the rain's frames come slower than about 40 a
    second, it draws fewer drops at a lower resolution, fewer octaves of cloud and mist, and lets
@@ -21,15 +26,23 @@ import {
 } from "@/lib/map/engine"
 import { GroundLayer, WET_LAYER, placeWeather, type GroundFrame } from "@/lib/weather/ground"
 import {
-  CLEAR, clearSkyFor, conditionsOf, groundFor, isClear, lampsFor, mixConditions, rainFor, sunlightFor, weatherLight, weatherSky,
-  weatherWord, type Conditions, type Weather,
+  CLEAR, RAIN_TUNING, clearSkyFor, conditionsOf, groundFor, isClear, lampsFor, lightningFor, mixConditions, rainFor, rainTuningOf,
+  sunlightFor, weatherLight, weatherSky, weatherWord, type Conditions, type RainTuning, type Weather,
 } from "@/lib/weather/look"
+import { LightningOverlay } from "@/lib/weather/lightning"
 import { RainOverlay } from "@/lib/weather/rain"
+import { WeatherSound } from "@/lib/weather/sound"
+import type { ThunderKind } from "@/lib/weather/thunder"
 
 const KEY = "twin.weather.map"
+const TUNING_KEY = "twin.weather.rain"
+const FLASHES_KEY = "twin.weather.flashes"
+const SOUND_KEY = "twin.weather.sound"
 const EASE_MS = 1800
 
 type Quality = "full" | "lite"
+// Weather to try the settings on while they are open, whatever the weather outside.
+export type RainTrial = "light" | "heavy" | "storm"
 type State = {
   on: boolean // "Weather on the map"
   weather: Weather | null // the weather of the clock's moment (or a preview)
@@ -37,24 +50,51 @@ type State = {
   word: string | null // the weather in a word, as the map shows it
   sunlight: number // how much direct sun reaches the ground, 0 to 1
   quality: Quality
+  tuning: RainTuning // the rain as turned in the weather settings (remembered on this device)
+  trial: RainTrial | null // rain to try them on (never remembered)
+  flashes: boolean // lightning's flashes in a thunderstorm (remembered on this device)
+  still: boolean // the device asks for reduced motion: no falling rain, no lightning
+  sound: { on: boolean; volume: number } // rain and thunder to hear (remembered on this device)
 }
 
-function readOn() {
+export const SOUND = { on: true, volume: 0.6 }
+
+function readSound() {
   try {
-    return localStorage.getItem(KEY) !== "0"
+    const o = JSON.parse(localStorage.getItem(SOUND_KEY) ?? "null") as { on?: unknown; volume?: unknown } | null
+    const v = typeof o?.volume === "number" && Number.isFinite(o.volume) ? Math.min(1, Math.max(0.05, o.volume)) : SOUND.volume
+    return { on: typeof o?.on === "boolean" ? o.on : SOUND.on, volume: v }
+  } catch {
+    return SOUND
+  }
+}
+
+function readOn(key = KEY) {
+  try {
+    return localStorage.getItem(key) !== "0"
   } catch {
     return true
   }
 }
 
-export const useWeatherMap = create<State>(() => ({
-  on: readOn(), weather: null, shown: CLEAR, word: null, sunlight: 1, quality: "full",
-}))
-const set = useWeatherMap.setState
-const get = useWeatherMap.getState
+function readTuning() {
+  try {
+    const raw = localStorage.getItem(TUNING_KEY)
+    return raw ? rainTuningOf(JSON.parse(raw)) : RAIN_TUNING
+  } catch {
+    return RAIN_TUNING
+  }
+}
 
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
 const moving = () => !reduce.matches
+
+export const useWeatherMap = create<State>(() => ({
+  on: readOn(), weather: null, shown: CLEAR, word: null, sunlight: 1, quality: "full", tuning: readTuning(), trial: null,
+  flashes: readOn(FLASHES_KEY), still: reduce.matches, sound: readSound(),
+}))
+const set = useWeatherMap.setState
+const get = useWeatherMap.getState
 
 // How much direct sun reaches the ground at the clock's moment, as the map shows it, 0 to 1:
 // 1 with the sun up in a clear sky, 0 at night or under thick cloud, fog or rain. With the
@@ -75,6 +115,61 @@ export function setWeatherOn(on: boolean) {
   retarget()
 }
 
+// The rain's settings: a change shows at once (the rain is drawn again, no easing needed).
+export function setRainTuning(change: Partial<RainTuning>) {
+  const tuning = rainTuningOf({ ...get().tuning, ...change })
+  try { localStorage.setItem(TUNING_KEY, JSON.stringify(tuning)) } catch { /* private mode */ }
+  set({ tuning })
+  apply()
+}
+
+export function resetRainTuning() {
+  try { localStorage.removeItem(TUNING_KEY) } catch { /* private mode */ }
+  set({ tuning: RAIN_TUNING })
+  apply()
+}
+
+export function isTuned(t: RainTuning) {
+  return (Object.keys(RAIN_TUNING) as (keyof RainTuning)[]).some((k) => Math.abs(t[k] - RAIN_TUNING[k]) > 1e-6)
+}
+
+// Lightning's flashes in a thunderstorm, for anyone who would rather not see the map flash: off,
+// a storm still brings its dark cloud and its rain.
+export function setFlashesOn(flashes: boolean) {
+  try { localStorage.setItem(FLASHES_KEY, flashes ? "1" : "0") } catch { /* private mode */ }
+  set({ flashes })
+  apply()
+}
+
+// The weather's sounds: soft rain, and thunder after each flash. Off, or at what volume (0 to 1).
+export function setSound(change: Partial<{ on: boolean; volume: number }>) {
+  const sound = { ...get().sound, ...change }
+  sound.volume = Math.min(1, Math.max(0.05, sound.volume))
+  try { localStorage.setItem(SOUND_KEY, JSON.stringify(sound)) } catch { /* private mode */ }
+  set({ sound })
+  apply()
+}
+
+// Rain to try the settings on, laid over the weather of the moment (its wind, light and sky
+// stay): only the map shows it; the now line still says the weather as it is. null ends it.
+const TRIALS: Record<RainTrial, { rain_mm: number; code: number }> = {
+  light: { rain_mm: 0.1, code: 61 },
+  heavy: { rain_mm: 5, code: 65 },
+  storm: { rain_mm: 6, code: 95 },
+}
+export function setRainTrial(trial: RainTrial | null) {
+  if (trial === get().trial) return
+  set({ trial })
+  retarget()
+}
+
+function withTrial(w: Weather | null): Weather | null {
+  const t = get().trial
+  if (!t) return w
+  const r = TRIALS[t]
+  return { ...(w ?? {}), cloud_pct: 100, snow_cm: 0, ...r, wet_mm: Math.max(w?.wet_mm ?? 0, r.rain_mm) }
+}
+
 // For checking a look by hand or in a browser test (there was no Saharan dust in the last 62
 // days to move the clock to): window.__weather.preview({ dust_ugm3: 300, aod: 1.1 }), null to end.
 let preview: Weather | null = null
@@ -89,7 +184,7 @@ let easeRaf = 0
 function retarget() {
   const s = get()
   const weather = preview ?? useClock.getState().strip?.weather ?? null
-  const next = s.on ? conditionsOf(weather as Weather | null) : CLEAR
+  const next = s.on ? conditionsOf(withTrial(weather as Weather | null)) : CLEAR
   set({ weather: weather as Weather | null, word: weatherWord(weather as Weather | null) })
   if (same(next, target)) { apply(); return }
   target = next
@@ -114,7 +209,20 @@ function step(now: number) {
 // -- the map -------------------------------------------------------------------------------------
 
 const rain = new RainOverlay()
-const layer = new GroundLayer(frame, (c) => rain.setCamera(c))
+const lightning = new LightningOverlay()
+const sound = new WeatherSound()
+lightning.onStrike = (h) => sound.thunder(h.distance, h.strength, h.pan)
+// Strikes land where the panels leave the map clear (the camera's padding).
+lightning.area = () => {
+  const map = getMap()
+  if (!map) return null
+  const el = map.getContainer()
+  const w = el.clientWidth, h = el.clientHeight
+  if (!w || !h) return null
+  const p = map.getPadding()
+  return { x0: (p.left ?? 0) / w, x1: 1 - (p.right ?? 0) / w, y0: (p.top ?? 0) / h, y1: 1 - (p.bottom ?? 0) / h }
+}
+const layer = new GroundLayer(frame, (c) => { rain.setCamera(c); lightning.setCamera(c) })
 let lastWet = -1
 
 function frame(): GroundFrame | null {
@@ -146,7 +254,13 @@ function apply() {
   refreshSky()
   setLampWeather(lampsFor(c))
   rain.quiet = radarOn() ? 0.5 : 1
-  rain.set(rainFor(c, sky), moving())
+  rain.set(rainFor(c, sky, get().tuning), moving())
+  // Lightning is seen with its flashes on (and motion allowed), and heard with the sound on.
+  const s = get()
+  const heard = s.on && s.sound.on
+  sound.set(heard, c.rain, c.storm, s.sound.volume)
+  const seen = s.flashes && moving()
+  lightning.set(seen || heard ? lightningFor(c, sky) : null, seen)
   // Wet roads by day.
   const wet = sky.period === "day" || sky.period === "golden" ? c.wet : 0
   if (map.getLayer(WET_LAYER) && Math.abs(wet - lastWet) > 0.01) {
@@ -225,6 +339,7 @@ export function startWeatherMap() {
       if (!map) return
       placeWeather(map, layer)
       rain.attach(map.getCanvas())
+      lightning.attach(rain.canvas) // over the rain too, so a flash lights the drops
       lastWet = -1
       window.setTimeout(apply) // once the engine has finished with its layers
     },
@@ -234,12 +349,22 @@ export function startWeatherMap() {
     if (s.strip !== p.strip) retarget()
     else if (s.at !== p.at) apply() // the sky moved under the same weather
   })
-  reduce.addEventListener("change", () => { cancelAnimationFrame(easeRaf); easeRaf = 0; set({ shown: target }); apply() })
+  reduce.addEventListener("change", () => { cancelAnimationFrame(easeRaf); easeRaf = 0; set({ shown: target, still: reduce.matches }); apply() })
   retarget()
   ;(window as unknown as { __weather: unknown }).__weather = {
     state: get,
     preview: (w: Weather | null) => { preview = w; retarget() },
+    tune: setRainTuning,
+    trial: setRainTrial,
     setOn: setWeatherOn,
+    flashes: setFlashesOn,
+    sound: setSound,
+    audio: () => sound.status(),
+    // Thunder from a strike this many metres off (as if a bolt had just struck), to hear the kinds:
+    // __weather.thunder(600, "crack"); the kind ("rumble", "roll", "boom", "crack") is optional.
+    thunder: (metres = 1000, kind?: ThunderKind) => sound.thunder(metres, 1, 0, kind),
+    // A flash with a bolt now; { hold: true } keeps it at its brightest, for a screenshot.
+    strike: (o?: { hold?: boolean }) => lightning.strikeNow(!!o?.hold),
     frames: () => rain.frames.slice(),
     sunlight,
   }

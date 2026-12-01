@@ -1,5 +1,25 @@
-# HTTPS in front of the chatbot. Caddy gets and renews the certificate for $DOMAIN itself.
+# HTTPS in front of the twin. Caddy gets and renews the certificate for $DOMAIN itself.
 {$DOMAIN} {
-	# Server-Sent Events (the chat stream) are passed through as they arrive.
-	reverse_proxy chatbot:8000
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@chat path /api/chat
+	request_body @chat {
+		max_size 8MB
+	}
+
+	@other not path /api/chat
+	request_body @other {
+		max_size 2MB
+	}
+
+	# Server-Sent Events (/api/chat and /api/watch/stream) flush immediately.
+	reverse_proxy chatbot:8000 {
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
 }

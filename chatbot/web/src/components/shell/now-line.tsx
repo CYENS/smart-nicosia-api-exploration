@@ -55,7 +55,12 @@ function useAnnouncement() {
   useEffect(() => {
     const t = window.setTimeout(() => {
       if (at === null) setText("Live: the twin shows now")
-      else if (!loading) setText(`Showing ${fmtMoment(at, { year: true })}${nothingRecorded(strip) ? ". The twin's memory holds nothing for this moment" : ""}`)
+      else if (!loading) {
+        const note = !nothingRecorded(strip) ? "" : strip?.weather
+          ? ". The twin's memory holds only the weather for this moment"
+          : ". The twin's memory holds nothing for this moment"
+        setText(`Showing ${fmtMoment(at, { year: true })}${note}`)
+      }
     }, 700)
     return () => window.clearTimeout(t)
   }, [at, loading, strip])

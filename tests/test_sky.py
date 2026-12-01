@@ -4,6 +4,7 @@ and live bus archiving / replay."""
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,7 +67,9 @@ def test_parse_aircraft_airborne_and_ground():
     assert air["altitude_ft"] == 9075
     assert air["speed_kmh"] > 500
     assert air["track_deg"] == 92.6
-    assert air["distance_km"] == pytest.approx(30.952 * 1.852, abs=0.2)
+    # Measured from the centre of Nicosia (adsb.lol's own `dst` is from its query point).
+    assert air["distance_km"] == pytest.approx(59.5, abs=0.2)
+    assert air["family"] == "bizjet" and air["feed"] == "adsb_lol"
 
     ground = by_hex["4bb025"]
     assert ground["on_ground"] is True
@@ -283,7 +286,8 @@ def test_bus_archiver_dedup_retention_and_replay(tmp_path):
 # -- Entities, tools, routes & sources ---------------------------------------------------------
 
 
-def _make_service(tmp_path, swarco_xml: str | None = None):
+def _make_service(tmp_path, swarco_xml: str | None = None, fetch_fr24=None):
+    """The sky service on fixtures. Without `fetch_fr24`, Flightradar24 is switched off."""
     payload = load_sky("adsb_nicosia.json")
     now_dt = datetime.fromtimestamp(payload["now"] / 1000, tz=timezone.utc)
     tle_text = load_sky("iss_tle.txt")
@@ -307,7 +311,8 @@ def _make_service(tmp_path, swarco_xml: str | None = None):
             return sw_xml
         raise AssertionError(url)
 
-    sky = SkyService(Settings(), memory=mem, fetch_json=fetch_json, fetch_text=fetch_text,
+    sky = SkyService(Settings(flightradar24=fetch_fr24 is not None), memory=mem,
+                     fetch_json=fetch_json, fetch_text=fetch_text, fetch_fr24=fetch_fr24,
                      now=lambda: now_dt, cache_dir=tmp_path)
     return sky, mem, now_dt
 
@@ -357,7 +362,9 @@ def test_entities_search_and_tools(tmp_path):
     assert res_sky["aircraft"]["count"] == 4
     assert "partial" in res_sky["aircraft"]["coverage_note"].lower()
     assert res_sky["iss"]["next_pass"] is not None
-    assert ctx.store.layers[res_sky["layer_ref"]]["meta"]["sources"] == ["adsb_lol", "celestrak_iss", "twin_memory"]
+    assert ctx.store.layers[res_sky["layer_ref"]]["meta"]["sources"] == [
+        "flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"]
+    assert res_sky["aircraft"]["feed"] == "adsb_lol"
 
     res_its, err_its = run_tool(ctx, "get_its_infrastructure", {"kind": "all"})
     assert not err_its, res_its
@@ -405,6 +412,12 @@ def test_routes_and_sources_probes(tmp_path, monkeypatch):
         registers=SimpleNamespace(ready=True, fetched_at=0.0, sources=None),
     )
 
+    # Record an earlier point at now_dt - 10 min for replay, before the app's start-up warm-up
+    # can hold the memory.
+    past_ac_dt = now_dt - timedelta(minutes=10)
+    past_ac = sky.aircraft.snapshot()["aircraft"][0]
+    assert sky.aircraft.record([{**past_ac, "reported": int(past_ac_dt.timestamp())}], past_ac_dt) >= 1
+
     monkeypatch.setattr(overview, "_cache", {})
     with TestClient(app) as client:
         app.state.agent = fake_agent
@@ -412,11 +425,6 @@ def test_routes_and_sources_probes(tmp_path, monkeypatch):
         r_ac = client.get("/api/sky/aircraft")
         assert r_ac.status_code == 200 and r_ac.json()["count"] == 4
 
-        # Aircraft entity & past moment route resolution (snapshot is already in memory near now_dt;
-        # record an earlier point at now_dt - 10 min for replay)
-        past_ac_dt = now_dt - timedelta(minutes=10)
-        past_ac = sky.aircraft.snapshot()["aircraft"][0]
-        assert sky.aircraft.record([{**past_ac, "reported": int(past_ac_dt.timestamp())}], past_ac_dt) >= 1
         r_ent_ac = client.get(f"/api/entities/{past_ac['id']}", params={"at": (past_ac_dt + timedelta(seconds=10)).isoformat()})
         assert r_ent_ac.status_code == 200 and r_ent_ac.json()["moment"]["known"] is True
 
@@ -431,7 +439,12 @@ def test_routes_and_sources_probes(tmp_path, monkeypatch):
 
         # Replay buses at recorded past moment & at empty moment
         at_ok = (past_bus_dt + timedelta(seconds=15)).isoformat()
-        r_bus_ok = client.get("/api/buses", params={"at": at_ok})
+        # The app's start-up warm-up can hold the memory for a moment: try a few times.
+        for _ in range(10):
+            r_bus_ok = client.get("/api/buses", params={"at": at_ok})
+            if r_bus_ok.json().get("status") == "recorded":
+                break
+            time.sleep(0.5)
         assert r_bus_ok.status_code == 200
         b_ok = r_bus_ok.json()
         assert b_ok["status"] == "recorded" and b_ok["count"] == 1

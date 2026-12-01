@@ -1,25 +1,36 @@
 /* The map: MapLibre plus everything the assistant draws on it. Ported from the original
    app.js; React reads what it needs through `useMapUi`, and everything else stays imperative. */
 import maplibregl, {
-  type GeoJSONSource, type LayerSpecification, type Map as MlMap, type VectorTileSource,
+  type GeoJSONSource, type LayerSpecification, type Map as MlMap, type MapGeoJSONFeature, type VectorTileSource,
 } from "maplibre-gl"
 import { LocateFixedIcon, type LucideIcon } from "lucide-react"
 import { create } from "zustand"
 
 import { BASE_SOURCE, BASE_SOURCE_URLS, BASEMAP_URLS, STREET_GLOW_OPACITY, baseLayers, type Basemap } from "@/lib/map/basemap"
+import {
+  compileGeometry, geometryFitBounds, geometryPart, geometryReadout,
+  type AnswerFeature, type GeometryDetails, type Playback,
+} from "@/lib/map/answer-geometry"
 import { lightFor, nicosiaWallToDate, skyAt, skyFor, type Sky } from "@/lib/map/sky"
-import { kindOfId } from "@/lib/entities"
-import { clickableLayer, handleEmptyClick, resolveClick, type InspectTarget } from "@/lib/registries/map-clicks"
+import { isLocalId, kindOfId, type MapItemRef } from "@/lib/entities"
+import { parsePlotInstant, stepInstant } from "@/lib/plot-time"
+import { cityBuildingId, clickableLayer, handleEmptyClick, resolveClick, type InspectTarget } from "@/lib/registries/map-clicks"
 import { WALLS_RING } from "@/lib/walls"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Feature = { type: "Feature"; id?: string | number; geometry: any; properties: Record<string, any> }
-export type FC = { type: "FeatureCollection"; features: Feature[]; frames?: Frames; street?: Street; meta?: any }
+export type FC = { type: "FeatureCollection"; features: Feature[]; frames?: Frames; street?: Street; meta?: any; playback?: Playback }
 // Every device of a kind at one moment, from /api/clock/states.
 export type StatesAt = {
   kind: string; at: string; label: string; known: boolean; coverage_pct: number; reason: string | null
   colors: Record<string, string>
   devices: Record<string, { s: string } & Record<string, number | string>>
+}
+export type TrafficDayHours = {
+  day: string
+  hours: string[]
+  cameras: Record<string, Record<string, Record<string, number>>>
+  max: Record<string, number>
 }
 type Frames = {
   times: string[]; iso: string[]; state_names: string[]; states: number[][]
@@ -47,9 +58,11 @@ type Entry = {
   times: number[] // frame moments (instants), for a time-lapse
   a: Record<string, any>[] | null
   b: Record<string, any>[] | null
+  trafficCameras?: boolean
   legendNow?: Record<string, string>
   frame?: number | null // the frame on show at the clock's moment (null: outside the replay)
   renderer?: LayerRenderer // drawn by a feature's own renderer (live buses, road speeds)
+  geometryAt?: ReturnType<typeof compileGeometry>
 }
 
 // A feature that draws some answer layers its own way (live buses gliding, road speeds offset
@@ -116,6 +129,7 @@ export type LayerSummary = {
   legend: Record<string, string>; stats: Stats | null; valueField: string | null
   street: { name: string; follows: string | null } | null // `follows`: the total its glow tracks
   sources: string[] // where its data comes from (lib/sources.ts)
+  geometryDetails?: GeometryDetails
 }
 // What a time-lapse layer reads at the clock's moment, e.g. "2,716 people" (null outside it).
 export type ReplayUi = { ref: string; title: string; frame: number | null; frames: number; reading: string | null }
@@ -134,7 +148,7 @@ type MapUi = {
   picking: boolean // the next map click is the user's position ("Pick my spot on the map")
   flying: string | null // the route the camera is flying along
   // The right-click menu, where it was asked for (page pixels) and the point of the map there.
-  menu: { x: number; y: number; at: [number, number]; n: number } | null
+  menu: { x: number; y: number; at: [number, number]; n: number; item: MapItemRef | null } | null
   terrain: boolean // the ground is raised in 3D (lib/map/terrain.ts)
 }
 export type MyLocation = { lat: number; lon: number; accuracy_m: number | null; source: string }
@@ -174,12 +188,13 @@ type LinkedChart = { view: any; link: ChartLink }
 type TimeChart = { view: any; min: number; max: number; last: number | null }
 export type Visual = {
   iframe: HTMLIFrameElement; title: string
+  times?: number[]
   onSize: (h: number) => void; onError: (text: string) => void
 }
 
 const state = {
   layers: new Map<string, Entry>(),
-  callouts: [] as maplibregl.Marker[],
+  callouts: [] as { marker: maplibregl.Marker; title: string }[],
   pulses: new Set<string>(),
   dashLayers: new Set<string>(),
   hl3d: new Set<string>(),
@@ -258,11 +273,7 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   map.on("click", (e) => {
     if (pickDone) { endPick({ lat: e.lngLat.lat, lon: e.lngLat.lng }); return } // the user's spot
     if (viewFocus) return // in a view, a click is the end of a look about, not a pick
-    const layers = map.getLayersOrder().filter(clickableLayer)
-    const { x, y } = e.point
-    const exact = layers.length ? map.queryRenderedFeatures(e.point, { layers }) : []
-    const near = exact.length || !layers.length ? exact : map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers })
-    const target = resolveClick(near, [e.lngLat.lng, e.lngLat.lat])
+    const target = resolveClick(mapFeaturesAt(e.point), [e.lngLat.lng, e.lngLat.lat])
     clearTimeout(emptyClick.timer)
     if (target) {
       emptyClick.timer = 0
@@ -275,6 +286,28 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
     emptyClick.timer = window.setTimeout(() => { emptyClick.timer = 0; handleEmptyClick(at, "click") }, DOUBLE_CLICK_MS)
   })
   map.on("dblclick", () => { clearTimeout(emptyClick.timer); emptyClick.timer = 0 })
+  map.on("mousemove", hoverAnswerGeometry)
+  map.getCanvas().addEventListener("mouseleave", clearGeometryHover)
+  map.getCanvas().addEventListener("keydown", (e) => {
+    if (viewFocus || pickDone || e.defaultPrevented) return
+    const center = map.getCenter()
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault()
+      openMapMenu(center)
+      return
+    }
+    if (e.key !== "Enter") return
+    const point = map.project(center)
+    const layers = map.getLayersOrder().filter(geometryPart)
+    if (!layers.length) return
+    const target = resolveClick(map.queryRenderedFeatures([
+      [point.x - 8, point.y - 8], [point.x + 8, point.y + 8],
+    ], { layers }), [center.lng, center.lat])
+    if (target) {
+      e.preventDefault()
+      for (const fn of inspectSinks) fn(target, true)
+    }
+  })
   // A long press on touch asks about the point, as a right-click does with a mouse. Moving the
   // finger (a pan) or a second finger (a pinch) calls it off.
   map.on("touchstart", (e) => {
@@ -321,7 +354,7 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
       }
       return
     }
-    openMapMenu(e.lngLat, e.point)
+    openMapMenu(e.lngLat, e.point, e.originalEvent.target)
   })
   // A page opened in a hidden tab measures a 0-size container; keep the canvas in step.
   new ResizeObserver(() => map.resize()).observe(container)
@@ -688,6 +721,7 @@ function lampsFor(t: number | null): FC | null {
 // The lamps of a moment not read yet: none glow in daylight; after dark, what is on show stays
 // until the moment's own come.
 function lampsOr(t: number | null, shown: FC | null) {
+  if (t !== null && t > Date.now()) return NO_LAMPS
   const got = lampsFor(t)
   if (got) return got
   return t !== null && !skyAt(new Date(t)).dark ? NO_LAMPS : shown
@@ -764,6 +798,13 @@ export function setInsets(padding: { top: number; right: number; bottom: number;
   again?.fit()
 }
 
+// Overlays affect what is visible without changing the camera's current projection.
+let overlayInsets = { right: 0, bottom: 0 }
+
+export function setOverlayInsets(insets: typeof overlayInsets) {
+  overlayInsets = insets
+}
+
 export function resetView() {
   takeOver()
   framed = null
@@ -800,10 +841,12 @@ export function mapMenuItems() {
 }
 
 // Open the menu at a point of the map (`point`: where on the map, in pixels, if known).
-export function openMapMenu(at: { lng: number; lat: number }, point?: { x: number; y: number }) {
+export function openMapMenu(at: { lng: number; lat: number }, point?: { x: number; y: number }, target?: EventTarget | null) {
   const p = point ?? map.project([at.lng, at.lat])
   const box = map.getContainer().getBoundingClientRect()
-  setUi({ menu: { x: box.left + p.x, y: box.top + p.y, at: [at.lng, at.lat], n: performance.now() } })
+  const { lng, lat } = maplibregl.LngLat.convert([at.lng, at.lat]).wrap()
+  const item = mapItemAt([lng, lat], p, target)
+  setUi({ menu: { x: box.left + p.x, y: box.top + p.y, at: [lng, lat], n: performance.now(), item } })
 }
 
 export function setMyLocation(lat: number, lon: number, accuracy: number, source: string) {
@@ -926,13 +969,55 @@ function squareAround([lon, lat]: number[], meters: number) {
 
 // A click on any of these opens the inspector (see the click handler in initMap); here they
 // get a pointer and link their hover to the charts.
+export type FeatureHoverHit = {
+  layerId: string
+  id: string
+  state?: string
+  kind?: string
+  center?: [number, number]
+}
+
+const hoverSinks = new Set<(hit: FeatureHoverHit | null) => void>()
+
+export function onFeatureHover(fn: (hit: FeatureHoverHit | null) => void) {
+  hoverSinks.add(fn)
+  return () => { hoverSinks.delete(fn) }
+}
+
+function emitFeatureHover(hit: FeatureHoverHit | null) {
+  for (const fn of hoverSinks) fn(hit)
+}
+
 const boundPopups = new Set<string>() // map.on handlers outlive style changes, so bind once per id
 function bindPopup(layerId: string) {
   if (boundPopups.has(layerId)) return
   boundPopups.add(layerId)
   map.on("mouseenter", layerId, () => { map.getCanvas().style.cursor = "pointer" })
-  map.on("mouseleave", layerId, () => { map.getCanvas().style.cursor = ""; linkHover("id", null, "map") })
-  map.on("mousemove", layerId, (e) => linkHover("id", e.features?.[0]?.properties?.id ?? null, "map"))
+  map.on("mouseleave", layerId, () => {
+    map.getCanvas().style.cursor = ""
+    linkHover("id", null, "map")
+    emitFeatureHover(null)
+  })
+  map.on("mousemove", layerId, (e) => {
+    const f = e.features?.[0]
+    const p = f?.properties as Record<string, any> | undefined
+    const rawId = p?.id ?? p?.camera ?? null
+    linkHover("id", rawId, "map")
+    if (rawId === null || rawId === undefined || rawId === "") {
+      emitFeatureHover(null)
+      return
+    }
+    const center = f?.geometry?.type === "Point"
+      ? (f.geometry.coordinates as [number, number])
+      : undefined
+    emitFeatureHover({
+      layerId,
+      id: String(rawId),
+      state: typeof p?.state === "string" ? p.state : undefined,
+      kind: typeof p?.kind === "string" ? p.kind : undefined,
+      center,
+    })
+  })
 }
 
 function addLayerSafe(def: LayerSpecification, ids: string[]) {
@@ -940,12 +1025,73 @@ function addLayerSafe(def: LayerSpecification, ids: string[]) {
   ids.push(def.id)
 }
 
+let geometryPopup: maplibregl.Popup | null = null
+function clearGeometryHover() {
+  if (!geometryPopup) return
+  geometryPopup.remove()
+  geometryPopup = null
+  map.getCanvas().style.cursor = ""
+}
+
+function hoverAnswerGeometry(e: maplibregl.MapMouseEvent) {
+  if (pickDone || viewFocus || !styleReady) { clearGeometryHover(); return }
+  const layers = map.getLayersOrder().filter(geometryPart)
+  const feature = layers.length ? map.queryRenderedFeatures(e.point, { layers })[0] : undefined
+  if (!feature) { clearGeometryHover(); return }
+  const { title, lines } = geometryReadout(feature.properties ?? {})
+  const el = document.createElement("div")
+  el.className = "w-max max-w-[220px] break-words text-sm text-slate-900"
+  const heading = document.createElement("strong")
+  heading.textContent = title
+  el.append(heading)
+  for (const line of lines.slice(0, 4)) {
+    const row = document.createElement("div")
+    row.textContent = line
+    el.append(row)
+  }
+  if (!geometryPopup) {
+    geometryPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false,
+      closeOnMove: true, focusAfterOpen: false, offset: 12, className: "pointer-events-none" })
+    geometryPopup.setDOMContent(el).setLngLat(e.lngLat).addTo(map)
+  } else {
+    geometryPopup.setDOMContent(el).setLngLat(e.lngLat)
+    if (!geometryPopup.isOpen()) geometryPopup.addTo(map)
+  }
+  map.getCanvas().style.cursor = "pointer"
+}
+
+function addAnswerGeometry(entry: Entry, src: string) {
+  const { ref, labels } = entry.spec
+  const id = (part: string) => `${ref}::geometry-${part}`
+  const filter = (kind: string): ["==", ["geometry-type"], string] => ["==", ["geometry-type"], kind]
+  const color: ["coalesce", ["get", string], string] = ["coalesce", ["get", "color"], "#39a9db"]
+  const polygon = filter("Polygon")
+  const point = filter("Point")
+  addLayerSafe({ id: id("fill"), type: "fill", source: src, filter: polygon,
+    paint: { "fill-color": color, "fill-opacity": 0.24 } }, entry.ids)
+  addLayerSafe({ id: id("outline"), type: "line", source: src, filter: polygon,
+    paint: { "line-color": color, "line-width": 2 } }, entry.ids)
+  addLayerSafe({ id: id("line"), type: "line", source: src, filter: filter("LineString"),
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": color, "line-width": 3.2 } }, entry.ids)
+  addLayerSafe({ id: id("point"), type: "circle", source: src, filter: point,
+    paint: { "circle-color": color, "circle-radius": 6, "circle-stroke-width": 1.4,
+      ...forBase(id("point"), { "circle-stroke-color": STROKE }) } }, entry.ids)
+  if (labels) addLabels(entry, src, point, 0.75, "_geometry_label", id("label"))
+}
+
 function addToMap(entry: Entry) {
   const { spec, data } = entry
   const ref = spec.ref
   const src = `${ref}::src`
-  entry.ids = []
   if (map.getSource(src)) removeFromMap(ref)
+  entry.ids = []
+  if (entry.geometryAt) {
+    map.addSource(src, { type: "geojson", data: { type: "FeatureCollection",
+      features: entry.geometryAt(clock.at ?? Date.now()) } })
+    addAnswerGeometry(entry, src)
+    return
+  }
   const renderer = renderers.find((r) => r.claims(data))
   if (renderer) {
     entry.renderer = renderer
@@ -1102,7 +1248,10 @@ function frameStats(frames: Frames, field: string): Stats | null {
 
 function columnsData(entry: Entry, features: Feature[]) {
   const vf = entry.spec.value_field!
-  const st = entry.stats || { min: 0, max: 1 }
+  const dayMax = entry.trafficCameras && clock.at !== null
+    ? clock.trafficDays.get(localDayOf(clock.at))?.max?.[vf]
+    : undefined
+  const st = dayMax && dayMax > 0 ? { min: 0, max: dayMax } : (entry.stats || { min: 0, max: 1 })
   const span = st.max - st.min || 1
   const all = features.filter((f) => f.geometry?.type === "Point")
   // Column width follows the layer's extent: 6 m in a street, up to 45 m city-wide. So does the
@@ -1218,11 +1367,11 @@ function syncStreet(entry: Entry, frame: number | null) {
   map.setPaintProperty(`${ref}::street-line`, "line-opacity", glow.lineOpacity)
 }
 
-function addLabels(entry: Entry, src: string, filter: any, offset: number) {
-  const id = `${entry.spec.ref}::labels`
+function addLabels(entry: Entry, src: string, filter: any, offset: number, field = "label",
+                   id = `${entry.spec.ref}::labels`) {
   addLayerSafe({
     id, type: "symbol", source: src, filter,
-    layout: { "text-field": ["get", "label"], "text-font": FONT_REGULAR, "text-size": 11.5, "text-offset": [0, offset], "text-anchor": "top", "text-max-width": 12 },
+    layout: { "text-field": ["get", field], "text-font": FONT_REGULAR, "text-size": 11.5, "text-offset": [0, offset], "text-anchor": "top", "text-max-width": 12 },
     paint: { "text-halo-width": 1.6, ...forBase(id, { "text-color": { night: "#e4ebf4", day: "#1f2937" }, "text-halo-color": STROKE }) },
   }, entry.ids)
 }
@@ -1230,7 +1379,9 @@ function addLabels(entry: Entry, src: string, filter: any, offset: number) {
 function removeFromMap(ref: string) {
   if (flight?.ref === ref) stopFlight()
   if (framed?.ref === ref) framed = null
+  if (worldFitRef === ref) setWorldFit(null)
   const entry = state.layers.get(ref)
+  if (entry?.geometryAt) clearGeometryHover()
   entry?.renderer?.remove?.(ref)
   for (const id of entry?.ids || []) {
     if (map.getLayer(id)) map.removeLayer(id)
@@ -1252,13 +1403,17 @@ function publishLayers() {
         legend: entry.legendNow ?? spec.legend ?? {}, stats, valueField: spec.value_field ?? null,
         street: data.street ? { name: data.street.name, follows: totalsOf(entry)?.field ?? null } : null,
         sources: spec.sources ?? [],
+        geometryDetails: data.meta?.geometry_details,
       }
     }),
   })
   syncNightLights() // the city's own lamps make way for a street light layer
 }
 
+const pendingLayers = new Map<string, object>()
+
 export function removeLayer(ref: string) {
+  pendingLayers.delete(ref)
   removeFromMap(ref)
   state.layers.delete(ref)
   clockSinks.gone(ref)
@@ -1270,6 +1425,7 @@ export function removeLayer(ref: string) {
 }
 
 export function clearMap() {
+  pendingLayers.clear()
   const refs = [...state.layers.keys()]
   for (const ref of refs) removeFromMap(ref)
   state.layers.clear()
@@ -1299,7 +1455,34 @@ function extentMeters(features: Feature[]) {
   return Math.hypot(dLat, dLon)
 }
 
-function fitTo(data: FC, pitch = map.getPitch()) {
+let worldFitRef: string | null = null
+function setWorldFit(ref: string | null) {
+  if (ref === worldFitRef) return
+  worldFitRef = ref
+  // Mercator normally fills the viewport vertically with the world. On a tall screen that
+  // can crop a global track horizontally even at the fitted zoom.
+  map.setTransformConstrain(ref ? (center, zoom) => ({
+    center: new maplibregl.LngLat(center.lng, Math.max(-85.051129, Math.min(85.051129, center.lat))),
+    zoom: Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), zoom)),
+  }) : null)
+}
+
+function fitTo(ref: string, data: FC, pitch = map.getPitch()) {
+  const geometry = data.meta?.geometry_details as GeometryDetails | undefined
+  if (geometry) {
+    const bounds = geometryFitBounds(geometry.bbox)
+    const longitudeSpan = bounds[1][0] - bounds[0][0]
+    const wide = longitudeSpan > 120
+    const insets = map.getPadding()
+    const width = map.getContainer().clientWidth - (insets.left ?? 0) - (insets.right ?? 0)
+    // Leave room for the edges without showing a second copy of a forecast marker.
+    const side = wide ? Math.min(40, Math.max(0, width * (1 - longitudeSpan / 360) * 0.45)) : 40
+    setWorldFit(wide ? ref : null)
+    map.fitBounds(bounds, { maxZoom: 16.5, padding: { top: 40, bottom: 40, left: side, right: side },
+      duration: 1400, pitch: wide ? 0 : pitch })
+    return
+  }
+  setWorldFit(null)
   const pts: number[][] = []
   data.features.forEach((f) => coordsOf(f.geometry, pts))
   if (data.street) pts.push(...data.street.coordinates)
@@ -1310,13 +1493,30 @@ function fitTo(data: FC, pitch = map.getPitch()) {
   map.fitBounds(b, { padding: { top: 60, bottom: 60, left: 60, right: 60 }, maxZoom: 17, duration: 1400, pitch })
 }
 
+export function fitAnswerLayer(ref: string) {
+  const entry = state.layers.get(ref)
+  if (!entry) return
+  framed = { ref, fit: () => fitTo(ref, entry.data) }
+  framed.fit()
+}
+
 export async function showLayer(spec: LayerSpec, prefetched: FC | null = null) {
+  const request = {}
+  pendingLayers.set(spec.ref, request)
   let data = prefetched
-  if (!data) {
-    const res = await fetch(spec.url!)
-    if (!res.ok) throw new Error(`layer ${spec.ref}: HTTP ${res.status}`)
-    data = (await res.json()) as FC
+  try {
+    if (!data) {
+      const res = await fetch(spec.url!)
+      if (!res.ok) throw new Error(`layer ${spec.ref}: HTTP ${res.status}`)
+      data = (await res.json()) as FC
+    }
+  } catch (error) {
+    if (pendingLayers.get(spec.ref) !== request) return
+    pendingLayers.delete(spec.ref)
+    throw error
   }
+  if (pendingLayers.get(spec.ref) !== request) return
+  pendingLayers.delete(spec.ref)
   if (state.layers.has(spec.ref)) removeFromMap(spec.ref)
   const entry = timedEntry(spec, data)
   state.layers.set(spec.ref, entry)
@@ -1325,11 +1525,12 @@ export async function showLayer(spec: LayerSpec, prefetched: FC | null = null) {
   const askedAt = spec.askedAt ?? performance.now()
   const fc = data
   whenStyleReady(() => {
-    addToMap(entry)
+    if (state.layers.get(spec.ref) !== entry) return
+    if (!map.getSource(`${spec.ref}::src`)) addToMap(entry)
     // A camera move asked for alongside this layer (tools run in parallel, so just before it)
     // or after it, while it loaded, wins over fitting to it.
     if (spec.fit !== false && !viewFocus && !(state.flownAt > askedAt - 3000)) {
-      framed = { ref: spec.ref, fit: () => fitTo(fc, pitch) }
+      framed = { ref: spec.ref, fit: () => fitTo(spec.ref, fc, pitch) }
       framed.fit()
     } else if (spec.style === "buildings_3d" && map.getZoom() >= 15 && map.getPitch() < 45) map.easeTo({ pitch: 55, duration: 900 })
     publishLayers()
@@ -1337,7 +1538,8 @@ export async function showLayer(spec: LayerSpec, prefetched: FC | null = null) {
     // A time-lapse becomes a range on the city clock, which plays it; a layer of devices is
     // read again at the clock's moment when that isn't now.
     if (fc.frames) clockSinks.range(spec.ref, spec.title, fc.frames.iso)
-    else if (entry.kinds.length && (clock.at !== null || clock.compare !== null)) clockSinks.reload()
+    else if (fc.playback) clockSinks.geometryRange(spec.ref, spec.title, fc.playback)
+    else if ((entry.kinds.length || entry.trafficCameras) && (clock.at !== null || clock.compare !== null)) clockSinks.reload()
     publishReplays()
   })
 }
@@ -1598,6 +1800,7 @@ const clock = {
   compare: null as number | null, // the other moment, in a comparison
   lamps: new Map<number, FC>(), // the ambient lamps, per moment
   states: new Map<string, StatesAt>(), // every device of a kind, per "kind@moment"
+  trafficDays: new Map<string, TrafficDayHours>(), // per-day hourly camera counts
   swipe: 0.5, // where the swipe divides the open map, 0 to 1
 }
 
@@ -1605,17 +1808,35 @@ const clock = {
 // this module never imports it back).
 export const clockSinks = {
   range: (ref: string, title: string, iso: string[]): void => { void ref; void title; void iso },
+  geometryRange: (ref: string, title: string, playback: Playback): void => { void ref; void title; void playback },
   gone: (ref: string): void => { void ref },
   reload: (): void => {},
   covers: (t: number): boolean => { void t; return false }, // a range on the clock holds t
   seek: (t: number): void => { void t }, // pause and move the clock to t
+  live: (): void => {}, // pause and return to live
 }
 export function onClock(s: Partial<typeof clockSinks>) {
   Object.assign(clockSinks, s)
 }
 
+function nicosiaWallStr(t: number) {
+  return new Date(t).toLocaleString("sv-SE", { timeZone: "Asia/Nicosia", hourCycle: "h23" }).slice(0, 16).replace(" ", "T")
+}
+
+function localDayOf(t: number) {
+  return nicosiaWallStr(t).slice(0, 10)
+}
+
+function localHourOf(t: number) {
+  return `${nicosiaWallStr(t).slice(0, 13)}:00`
+}
+
 function timedEntry(spec: LayerSpec, data: FC): Entry {
   const orig = data.features.map((f) => ({ ...f.properties }))
+  if (spec.style === "geometry") return {
+    spec, data, ids: [], stats: null, orig, kinds: [], times: [], a: null, b: null,
+    geometryAt: compileGeometry(data.features as AnswerFeature[], spec.title),
+  }
   const counts = new Map<string, number>()
   let points = 0
   for (const f of data.features) {
@@ -1627,7 +1848,10 @@ function timedEntry(spec: LayerSpec, data: FC): Entry {
   // The kinds the layer is about (a lamp's layer with its nearest bay counts the bay too).
   const kinds = [...counts].filter(([, n]) => n > 0 && points > 0).map(([k]) => k)
   const times = data.frames ? data.frames.iso.map((s) => nicosiaWallToDate(s).getTime()) : []
-  const entry: Entry = { spec, data, ids: [], stats: null, orig, kinds, times, a: null, b: null }
+  const trafficCameras = !times.length && data.features.some(
+    (f) => f.geometry?.type === "Point" && f.properties?.state === "camera",
+  )
+  const entry: Entry = { spec, data, ids: [], stats: null, orig, kinds, times, trafficCameras, a: null, b: null }
   entry.a = propsAt(entry, clock.at, "a")
   entry.b = clock.compare !== null ? propsAt(entry, clock.compare, "b") : null
   entry.legendNow = legendOf(entry)
@@ -1710,6 +1934,35 @@ function blankProps(entry: Entry) {
   })
 }
 
+const TRAFFIC_VALUE_KEYS = ["people", "car", "bike", "bus", "motorcycle", "truck", "vehicles", "total"] as const
+
+// A static camera-totals layer (from get_traffic camera) follows the hour of the clock when
+// per-hour data for that day has been loaded.
+function trafficCameraProps(entry: Entry, t: number) {
+  const dayData = clock.trafficDays.get(localDayOf(t))
+  if (!dayData || !dayData.hours.length) return null
+  const hourKey = localHourOf(t)
+  const vf = entry.spec.value_field || "total"
+  const when = clockLabel(t)
+  return entry.orig.map((o) => {
+    const camKey = String(o.label ?? o.camera ?? o.id ?? "")
+    const rec = dayData.cameras[camKey] ?? dayData.cameras[String(o.id ?? "")]
+    const counts = rec?.[hourKey]
+    const p: Record<string, any> = { ...o }
+    for (const k of TRAFFIC_VALUE_KEYS) {
+      if (counts && k in counts) p[k] = counts[k]
+      else if (k in o) p[k] = 0
+    }
+    const label = o.label || o.name || camKey
+    const parts: string[] = []
+    const focal = p[vf]
+    if (typeof focal === "number") parts.push(`${vf.replace(/_/g, " ")} ${fmt(focal)}`)
+    if (vf !== "total" && typeof p.total === "number") parts.push(`total ${fmt(p.total)}`)
+    p.popup = `${label}\n${parts.join(" · ") || "0 crossings"}\n${when}`
+    return p
+  })
+}
+
 function propsAt(entry: Entry, t: number | null, side: "a" | "b") {
   if (t === null) {
     if (side === "a") entry.frame = null
@@ -1718,7 +1971,20 @@ function propsAt(entry: Entry, t: number | null, side: "a" | "b") {
   const k = nearestFrame(entry, t)
   if (side === "a") entry.frame = k
   if (k !== null) return frameProps(entry, k)
+  if (t > Date.now() && (entry.kinds.length || entry.trafficCameras)) {
+    const values = entry.trafficCameras ? TRAFFIC_VALUE_KEYS : VALUE_KEYS
+    return entry.orig.map((o) => {
+      if (!entry.trafficCameras && !CLOCK_KINDS.has(kindOfId(String(o.id ?? "")) ?? "")) return o
+      const p: Record<string, unknown> = {
+        ...o, state: "unknown", color: UNKNOWN,
+        popup: `${o.name || o.label}\nNo recorded reading at this forecast time`,
+      }
+      for (const key of values) delete p[key]
+      return p
+    })
+  }
   if (entry.kinds.length) return statesProps(entry, t) ?? (side === "a" ? entry.a : entry.b)
+  if (entry.trafficCameras) return trafficCameraProps(entry, t) ?? (side === "a" ? entry.a : entry.b)
   if (entry.times.length) return blankProps(entry)
   return null
 }
@@ -1797,7 +2063,12 @@ function publishReplays() {
 function renderClock() {
   let legends = false
   for (const entry of state.layers.values()) {
-    if (!entry.kinds.length && !entry.times.length) continue
+    if (entry.geometryAt && entry.data.playback) {
+      const source = styleReady ? map.getSource<GeoJSONSource>(`${entry.spec.ref}::src`) : undefined
+      source?.setData({ type: "FeatureCollection", features: entry.geometryAt(clock.at ?? Date.now()) })
+      continue
+    }
+    if (!entry.kinds.length && !entry.times.length && !entry.trafficCameras) continue
     entry.a = propsAt(entry, clock.at, "a")
     entry.b = clock.compare !== null ? propsAt(entry, clock.compare, "b") : null
     const legend = legendOf(entry)
@@ -1847,9 +2118,10 @@ export function setClockView(at: number | null, compare: number | null) {
   if (moved) showSky(at === null ? new Date() : new Date(at))
   else syncNightLights()
   renderClock()
-  // The clock moved: every chart's line goes to its moment, whatever a pointer last hovered.
+  // The clock moved: every chart's line and every custom visual follow its moment.
   hoverMs = null
   setTimeAll(currentTimeMs())
+  for (const v of state.visuals) postTimeToVisual(v, at)
 }
 
 // The lamps and the devices of a kind as they were at moment t, read by lib/clock.ts.
@@ -1868,6 +2140,13 @@ export function putStates(t: number, kind: string, st: StatesAt) {
   if (map && (t === clock.at || t === clock.compare)) renderSoon()
 }
 
+export function putTrafficDay(day: string, data: TrafficDayHours) {
+  clock.trafficDays.set(day, data)
+  if (clock.trafficDays.size > 16) clock.trafficDays.delete(clock.trafficDays.keys().next().value as string)
+  const matches = (t: number | null) => t !== null && localDayOf(t) === day
+  if (map && (matches(clock.at) || matches(clock.compare))) renderSoon()
+}
+
 // The kinds of device the layers on the map need read at moment t (a time-lapse covering t has
 // its own frames).
 export function clockKinds(t: number) {
@@ -1876,6 +2155,16 @@ export function clockKinds(t: number) {
     if (e.kinds.length && nearestFrame(e, t) === null) for (const k of e.kinds) out.add(k)
   }
   return [...out]
+}
+
+// Local YYYY-MM-DD days of hourly camera data needed by any static traffic_cameras layer at t.
+export function clockTrafficDays(t: number): string[] {
+  const day = localDayOf(t)
+  if (clock.trafficDays.has(day)) return []
+  for (const e of state.layers.values()) {
+    if (e.trafficCameras) return [day]
+  }
+  return []
 }
 
 export function setSwipeAt(share: number) {
@@ -1946,6 +2235,22 @@ function postToVisual(v: Visual, value: unknown, kind: string) {
   v.iframe.contentWindow?.postMessage({ __host: true, type: "highlight", value: value ?? null, kind }, "*")
 }
 
+function postTimeToVisual(v: Visual, atMs: number | null) {
+  const live = atMs === null
+  const ms = atMs ?? Date.now()
+  const iso = nicosiaWallStr(ms)
+  const hourOfDay = Number(iso.slice(11, 13)) + Number(iso.slice(14, 16)) / 60
+  const times = v.times
+  const spanDays = times && times.length >= 2 && localDayOf(times[0]) !== localDayOf(times[times.length - 1])
+  const label = new Date(ms).toLocaleString("en-GB", {
+    timeZone: "Asia/Nicosia",
+    ...(spanDays ? { weekday: "short", day: "numeric" } : {}),
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+  v.iframe.contentWindow?.postMessage({ __host: true, type: "time", ms, live, iso, label, hourOfDay }, "*")
+}
+
 export function linkHover(key: string, value: unknown, origin: unknown) {
   if (key === "frame") {
     if (value === null || value === undefined || !Number.isFinite(Number(value))) return
@@ -2008,15 +2313,24 @@ function onVisualMessage(e: MessageEvent) {
     v.onError(text)
     if (!state.visualErrors.includes(`${v.title}: ${text}`)) state.visualErrors.push(`${v.title}: ${text}`)
   } else if (m.type === "ready") {
-    // A visual that just (re)loaded learns what is highlighted right now.
+    // A visual that just (re)loaded learns what is highlighted and what moment is on show.
     const replay = newestReplay()
     if (replay && replay.frame !== null && replay.frame !== undefined) postToVisual(v, replay.frame, "frame")
     if (hlValue !== null) postToVisual(v, hlValue, "id")
+    postTimeToVisual(v, clock.at)
   } else if (m.type === "highlight") {
     const val = m.value
     if (val === null || typeof val === "string" || typeof val === "number") {
       linkHover(typeof val === "number" ? "frame" : "id", val, v)
     }
+  } else if (m.type === "time") {
+    const t = parsePlotInstant(m.value)
+    if (t !== null) scrubInstant(t)
+  } else if (m.type === "timeStep" && (m.dir === 1 || m.dir === -1)) {
+    const times = (v.times?.length ? v.times : newestReplay()?.times) ?? []
+    if (!times.length) return
+    const next = stepInstant(times, clock.at, m.dir)
+    if (next !== null) scrubInstant(next)
   }
 }
 
@@ -2072,11 +2386,33 @@ export function hoverTime(ms: number | null) {
   setTimeAll(ms ?? currentTimeMs())
 }
 
+// Scrub or wheel-scroll directly to a UTC instant (always moves the city clock when past/present,
+// or updates chart cursors alone for forecast moments in the future).
+export function scrubInstant(t: number) {
+  const now = Date.now()
+  if (t <= now - 60e3) {
+    clockSinks.seek(t)
+    return
+  }
+  if (t <= now + 60e3) {
+    clockSinks.live()
+    return
+  }
+  const w = wallOf(t)
+  hoverMs = w
+  setTimeAll(w)
+  for (const v of state.visuals) postTimeToVisual(v, t)
+}
+
+export function scrubTime(ms: number) {
+  scrubInstant(instantOf(ms))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Callouts and animation
 
 function clearCallouts() {
-  state.callouts.forEach((m) => m.remove())
+  state.callouts.forEach(({ marker }) => marker.remove())
   state.callouts = []
 }
 
@@ -2090,7 +2426,8 @@ function addCallouts(items: { title: string; text?: string; lon: number; lat: nu
     box.className = "callout"
     box.innerHTML = `<b>${escapeHtml(it.title)}</b>${it.text ? escapeHtml(it.text) : ""}`
     el.appendChild(box)
-    state.callouts.push(new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -14] }).setLngLat([it.lon, it.lat]).addTo(map))
+    const marker = new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -14] }).setLngLat([it.lon, it.lat]).addTo(map)
+    state.callouts.push({ marker, title: it.title })
   }
 }
 
@@ -2246,9 +2583,9 @@ export type Selection = {
 const SEL_SRC = "sel::src"
 let selection: Selection | null = null
 let pin: maplibregl.Marker | null = null
-const inspectSinks = new Set<(t: InspectTarget) => void>()
+const inspectSinks = new Set<(t: InspectTarget, keyboard?: boolean) => void>()
 
-export function onInspect(fn: (t: InspectTarget) => void) {
+export function onInspect(fn: (t: InspectTarget, keyboard?: boolean) => void) {
   inspectSinks.add(fn)
   return () => { inspectSinks.delete(fn) }
 }
@@ -2320,8 +2657,7 @@ function syncSelection() {
 
 // Fly to one thing, close enough to see it among its neighbours; a building at an angle, with
 // the 3D city on. With reduced motion the camera jumps.
-// Opening the inspector (or the stage) changes the camera padding a moment later, which stops a
-// flight under way; as with a layer's fit, the flight is kept as the framing and flown again.
+// Structural layout changes such as opening the stage keep the destination framed.
 // The zoom a kind is best seen at, where street level isn't (an earthquake, a warning's area).
 export const KIND_ZOOM: Record<string, number> = {}
 
@@ -2336,8 +2672,13 @@ export function flyToThing(center: [number, number], kind?: string) {
     pitch: building ? Math.max(map.getPitch(), 55) : map.getPitch(), essential: true,
   }
   const go = () => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.jumpTo(opts)
-    else map.flyTo({ ...opts, duration: 1600 })
+    const { right = 0, bottom = 0 } = map.getPadding()
+    const offset: [number, number] = [
+      -Math.max(0, overlayInsets.right - right) / 2,
+      -Math.max(0, overlayInsets.bottom - bottom) / 2,
+    ]
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.easeTo({ ...opts, offset, duration: 0 })
+    else map.flyTo({ ...opts, offset, duration: 1600 })
   }
   framed = { ref: "", fit: go }
   go()
@@ -2408,11 +2749,96 @@ export function applyMapUi(ev: any, onError: (text: string) => void) {
   }
 }
 
+function featureMapItem(feature: MapGeoJSONFeature, at: [number, number]): MapItemRef | null {
+  const p = feature.properties ?? {}
+  if (p.cluster) return null
+  const building = cityBuildingId(feature)
+  if (building) return { id: building, name: `Building ${building}`, kind: "building_3d", at }
+  const rawId = typeof p.id === "string" || typeof p.id === "number" ? String(p.id) : ""
+  const ref = feature.layer.id.split("::")[0]
+  const entry = state.layers.get(ref)
+  const name = [p.name, p.label, typeof p.popup === "string" ? p.popup.split("\n", 1)[0] : null, rawId, entry?.spec.title]
+    .find((value): value is string => typeof value === "string" && !!value.trim())
+  const id = rawId && !isLocalId(rawId) ? rawId : undefined
+  if (!name) return null
+  const kind = typeof p.kind === "string" ? p.kind : id ? kindOfId(id) : undefined
+  return { id, kind, name, at, layer: entry ? ref : feature.layer.id }
+}
+
+function featurePoint(feature: MapGeoJSONFeature): [number, number] | null {
+  if (feature.geometry.type !== "Point") return null
+  const { lng, lat } = maplibregl.LngLat.convert(feature.geometry.coordinates as [number, number]).wrap()
+  return [lng, lat]
+}
+
+function htmlMapItems() {
+  const items = state.callouts.map(({ marker, title }) => ({ marker, name: title, kind: "callout" }))
+  if (pin) items.push({ marker: pin, name: "Dropped pin", kind: "spot" })
+  return items.map(({ marker, name, kind }) => {
+    const { lng, lat } = marker.getLngLat().wrap()
+    return { marker, item: { name, kind, at: [lng, lat] } satisfies MapItemRef }
+  })
+}
+
+function mapFeaturesAt({ x, y }: { x: number; y: number }) {
+  if (!styleReady) return []
+  const layers = map.getLayersOrder().filter(clickableLayer)
+  if (!layers.length) return []
+  const exact = map.queryRenderedFeatures([x, y], { layers })
+  return exact.length ? exact : map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers })
+}
+
+function mapItemAt(at: [number, number], point: { x: number; y: number }, target?: EventTarget | null) {
+  if (target instanceof Element) {
+    const marker = htmlMapItems().find(({ marker }) => marker.getElement().contains(target))
+    if (marker) return marker.item
+  }
+  for (const feature of mapFeaturesAt(point)) {
+    const item = featureMapItem(feature, featurePoint(feature) ?? at)
+    if (item) return item
+  }
+  return null
+}
+
+function visibleMarkers() {
+  if (!styleReady) return undefined
+  const { clientWidth, clientHeight } = map.getCanvas()
+  const { top = 0, right = 0, bottom = 0, left = 0 } = map.getPadding()
+  const x2 = clientWidth - Math.max(right, overlayInsets.right)
+  const y2 = clientHeight - Math.max(bottom, overlayInsets.bottom)
+  if (x2 <= left || y2 <= top) return undefined
+  const cx = (left + x2) / 2, cy = (top + y2) / 2
+  const entries = new Map<string, { item: MapItemRef; distance: number }>()
+  const add = (item: MapItemRef) => {
+    const { x, y } = map.project(item.at)
+    if (x < left || x > x2 || y < top || y > y2) return
+    const key = item.id ?? JSON.stringify([item.name, ...item.at])
+    if (!entries.has(key)) entries.set(key, { item, distance: (x - cx) ** 2 + (y - cy) ** 2 })
+  }
+  for (const { item } of htmlMapItems()) add(item)
+  const layers = (map.getStyle()?.layers ?? [])
+    .filter((layer) => (layer.type === "circle" || layer.type === "symbol") && clickableLayer(layer.id))
+    .map((layer) => layer.id)
+  if (layers.length) {
+    const features = map.queryRenderedFeatures([[left, top], [x2, y2]], { layers })
+    for (const feature of features) {
+      const at = featurePoint(feature)
+      if (!at) continue
+      const item = featureMapItem(feature, at)
+      if (item) add(item)
+    }
+  }
+  const limit = 20
+  const items = [...entries.values()].sort((a, b) => a.distance - b.distance).slice(0, limit).map((entry) => entry.item)
+  return { items, truncated: entries.size > limit }
+}
+
 export function mapContext() {
-  const c = map.getCenter()
+  const c = map?.getCenter().wrap()
   return {
-    map_view: { center: [c.lng, c.lat], zoom: map.getZoom() },
+    map_view: c ? { center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() } : undefined,
     layers_on_map: [...state.layers.values()].map((l) => `${l.spec.ref} (${l.spec.title})`),
+    visible_markers: c ? visibleMarkers() : undefined,
     city_3d: CITY.on,
     user_location: useMapUi.getState().me.loc,
     visual_errors: state.visualErrors.splice(0),

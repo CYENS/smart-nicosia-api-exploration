@@ -1,13 +1,10 @@
-"""FastAPI app: serves the map and chat page, behind an optional shared password. The API
+"""FastAPI app: serves the map and chat page, behind optional cookie auth. The API
 routes live in chatbot/routes/, one router per area."""
 
 from __future__ import annotations
 
-import base64
-import binascii
 import logging
 import os
-import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -15,10 +12,12 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from chatbot import moments
 from chatbot.agent import Agent
+from chatbot.auth import AuthMiddleware, router as auth_router
 from chatbot.city import CityData
 from chatbot.citytiles import CityTiles
 from chatbot.collectors import Collectors
@@ -28,6 +27,7 @@ from chatbot.geo import Places
 from chatbot.memory import Memory
 from chatbot.osm3d import OsmBuildings
 from chatbot.overture import Overture
+from chatbot.ratelimit import ChatLimiter
 from chatbot.routes import routers
 from chatbot.routing import Router
 from chatbot.settings import ROOT, STATIC_DIR, load_settings
@@ -87,6 +87,10 @@ async def lifespan(app: FastAPI):
     collectors = Collectors(memory, collect_default=settings.collect,
                             record_default=settings.record)
     app.state.collectors = collectors
+    # The clock reaches as far back as the memory holds the weather; a weather backfill that
+    # ends shows its hours at once.
+    moments.WEATHER_REACH = agent.weather_memory.oldest
+    collectors.on_weather_change = agent.weather_memory.forget
     collectors.start()
     log.info("twin's memory: %s (recording %s, full collection %s)", memory.path,
              "on" if collectors.recording() else "off",
@@ -98,7 +102,7 @@ async def lifespan(app: FastAPI):
     # The registers refresh daily; the first build (parcels, then 3D heights) takes ~2 minutes.
     threading.Thread(target=registers.refresh_if_needed, daemon=True).start()
     yield
-    collectors.stop()
+    collectors.stop(timeout=20.0)
     app.state.city_tiles.stop()
     agent.sky.stop()
     agent.watcher.stop()
@@ -109,43 +113,17 @@ async def lifespan(app: FastAPI):
         memory.recorder.stop()
 
 
-def password_ok(authorization: str | None, password: str) -> bool:
-    """Whether an `Authorization: Basic ...` header carries the password (any username)."""
-    scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "basic":
-        return False
-    try:
-        _, _, given = base64.b64decode(token, validate=True).decode("utf-8").partition(":")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    return secrets.compare_digest(given.encode(), password.encode())
-
-
-class SharedPassword:
-    """Puts the whole site behind one shared password (HTTP Basic) when CHATBOT_PASSWORD is set,
-    so a hosted copy doesn't let anyone spend the API key. The browser asks once and then sends
-    it with every request, the chat stream included."""
-
-    def __init__(self, app) -> None:
-        self.app = app
-
-    async def __call__(self, scope, receive, send) -> None:
-        password = os.environ.get("CHATBOT_PASSWORD")
-        if scope["type"] == "http" and password:
-            headers = dict(scope["headers"])
-            auth = headers.get(b"authorization", b"").decode("latin-1")
-            if not password_ok(auth, password):
-                deny = PlainTextResponse("Password required.", status_code=401, headers={
-                    "WWW-Authenticate": 'Basic realm="Nicosia digital twin", charset="UTF-8"'})
-                await deny(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
-
-
 app = FastAPI(title="Nicosia digital twin", lifespan=lifespan)
+app.state.chat_limiter = ChatLimiter()
 app.add_middleware(GZipMiddleware, minimum_size=4096)  # the register layer and 3D tiles are big
-app.add_middleware(SharedPassword)  # added last, so it runs first
+app.add_middleware(AuthMiddleware)  # added last, so it runs first
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.api_route("/healthz", methods=["GET", "HEAD"])
+def healthz() -> JSONResponse:
+    """Minimal unauthenticated liveness probe for Docker and uptime monitors."""
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/")
@@ -156,6 +134,7 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
+app.include_router(auth_router)
 for router in routers():
     app.include_router(router)
 

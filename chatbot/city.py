@@ -25,7 +25,7 @@ from collector import interpret, parse
 from collector.config import Config
 from collector.http import ApiError, Client
 from collector.interpret import Interpretation
-from collector.jobs import map_cameras, read_camera_csv
+from collector.jobs import map_cameras, read_camera_csv, write_camera_csv
 
 from chatbot.settings import CACHE_DIR, ROOT, TIMEZONE, Settings
 
@@ -174,6 +174,7 @@ class CityData:
         self._attrs_path = CACHE_DIR / "attributes.json"
         self._attrs: dict[str, dict] = {}
         self._attrs_at: dict[str, float] = {}
+        self.camera_csv = ROOT / "data" / "camera_locations.csv"
         self._cameras: list[dict] = []
         self._cameras_at = 0.0
         self._history: dict[tuple, tuple[float, dict[str, list[dict]]]] = {}
@@ -448,8 +449,54 @@ class CityData:
                 return self._cameras
         feeds = parse.parse_analytics(self.client.get_json("analytics"))
         cams = {d.name: (d.lat, d.lon) for d in self.devices_of("Camera")}
-        rows, _ = map_cameras(feeds, cams, read_camera_csv(ROOT / "data" / "camera_locations.csv"))
+        rows, _ = map_cameras(feeds, cams, read_camera_csv(self.camera_csv))
         self.record("cameras", rows)
         with self._lock:
             self._cameras, self._cameras_at = rows, time.time()
         return rows
+
+    def update_camera_location(self, analytics_ids: list[int], lat: float, lon: float,
+                               note: str | None = None) -> list[dict]:
+        """Save hand-edited coordinates and note for unconfirmed analytics camera feeds."""
+        cams = self.traffic_cameras()
+        want = set(analytics_ids)
+        matched = [c for c in cams if c.get("analytics_id") in want]
+        if not matched:
+            raise KeyError(analytics_ids)
+        if any(c.get("location_source") == "device" for c in matched):
+            raise ValueError("Device-matched cameras get their coordinates from Smart Nicosia")
+
+        lat6, lon6 = round(lat, 6), round(lon, 6)
+        csv_rows = read_camera_csv(self.camera_csv)
+        for c in matched:
+            aid = int(c["analytics_id"])
+            row = csv_rows.setdefault(aid, {
+                "analytics_id": aid,
+                "name": c.get("name") or "",
+                "stream_name": c.get("stream_name") or "",
+                "status": c.get("status") or "",
+                "line_names": "",
+                "lat": "",
+                "lon": "",
+                "note": "",
+            })
+            row["lat"] = f"{lat6:.6f}"
+            row["lon"] = f"{lon6:.6f}"
+            if note is not None:
+                row["note"] = note.strip()
+        write_camera_csv(self.camera_csv, csv_rows)
+
+        updated: list[dict] = []
+        with self._lock:
+            new_list: list[dict] = []
+            for c in self._cameras:
+                if c.get("analytics_id") in want:
+                    item = {**c, "lat": lat6, "lon": lon6, "location_source": "manual"}
+                    updated.append(item)
+                    new_list.append(item)
+                else:
+                    new_list.append(c)
+            self._cameras = new_list
+            snap = list(self._cameras)
+        self.record("cameras", snap)
+        return updated

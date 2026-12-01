@@ -5,6 +5,7 @@
 import type { MapGeoJSONFeature } from "maplibre-gl"
 
 import { isLocalId, type LocalThing } from "@/lib/entities"
+import { geometryPart, geometryReadout } from "@/lib/map/answer-geometry"
 
 export type InspectTarget =
   | { id: string; at?: [number, number]; fallback?: LocalThing; note?: LocalThing }
@@ -92,6 +93,21 @@ function local(f: MapGeoJSONFeature, at: [number, number]): LocalThing {
   }
 }
 
+registerClickHandler({
+  id: "answer-geometry",
+  priority: 15,
+  layers: geometryPart,
+  resolve: (f, at) => {
+    const type = f.geometry.type
+    return { local: {
+      ...geometryReadout(f.properties ?? {}),
+      color: f.properties?.color, center: centerOf(f, at), geometry: f.geometry,
+      kind: type.includes("Point") ? "place" : type.includes("LineString") ? "route" : "area",
+      layerRef: f.layer.id.split("::")[0],
+    } }
+  },
+})
+
 // Everything an answer draws: its layers are named "<ref>::<part>".
 registerClickHandler({
   id: "answer-layers",
@@ -110,11 +126,19 @@ registerClickHandler({
 })
 
 // The DLS 3D city: every building, by its DLS id.
+export function cityBuildingId(feature: MapGeoJSONFeature) {
+  const layer = feature.layer.id
+  return (layer === "city3d::fill" || layer === "city3d::ghost") && feature.id !== undefined ? `B${feature.id}` : undefined
+}
+
 registerClickHandler({
   id: "city-3d",
   priority: 5,
   layers: (l) => l === "city3d::fill" || l === "city3d::ghost",
-  resolve: (f, at) => (f.id !== undefined ? { id: `B${f.id}`, at } : null),
+  resolve: (f, at) => {
+    const id = cityBuildingId(f)
+    return id ? { id, at } : null
+  },
 })
 
 // The street lamps that glow after dark.

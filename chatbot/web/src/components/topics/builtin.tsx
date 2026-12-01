@@ -3,12 +3,12 @@
 import { BusFrontIcon, CarFrontIcon, GaugeIcon, SunIcon } from "lucide-react"
 import { useEffect, type ReactNode } from "react"
 
-import { LinePill, RoadLegend } from "@/components/mobility/parts"
+import { LinePill, RoadLegend, TrafficCountsLegend } from "@/components/mobility/parts"
 import { Skeleton } from "@/components/ui/skeleton"
 import { openLayers } from "@/lib/layers-sheet"
 import { nicosiaTime } from "@/lib/map/engine"
 import { moonName } from "@/lib/map/sky"
-import { setBusesOn, setRoadsOn } from "@/lib/mobility/map"
+import { setBusesOn, setRoadsOn, setTrafficCountsOn } from "@/lib/mobility/map"
 import { stalledSentence, usualLine } from "@/lib/mobility/stalled"
 import { useMobility, watchSummary } from "@/lib/mobility/store"
 import { AIR_BANDS, AIR_WORDS, airWords, cap, fmtCount, parkingWord, skyWord, useSky, useStrip } from "@/lib/readouts"
@@ -155,24 +155,60 @@ registerTopic({
 
 function TrafficSummary() {
   const roads = useMobility((s) => s.roads)
+  const counts = useMobility((s) => s.counts)
   const summary = useMobility((s) => s.summary?.roads)
   const { strip, past } = useStrip()
   useEffect(() => watchSummary(), [])
-  if (roads.status === "idle" || roads.status === "loading") return <LeadSkeleton />
-  if (roads.status === "stalled") return <Lead tone="signal" detail={usualLine(roads.usual)}>{stalledSentence(roads.lastMeasuredAt)}</Lead>
-  if (roads.status === "unavailable") {
-    return past
-      ? <Lead>The twin's memory has no road speeds for that moment.</Lead>
-      : <Lead tone="signal">The national traffic feed isn't answering. Try again in a minute.</Lead>
+  const roadsPending = roads.status === "idle" || roads.status === "loading"
+  const countsPending = counts.status === "idle" || counts.status === "loading"
+  if (roadsPending && countsPending) return <LeadSkeleton />
+
+  const hasCounts = (counts.status === "live" || counts.status === "recorded") && counts.cameras > 0
+  const countsVal = fmtCount(counts[counts.metric])
+  const countsUnit = counts.metric === "people" ? "people" : counts.metric === "vehicles" ? "vehicles" : "crossings"
+  const speedText = counts.speedKmh !== null ? `City speed ${Math.round(counts.speedKmh)} km/h.` : ""
+
+  if (roads.status === "stalled") {
+    if (hasCounts) {
+      const busiest = counts.busiest ? `Busiest: ${counts.busiest.camera} (${fmtCount(counts.busiest[counts.metric])}).` : ""
+      return (
+        <Lead detail={[speedText, busiest, usualLine(roads.usual)].filter(Boolean).join(" ")}>
+          {`${fmtCount(counts.cameras)} cameras counted ${countsVal} ${countsUnit} ${past ? "that day" : "today"}.`}
+        </Lead>
+      )
+    }
+    return <Lead tone="signal" detail={usualLine(roads.usual)}>{stalledSentence(roads.lastMeasuredAt)}</Lead>
   }
-  if (roads.status === "no_readings") return <Lead>No road has a reading in the last 30 minutes.</Lead>
+
+  if (roads.status === "unavailable" || roads.status === "no_readings") {
+    if (hasCounts) {
+      const roadNote = roads.status === "no_readings"
+        ? "Road detectors have no reading in the last 30 minutes."
+        : past ? "No road speeds recorded then." : "National road feed isn't answering."
+      const busiest = counts.busiest ? `Busiest: ${counts.busiest.camera} (${fmtCount(counts.busiest[counts.metric])}).` : ""
+      return (
+        <Lead detail={[speedText, busiest, roadNote].filter(Boolean).join(" ")}>
+          {`${fmtCount(counts.cameras)} cameras counted ${countsVal} ${countsUnit} ${past ? "that day" : "today"}.`}
+        </Lead>
+      )
+    }
+    if (roads.status === "unavailable") {
+      return past
+        ? <Lead>The twin's memory has no traffic data for that moment.</Lead>
+        : <Lead tone="signal">Traffic feeds aren't answering. Try again in a minute.</Lead>
+    }
+    return <Lead>No road has a reading in the last 30 minutes.</Lead>
+  }
+
   if (past) {
+    const countsPart = hasCounts ? `${fmtCount(counts.cameras)} cameras counted ${countsVal} ${countsUnit} that day. ` : ""
     return (
-      <Lead detail={`${fmtCount(roads.measured)} of ${fmtCount(roads.total)} road segments had a reading`}>
-        Road speeds as the twin recorded them then.
+      <Lead detail={`${countsPart}${fmtCount(roads.measured)} of ${fmtCount(roads.total)} road segments had a reading`}>
+        Traffic as the twin recorded it then.
       </Lead>
     )
   }
+
   const by = summary?.by_state ?? {}
   const slow = (by.slow ?? 0) + (by.very_slow ?? 0)
   const busy = by.busy ?? 0
@@ -181,21 +217,33 @@ function TrafficSummary() {
   const lead = !summary ? "Road speeds against each road's free flow."
     : slow === 0 ? (busy ? "Busy on a few roads, slow on none." : "Moving freely on the measured roads.")
       : `Slow on ${fmtCount(slow)} of ${fmtCount(roads.measured)} road segments.`
-  const detail = worst && slow > 0 ? `Slowest: ${worst.name}, ${Math.round(worst.speed_kmh)} km/h` : "Updated every 5 minutes"
+  const worstPart = worst && slow > 0 ? `Slowest: ${worst.name}, ${Math.round(worst.speed_kmh)} km/h.` : ""
+  const countsDetail = hasCounts ? `${fmtCount(counts.cameras)} cameras: ${countsVal} ${countsUnit} today.` : ""
+  const detail = [worstPart, speedText, countsDetail].filter(Boolean).join(" ") || "Updated every 5 minutes"
   return <Lead detail={detail}>{lead}</Lead>
 }
 
 registerTopic({
   id: "traffic", label: "Traffic", icon: GaugeIcon, order: 20,
-  description: "Main roads coloured by speed against their free flow",
-  sources: ["road_speeds"],
+  description: "Road speeds and camera counts across the city",
+  sources: ["road_speeds", "smart_nicosia"],
   show: () => {
-    const was = useMobility.getState().roads.on
+    const wasRoads = useMobility.getState().roads.on
+    const wasCounts = useMobility.getState().counts.on
     setRoadsOn(true)
-    return () => setRoadsOn(was)
+    setTrafficCountsOn(true)
+    return () => {
+      setRoadsOn(wasRoads)
+      setTrafficCountsOn(wasCounts)
+    }
   },
   Summary: TrafficSummary,
-  Legend: () => <RoadLegend />,
+  Legend: () => (
+    <div className="flex flex-col gap-3">
+      <TrafficCountsLegend />
+      <RoadLegend />
+    </div>
+  ),
   ask: () => "Which roads are slow right now?",
   deeper: () => workspaceLink("mobility", "Open Mobility"),
 })

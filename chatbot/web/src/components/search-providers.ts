@@ -2,7 +2,7 @@
    server's caches), commands, and the prepared questions. */
 import {
   Building2Icon, CopyIcon, DatabaseIcon, KeyboardIcon, LayersIcon, LocateFixedIcon, MessageSquareTextIcon, MoonIcon,
-  RotateCcwIcon, ShieldAlertIcon, SunIcon, SunMoonIcon, XIcon,
+  RotateCcwIcon, SettingsIcon, ShieldAlertIcon, SunIcon, SunMoonIcon, XIcon,
 } from "lucide-react"
 
 import { newChat, send } from "@/lib/chat"
@@ -16,6 +16,7 @@ import {
 import { QUESTION_GROUPS } from "@/lib/questions"
 import { closeLayers, openLayers } from "@/lib/layers-sheet"
 import { cap } from "@/lib/readouts"
+import { openSettings } from "@/lib/settings"
 import { openSources } from "@/lib/sources"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
 import { selectTopic, useTopics } from "@/lib/registries/topics"
@@ -103,6 +104,10 @@ function commands(): SearchItem[] {
       run: () => openSources(null, searchOpenerElement()), words: "data sources attribution credits licence license publisher about",
     },
     { key: "cmd:keys", icon: KeyboardIcon, title: "Keyboard shortcuts", run: () => useLayout.setState({ shortcutsOpen: true }), words: "keys help" },
+    {
+      key: "cmd:settings", icon: SettingsIcon, title: "Settings", detail: "The map, the weather and rain, alerts, keys",
+      run: () => openSettings(undefined, searchOpenerElement()), words: "preferences options rain weather notifications name",
+    },
   ]
   if (inspecting) list.unshift({ key: "cmd:close", icon: XIcon, title: "Close the inspector", run: closeInspector })
   return list

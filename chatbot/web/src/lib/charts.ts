@@ -2,10 +2,12 @@
    map (hovering a row highlights its device) and to time (a rule at "now" or the time-lapse). */
 import type { Result } from "vega-embed"
 
+import { useClock } from "@/lib/clock"
 import {
-  hoverTime, linkHover, registerChart, registerTimeChart, unregisterView, SODIUM,
+  hoverTime, linkHover, registerChart, registerTimeChart, scrubInstant, unregisterView, SODIUM,
   type ChartLink,
 } from "@/lib/map/engine"
+import { createWheelStepper, nearestInstant, parsePlotInstant, stepInstant } from "@/lib/plot-time"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const INK = "#e4ebf4"
@@ -85,25 +87,60 @@ function rowAtX(view: any, event: MouseEvent, rows: any[], field: string) {
   return null
 }
 
-function wireChart(view: any, link: ChartLink, spec: any) {
+function wireChart(view: any, link: ChartLink, spec: any): () => void {
   const c = registerChart(view, link)
   const rows = spec.data?.values || []
   if (link.key === "frame") {
     const field = xEncodingOf(spec).field
-    view.addEventListener("pointermove", (event: MouseEvent, item: any) => {
+    const frames = [...new Set<number>(
+      rows.map((r: any) => Number(r?.frame)).filter(Number.isFinite),
+    )].sort((a, b) => a - b)
+    let curFrame: number | null = frames.length ? frames[0] : null
+    const container = view.container() as HTMLElement | null
+    if (container) {
+      container.style.cursor = "ew-resize"
+      container.style.touchAction = "pan-y"
+    }
+    const jump = (event: MouseEvent, item: any) => {
       const row = ["frame", "label"].includes(field) ? rowAtX(view, event, rows, field) : item?.datum
-      if (row && row.frame !== undefined) linkHover("frame", row.frame, c)
+      if (row && row.frame !== undefined) {
+        curFrame = Number(row.frame)
+        linkHover("frame", row.frame, c)
+      }
+    }
+    view.addEventListener("pointermove", jump)
+    view.addEventListener("pointerdown", jump)
+    const onWheel = createWheelStepper((dir) => {
+      if (!frames.length) return
+      const idx = curFrame === null ? 0 : frames.indexOf(curFrame)
+      const nextIdx = Math.max(0, Math.min(frames.length - 1, (idx < 0 ? 0 : idx) + dir))
+      curFrame = frames[nextIdx]
+      linkHover("frame", curFrame, c)
     })
+    container?.addEventListener("wheel", onWheel, { passive: false })
+    return () => { container?.removeEventListener("wheel", onWheel) }
   } else {
     view.addEventListener("pointermove", (_: unknown, item: any) => linkHover(link.key, item?.datum?.[link.key] ?? null, c))
     view.addEventListener("pointerout", () => linkHover(link.key, null, c))
   }
+  return () => {}
 }
 
-function wireTimeChart(view: any, spec: any, field: string) {
+function wireTimeChart(view: any, spec: any, field: string): () => void {
   const toMs = (v: unknown) => (typeof v === "number" ? v : Date.parse(String(v)))
-  const times = (spec.data?.values || []).map((r: any) => toMs(r[field])).filter(Number.isFinite).sort((a: number, b: number) => a - b)
-  if (!times.length) return
+  const rawValues = spec.data?.values || []
+  const byWall = new Map<number, { wall: number; instant: number }>()
+  for (const r of rawValues) {
+    const wall = toMs(r?.[field])
+    const instant = parsePlotInstant(r?.[field])
+    if (Number.isFinite(wall) && instant !== null && !byWall.has(wall)) {
+      byWall.set(wall, { wall, instant })
+    }
+  }
+  const pts = [...byWall.values()].sort((a, b) => a.instant - b.instant)
+  if (!pts.length) return () => {}
+  const times = pts.map((p) => p.wall)
+  const instants = pts.map((p) => p.instant)
   let step = Infinity
   for (let i = 1; i < times.length; i++) if (times[i] > times[i - 1]) step = Math.min(step, times[i] - times[i - 1])
   if (!Number.isFinite(step)) step = 3600e3
@@ -111,16 +148,68 @@ function wireTimeChart(view: any, spec: any, field: string) {
   registerTimeChart(view, times[0], times[times.length - 1] + step)
   // A time unit without the date (e.g. hour of day) has no single moment.
   const unit = xEncodingOf(spec).timeUnit
-  if (!unit || /^yearmonthdate/.test(String(unit.unit ?? unit))) {
-    // The pointer picks the row nearest to it: the map's time-lapse jumps to that moment, and
-    // the chart's own line, dot and flag land exactly on the row.
-    view.addEventListener("pointermove", (event: MouseEvent) => {
-      const x = pointerX(view, event), scale = xScale(view)
-      if (x === null || typeof scale?.invert !== "function") return
-      const want = +scale.invert(x)
-      hoverTime(times.reduce((best: number, t: number) => (Math.abs(t - want) < Math.abs(best - want) ? t : best), times[0]))
-    })
-    view.container()?.addEventListener("mouseleave", () => hoverTime(null))
+  if (unit && !/^yearmonthdate/.test(String(unit.unit ?? unit))) return () => {}
+
+  const container = view.container() as HTMLElement | null
+  if (container) {
+    container.style.cursor = "ew-resize"
+    container.style.touchAction = "pan-y"
+  }
+  const nearestAt = (event: MouseEvent) => {
+    const x = pointerX(view, event), scale = xScale(view)
+    if (x === null || typeof scale?.invert !== "function") return null
+    const want = +scale.invert(x)
+    return pts.reduce((best, p) => (Math.abs(p.wall - want) < Math.abs(best.wall - want) ? p : best), pts[0])
+  }
+
+  let dragging = false
+  let futureCursor: number | null = null
+  const onDown = (event: MouseEvent) => {
+    const p = nearestAt(event)
+    if (!p) return
+    dragging = true
+    futureCursor = p.instant
+    scrubInstant(p.instant)
+  }
+  const onMove = (event: MouseEvent) => {
+    const p = nearestAt(event)
+    if (!p) return
+    if (dragging) {
+      futureCursor = p.instant
+      scrubInstant(p.instant)
+    } else {
+      hoverTime(p.wall)
+    }
+  }
+  const onUp = () => { dragging = false }
+  const onLeave = () => { if (!dragging) hoverTime(null) }
+  const onWheel = createWheelStepper((dir) => {
+    const clockAt = useClock.getState().at
+    const next = stepInstant(instants, clockAt, dir, useClock.getState().now)
+    if (next !== null) {
+      scrubInstant(next)
+      return
+    }
+    // Forecast-only chart (all points in the future): step the visual cursor smoothly anyway.
+    const cur = futureCursor !== null ? nearestInstant(instants, futureCursor) : instants[0]
+    const idx = instants.indexOf(cur)
+    const picked = instants[Math.max(0, Math.min(instants.length - 1, idx + dir))]
+    futureCursor = picked
+    scrubInstant(picked)
+  })
+
+  view.addEventListener("pointerdown", onDown)
+  view.addEventListener("pointermove", onMove)
+  window.addEventListener("pointerup", onUp)
+  window.addEventListener("pointercancel", onUp)
+  container?.addEventListener("mouseleave", onLeave)
+  container?.addEventListener("wheel", onWheel, { passive: false })
+
+  return () => {
+    window.removeEventListener("pointerup", onUp)
+    window.removeEventListener("pointercancel", onUp)
+    container?.removeEventListener("mouseleave", onLeave)
+    container?.removeEventListener("wheel", onWheel)
   }
 }
 
@@ -140,9 +229,11 @@ export async function drawChart(el: HTMLElement, chart: ChartPayload, height: nu
     tooltip: { theme: "dark" },
   })
   const view = res.view
-  if (chart.link) wireChart(view, chart.link, chart.spec)
-  if (chart.time_field) wireTimeChart(view, chart.spec, chart.time_field)
+  const cleanups: (() => void)[] = []
+  if (chart.link) cleanups.push(wireChart(view, chart.link, chart.spec))
+  if (chart.time_field) cleanups.push(wireTimeChart(view, chart.spec, chart.time_field))
   return () => {
+    for (const fn of cleanups) fn()
     unregisterView(view)
     res.finalize()
   }

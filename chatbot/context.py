@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -206,13 +207,19 @@ def finished(rows: list[parse.TrafficRow], now: datetime) -> list[parse.TrafficR
 
 
 def cameras_matching(city: CityData, camera: str | None) -> list[dict]:
-    """The traffic cameras whose name contains `camera`; every camera without one."""
+    """The traffic cameras matching `camera` (one name or a comma-separated list of names);
+    every camera without a filter."""
     cams = city.traffic_cameras()
     if not camera:
         return cams
-    q = camera.lower()
-    return [c for c in cams if q in (c["name"] or "").lower()
-            or q in (c.get("stream_name") or "").lower()]
+    terms = [t.strip().lower() for t in re.split(r"[,|]", camera) if t.strip()]
+    if not terms:
+        return cams
+    return [
+        c for c in cams
+        if any(q in (c["name"] or "").lower() or q in (c.get("stream_name") or "").lower()
+               for q in terms)
+    ]
 
 
 def camera_key(cam: dict) -> str:

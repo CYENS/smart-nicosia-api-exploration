@@ -13,7 +13,7 @@ import {
   MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { newChat, useChat } from "@/lib/chat"
+import { newChat, setStageOpen, useChat } from "@/lib/chat"
 import { useGeometry } from "@/lib/geometry"
 import { useLayout } from "@/lib/layout"
 import { openSources } from "@/lib/sources"
@@ -50,8 +50,8 @@ function Conversation() {
       <Button
         variant="secondary"
         className="panel-float absolute z-10 h-10 gap-2 rounded-xl px-3.5"
-        style={{ left: rail + 12, top: belowClock }}
-        onClick={() => useLayout.setState({ chatOpen: true })}
+        style={{ left: desktop ? rail + 12 : 8, top: belowClock }}
+        onClick={() => { if (!desktop) setStageOpen(false); useLayout.setState({ chatOpen: true }) }}
       >
         {busy ? <WallsMark working className="size-4 text-sodium" /> : <MessageSquareTextIcon data-icon="inline-start" />}
         Conversation

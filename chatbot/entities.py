@@ -44,12 +44,13 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from collector.interpret import Interpretation
+from collector.jobs import read_camera_csv
 
 from chatbot import context, eoa, history, lidar, traffic_lines
 from chatbot.city import KINDS, TYPE_TO_KIND, CityData, Device, DeviceState
 from chatbot.dls import DLS, centroid, contains, lonlat_to_tile
 from chatbot.geo import Places, haversine_m, loose, norm
-from chatbot.settings import NICOSIA_BBOX, TIMEZONE
+from chatbot.settings import NICOSIA_BBOX, ROOT, TIMEZONE
 from chatbot.store import STATE_COLORS
 
 log = logging.getLogger(__name__)
@@ -308,6 +309,13 @@ class Entities:
         self._index: tuple[float, tuple, list[dict]] | None = None
 
     # -- lookups -------------------------------------------------------------------------------
+
+    def invalidate(self, *ids: str) -> None:
+        """Drop cached entity records (e.g. after updating a manual camera location)."""
+        with self._lock:
+            for eid in ids:
+                self._cache.pop((eid or "").strip().casefold(), None)
+            self._index = None
 
     def get(self, eid: str, near: tuple[float, float] | None = None) -> dict:
         """The entity with this id. `near` (lon, lat) is a hint for where it is (where it was
@@ -743,13 +751,13 @@ def build_device(ents: Entities, eid: str, near) -> dict | None:
             log.info("no traffic cameras for %s: %s", eid, e)
             cams = []
         if device is None:
-            feed = next((c for c in cams if c.get("name") == eid), None)
-            if feed is None:
+            matched = [c for c in cams if c.get("name") == eid]
+            if not matched:
                 return None
-            if feed.get("device_name"):
-                device = _find_device(city, feed["device_name"])
+            if matched[0].get("device_name"):
+                device = _find_device(city, matched[0]["device_name"])
             if device is None:
-                return feed_entity(ents, feed)
+                return feed_entity(ents, matched)
         feeds = [c for c in cams if c.get("device_name") == device.name]
     kind = TYPE_TO_KIND.get(device.type)
     if kind is None:
@@ -789,7 +797,10 @@ def build_device(ents: Entities, eid: str, near) -> dict | None:
     elif device.type == "Camera":
         attributes += [attr("Location", attrs.get("location")), attr("Make", attrs.get("make")),
                        attr("Model", attrs.get("model")),
-                       attr("Counts traffic", ", ".join(f["name"] for f in feeds) or None)]
+                       attr("Counts traffic", ", ".join(f["name"] for f in feeds) or None),
+                       attr("Coordinates", f"{device.lat:.6f}, {device.lon:.6f}")
+                       if device.lat is not None and device.lon is not None else None,
+                       attr("Position", "from the camera device") if feeds else None]
     attributes += [attr("Last sign of life", _local_text(activity)), attr("Device id", device.name)]
     relations = []
     if state.street:
@@ -809,26 +820,93 @@ def build_device(ents: Entities, eid: str, near) -> dict | None:
                   "url": SMART_NICOSIA, "as_of": _iso(i.as_of)},
                  {"name": "The twin's reading rules", "detail": i.reason}],
         as_of=_iso(i.as_of), has_series=device.type in SERIES or bool(feeds))
+    if feeds:
+        entity["counting_lines"] = _camera_lines(feeds)
     entity["_device"] = device
     entity["_feeds"] = feeds
     return entity
 
 
-def feed_entity(ents: Entities, feed: dict) -> dict:
+def _camera_lines(feeds: list[dict]) -> list[dict]:
+    """Parse configured counting lines across a camera's analytics feeds."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for feed in feeds:
+        raw = feed.get("lines")
+        if isinstance(raw, str):
+            try:
+                parsed = json.loads(raw) if raw.strip() else []
+            except ValueError:
+                parsed = []
+        elif isinstance(raw, list):
+            parsed = raw
+        else:
+            parsed = []
+        for line in parsed:
+            if not isinstance(line, dict):
+                continue
+            name = str(line.get("name") or "")
+            aid = feed.get("analytics_id")
+            key = (aid, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            d = int(line.get("direction") or 0)
+            types = [context.OBJECT_TYPES.get(int(t), str(t)) for t in (line.get("types") or [])]
+            item = {
+                "analytics_id": aid,
+                "feed": feed.get("name"),
+                "name": name,
+                "direction": d,
+                "direction_label": "Two-way" if d == 0 else "One-way",
+                "types": types,
+            }
+            if isinstance(line.get("color"), str) and line["color"]:
+                item["color"] = line["color"]
+            if all(isinstance(line.get(k), (int, float)) for k in ("x1", "y1", "x2", "y2")):
+                for k in ("x1", "y1", "x2", "y2"):
+                    item[k] = float(line[k])
+            if isinstance(line.get("w"), (int, float)) and isinstance(line.get("h"), (int, float)):
+                if line["w"] > 0 and line["h"] > 0:
+                    item["w"] = int(line["w"])
+                    item["h"] = int(line["h"])
+            out.append(item)
+    return out
+
+
+def feed_entity(ents: Entities, feed: dict | list[dict]) -> dict:
     """A traffic counting camera that is not a device in the inventory (placed by hand)."""
-    lat, lon = feed.get("lat"), feed.get("lon")
+    feeds = feed if isinstance(feed, list) else [feed]
+    primary = feeds[0]
+    lat, lon = primary.get("lat"), primary.get("lon")
     relations = ents.nearest_devices(lat, lon) if lat is not None else []
+    analytics_ids = [int(f["analytics_id"]) for f in feeds if f.get("analytics_id") is not None]
+    aids = ", ".join(str(x) for x in analytics_ids)
+    csv_path = getattr(ents.city, "camera_csv", ROOT / "data" / "camera_locations.csv") if ents.city else (ROOT / "data" / "camera_locations.csv")
+    csv_note = ""
+    if analytics_ids:
+        csv_row = read_camera_csv(csv_path).get(analytics_ids[0])
+        if csv_row:
+            csv_note = csv_row.get("note") or ""
     e = new_entity(
-        feed["name"], "camera", f"Camera {feed['name']}", subtitle="Traffic counting camera",
+        primary["name"], "camera", f"Camera {primary['name']}", subtitle="Traffic counting camera",
         geometry=point_geom(lon, lat), center=[lon, lat] if lat is not None else None,
-        state=state_block("camera", (feed.get("status") or "unknown").lower()),
-        attributes=[attr("Stream", feed.get("stream_name")), attr("Analytics id", feed.get("analytics_id")),
+        state=state_block("camera", (primary.get("status") or "unknown").lower()),
+        attributes=[attr("Stream", primary.get("stream_name")), attr("Analytics id", aids or None),
+                    attr("Coordinates", f"{lat:.6f}, {lon:.6f}")
+                    if lat is not None and lon is not None else None,
                     attr("Position", {"device": "from the camera device", "manual": "placed by hand"}
-                         .get(feed.get("location_source") or "", None))],
+                         .get(primary.get("location_source") or "", None))],
         relations=relations,
         sources=[{"source": "smart_nicosia", "name": "Smart Nicosia video analytics", "url": SMART_NICOSIA}],
-        has_series=True)
-    e["_feeds"] = [feed]
+        has_series=True,
+        counting_lines=_camera_lines(feeds),
+        location_edit={
+            "analytics_ids": analytics_ids,
+            "source": primary.get("location_source") or "unplaced",
+            "note": csv_note,
+        })
+    e["_feeds"] = feeds
     return e
 
 

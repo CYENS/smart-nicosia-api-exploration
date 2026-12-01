@@ -81,6 +81,10 @@ It also has:
   comes from the store in about a second, as a line against the typical day, an hour by
   weekday grid, a calendar or a ranking linked to the map. See
   [docs/twin-memory.md](docs/twin-memory.md).
+- **The weather's history.** The twin keeps the weather over the centre hour by hour, and the
+  admin page backfills past years from Open-Meteo (its forecast archive from April 2021, the ERA5
+  reanalysis back to 1940). The city clock replays the weather of any hour it holds, years back
+  too: "Go to a day" on the clock jumps there. See [docs/weather-history.md](docs/weather-history.md).
 - **The street in question.** Ask about one street's traffic (Ledras, Kyriakou Matsi) and the
   street itself is drawn on the map as a line of light, brighter and wider in its busier hours.
 - **Linked charts.** Hovering a bar or point in a chart highlights that device on the map, and
@@ -593,6 +597,7 @@ uv run collector run --once      # one pass over the jobs that are due, then exi
 uv run collector status          # last runs, row counts, freshness, device health, errors
 uv run collector budget          # requests per day at the configured cadences
 uv run collector backfill        # gentle one-off history fetch (default: last 30 days)
+uv run collector weather-backfill --from 2021-04-01   # past weather from Open-Meteo, a month at a time
 uv run pytest
 ```
 
@@ -611,6 +616,7 @@ Data goes to `data/smart_nicosia.duckdb` and the log to `data/collector.log`. Co
 | `traffic_counts` | Daily counts per camera, counting line and object type; hourly city-wide counts |
 | `speeds` | City-wide average speed, 5-minute buckets |
 | `travel_times` | Cyprus NAP Bluetooth travel time and speed per road segment, every 5 minutes |
+| `weather_hours` | The modelled weather over the centre, hour by hour (Open-Meteo, ERA5 before April 2021), with Saharan dust |
 | `traffic_cameras` | 68 analytics feeds: 29 linked to Camera devices by exact name, the rest from `data/camera_locations.csv` |
 | `job_runs`, `api_errors` | What ran, how many requests, what failed |
 

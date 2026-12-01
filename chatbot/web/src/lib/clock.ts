@@ -9,9 +9,12 @@
 import { create } from "zustand"
 
 import {
-  clockKinds, onClock, putLamps, putStates, setClockView, setSwipeAt, type FC, type StatesAt,
+  clockKinds, clockTrafficDays, onClock, putLamps, putStates, putTrafficDay, setClockView, setSwipeAt,
+  type FC, type StatesAt, type TrafficDayHours,
 } from "@/lib/map/engine"
 import { nicosiaWallToDate, skyAt } from "@/lib/map/sky"
+import type { Playback } from "@/lib/map/answer-geometry"
+import { stepInstant } from "@/lib/plot-time"
 import type { Weather } from "@/lib/weather/look"
 
 export const STEP_MS = 15 * 60e3 // the clock's moments are quarter hours
@@ -33,6 +36,7 @@ export type Range = {
   ref?: string // the map layer whose frames these are
   times?: number[] // that layer's frame moments
   live?: boolean // the range runs up to now
+  geometry?: boolean // exact offset-bearing instants, including times beyond now
 }
 export type Compare = { offset: number } | { at: number }
 export type Pin = { at: number; label: string }
@@ -56,6 +60,7 @@ export type Track = {
   kinds: Record<string, number[]>
   events: { t: number; full_bins: number; air: number; faults: number }[]
   earliest: number | null
+  weatherFrom: number | null // the oldest hour of weather the memory holds (it can be years back)
 }
 
 type ClockState = {
@@ -115,11 +120,14 @@ export function wallMs(t: number) {
   return Date.parse(toWall(t))
 }
 
+const yearOf = (t: number) => new Date(t).toLocaleDateString("en-GB", { timeZone: "Asia/Nicosia", year: "numeric" })
+
+// A moment as people read it; the year shows when asked for, and always for another year than this.
 export function fmtMoment(t: number, opts: { year?: boolean; weekday?: boolean } = {}) {
   const d = new Date(t)
   const day = d.toLocaleDateString("en-GB", {
     timeZone: "Asia/Nicosia", weekday: opts.weekday === false ? undefined : "short", day: "numeric", month: "short",
-    year: opts.year ? "numeric" : undefined,
+    year: opts.year || yearOf(t) !== yearOf(Date.now()) ? "numeric" : undefined,
   })
   const time = d.toLocaleTimeString("en-GB", { timeZone: "Asia/Nicosia", hour: "2-digit", minute: "2-digit" })
   return `${day}, ${time}`
@@ -149,10 +157,18 @@ export function spanMs(span: Span) {
   return SPANS.find((s) => s.id === span)!.ms
 }
 
-// The oldest moment the clock goes to: the memory's oldest record, and never past 62 days.
-export function earliest(s = get()) {
+// The oldest moment the devices go back to: the memory's oldest record, and never past 62 days.
+export function devicesFrom(s = get()) {
   const floor = s.now - MAX_BACK_MS
   return snap(Math.max(floor, s.track?.earliest ?? floor))
+}
+
+// The oldest moment the clock goes to: as far as the devices go, or further back while the memory
+// holds the weather from further back (the devices read as unknown there).
+export function earliest(s = get()) {
+  const devices = devicesFrom(s)
+  const weather = s.track?.weatherFrom
+  return weather != null && weather < devices ? snap(weather) : devices
 }
 
 export function compareAt(s = get()): number | null {
@@ -169,7 +185,7 @@ export function moment(s = get()) {
 
 function clampWindow(end: number, span: Span, now: number) {
   const ms = spanMs(span)
-  return Math.min(now, Math.max(end, now - MAX_BACK_MS + ms))
+  return Math.min(now, Math.max(end, Math.min(now, earliest() + ms)))
 }
 
 // Keep `t` inside the track's window, moving the window as little as possible (with a tenth of
@@ -182,10 +198,18 @@ function follow(t: number, s = get()) {
   return clampWindow(end, s.span, s.now)
 }
 
+// A moment asked for (a link, the chat) before the track said how far back the weather goes: it is
+// asked for again once the track is in.
+let wanted: number | null = null
+
 export function setAt(t: number | null, opts: { keepPlaying?: boolean } = {}) {
   const s = get()
-  if (t !== null && t >= s.now - 60e3) t = null
-  if (t !== null) t = Math.max(earliest(s), snap(t))
+  wanted = t !== null && s.track === null && t < earliest(s) ? t : null
+  if (t !== null && s.range?.geometry) t = Math.max(s.range.start, Math.min(s.range.end, t))
+  else {
+    if (t !== null && t >= s.now - 60e3) t = null
+    if (t !== null) t = Math.max(earliest(s), snap(t))
+  }
   const playing = opts.keepPlaying ? s.playing : false
   if (playing !== s.playing) stopLoop()
   set({ at: t, playing, windowEnd: t === null ? s.now : follow(t, s) })
@@ -258,7 +282,9 @@ export function setRange(r: Range | null, opts: { play?: boolean; at?: number } 
 }
 
 export function clearRange() {
+  const s = get()
   setRange(null)
+  if (s.range?.geometry) setAt(s.at)
 }
 
 // The moments a play steps through: a layer's own frames, else every `step` across the range
@@ -266,6 +292,11 @@ export function clearRange() {
 function nextMoment(s = get()): number | null {
   const t = s.at ?? s.now
   const r = s.range
+  if (r?.geometry) {
+    if (t >= r.end) return null
+    if (t < r.start) return r.start
+    return Math.min(r.end, r.start + (Math.floor((t - r.start) / r.step) + 1) * r.step)
+  }
   if (r?.times?.length) {
     const next = r.times.find((x) => x > t + 1)
     return next ?? null
@@ -300,6 +331,36 @@ export function pause() {
   set({ playing: false })
 }
 
+export function stepToTimes(times: number[], dir: 1 | -1) {
+  const s = get()
+  const next = stepInstant(times, s.at, dir, s.now)
+  if (next === null) return
+  pause()
+  setAt(next)
+}
+
+export function playTimes(times: number[], title: string) {
+  const s = get()
+  if (s.playing) { pause(); return }
+  const past = times.filter((t) => t <= s.now + 60e3)
+  if (past.length < 2) return
+  let step = Infinity
+  for (let i = 1; i < past.length; i++) {
+    const d = past[i] - past[i - 1]
+    if (d > 0 && d < step) step = d
+  }
+  if (!Number.isFinite(step)) step = HOUR
+  const startAt = s.at !== null && s.at >= past[0] && s.at < past[past.length - 1] ? s.at : past[0]
+  setRange({
+    start: past[0],
+    end: past[past.length - 1],
+    step,
+    title,
+    times: past,
+    live: past[past.length - 1] >= s.now - step * 1.5,
+  }, { play: true, at: startAt })
+}
+
 export function togglePlay() {
   if (get().playing) pause()
   else play()
@@ -321,6 +382,7 @@ async function tick() {
   }
   const t0 = performance.now()
   setAt(next, { keepPlaying: true })
+  if (s.range?.geometry && next === s.range.end) { pause(); return }
   // A moment read from the server is on the map before the next one is asked for.
   await settled()
   if (!get().playing) return
@@ -349,10 +411,11 @@ async function json<T>(url: string, signal: AbortSignal): Promise<T> {
 const stripCache = new Map<number, Strip>()
 const lampsCache = new Map<number, FC>()
 const statesCache = new Map<string, StatesAt>()
+const trafficDayCache = new Map<string, TrafficDayHours>()
 
-function remember<K, V>(m: Map<K, V>, k: K, v: V) {
+function remember<K, V>(m: Map<K, V>, k: K, v: V, limit = 160) {
   m.set(k, v)
-  if (m.size > 160) m.delete(m.keys().next().value as K)
+  if (m.size > limit) m.delete(m.keys().next().value as K)
 }
 
 // Everything the map and the strip need for one moment, from the caches or the server: the
@@ -368,12 +431,23 @@ async function loadMoment(t: number, signal: AbortSignal) {
     const key = `${kind}@${t}`
     if (!statesCache.has(key)) jobs.push(json<StatesAt>(`/api/clock/states?kind=${kind}&${q}`, signal).then((st) => remember(statesCache, key, st)))
   }
+  // The camera counts reach back 62 days, however far back the weather goes.
+  const trafficDays = clockTrafficDays(t).filter((day) => fromWall(`${day}T23:59`) >= get().now - MAX_BACK_MS)
+  for (const day of trafficDays) {
+    if (!trafficDayCache.has(day)) {
+      jobs.push(json<TrafficDayHours>(`/api/traffic-hours?day=${encodeURIComponent(day)}`, signal).then((d) => remember(trafficDayCache, day, d, 16)))
+    }
+  }
   await Promise.all(jobs)
   if (signal.aborted) return
   if (lampsCache.has(t)) putLamps(t, lampsCache.get(t)!)
   for (const kind of kinds) {
     const st = statesCache.get(`${kind}@${t}`)
     if (st) putStates(t, kind, st)
+  }
+  for (const day of trafficDays) {
+    const d = trafficDayCache.get(day)
+    if (d) putTrafficDay(day, d)
   }
   return stripCache.get(t)
 }
@@ -387,13 +461,17 @@ function load(immediate: boolean) {
     const at = s.at
     const other = compareAt(s)
     const jobs: Promise<unknown>[] = []
-    if (at !== null) {
+    if (at !== null && s.range?.geometry && (at >= s.now - 60e3 || at < earliest(s))) {
+      set({ strip: null })
+    } else if (at !== null) {
       jobs.push(loadMoment(at, mine.signal).then((strip) => { if (!mine.signal.aborted && strip) set({ strip }) }))
     } else {
       jobs.push(loadLive(mine.signal))
     }
-    if (other !== null) {
+    if (other !== null && other < s.now - 60e3) {
       jobs.push(loadMoment(other, mine.signal).then((strip) => { if (!mine.signal.aborted && strip) set({ compareStrip: strip }) }))
+    } else {
+      set({ compareStrip: null })
     }
     set({ loading: true, error: null })
     pending = Promise.all(jobs).then(
@@ -423,10 +501,12 @@ export async function loadTrack() {
         status: t.status, message: t.message, start, coverage: t.coverage.all, kinds: t.coverage.kinds,
         events: (t.events as { t: string; full_bins: number; air: number; faults: number }[]).map((e) => ({ ...e, t: fromWall(e.t) })),
         earliest: t.earliest ? fromWall(t.earliest) : null,
+        weatherFrom: t.weather?.from ? fromWall(t.weather.from) : null,
       },
     })
+    if (wanted !== null) setAt(wanted)
   } catch {
-    set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null } }))
+    set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null, weatherFrom: null } }))
   }
 }
 
@@ -451,6 +531,7 @@ export function startClock() {
   window.setInterval(loadTrack, 5 * 60e3)
   onClock({
     range: rangeFromLayer,
+    geometryRange: rangeFromGeometry,
     gone: layerRangeGone,
     reload: reloadMoment,
     covers: (t) => {
@@ -458,17 +539,21 @@ export function startClock() {
       return !!r && t >= r.start - r.step / 2 && t <= r.end + r.step / 2
     },
     seek: (t) => { pause(); setAt(t) },
+    live: () => goLive(),
   })
   let last = { at: get().at, compare: compareAt(), swipe: get().swipe }
+  let lastNow = get().now
   useClock.subscribe((s) => {
     if (s.swipe !== last.swipe) { last.swipe = s.swipe; setSwipeAt(s.swipe) }
     const next = { at: s.at, compare: compareAt(s), swipe: s.swipe }
-    if (next.at === last.at && next.compare === last.compare) return
+    const liveTick = next.at === null && lastNow !== s.now
+    lastNow = s.now
+    if (!liveTick && next.at === last.at && next.compare === last.compare) return
     const keyed = s.playing || (last.at === null) !== (next.at === null)
     last = next
     setClockView(next.at, next.compare)
     if (next.compare === null) set({ compareStrip: null })
-    load(keyed)
+    if (!liveTick) load(keyed)
   })
   setSwipeAt(get().swipe)
   setClockView(get().at, compareAt())
@@ -489,6 +574,12 @@ export function rangeFromLayer(ref: string, title: string, iso: string[]) {
   const end = times[times.length - 1]
   addPin(times[0], title)
   setRange({ start: times[0], end, step, title, ref, times, live: end >= Date.now() - step * 1.5 }, { play: true })
+}
+
+function rangeFromGeometry(ref: string, title: string, playback: Playback) {
+  const start = Date.parse(playback.start), end = Date.parse(playback.end)
+  setExpanded(true)
+  setRange({ start, end, step: playback.step_seconds * 1000, title, ref, geometry: true }, { play: true })
 }
 
 export function layerRangeGone(ref: string) {
@@ -535,5 +626,6 @@ export function clockContext() {
     range: s.range ? [toWall(s.range.start), toWall(s.range.end)] : null,
     playing: s.playing,
     compare: other !== null ? toWall(other) : null,
+    forecast: s.at !== null && !!s.range?.geometry && s.at > s.now,
   }
 }

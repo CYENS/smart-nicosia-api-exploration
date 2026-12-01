@@ -169,7 +169,7 @@ def test_the_strip_and_the_lamps_at_a_moment(agent):
     strip = live_routes.overview(REQUEST, at="2026-11-20T20:00")
     assert strip["live"] is False and strip["parking"]["free"] == 1
     assert strip["weather"] == {"temp_c": 14.2, "sky": "clear sky", "daylight": False,
-                                "dust_ugm3": None, "aod": None}
+                                "dust_ugm3": None, "aod": None, "source": "forecast"}
     lamps = json.loads(live_routes.lamps(REQUEST, at=str(ms(FRI_2000))).body)
     assert lamps["known"] is False and lamps["features"][0]["properties"]["state"] == "unknown"
     with pytest.raises(HTTPException) as e:

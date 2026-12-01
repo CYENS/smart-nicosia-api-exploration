@@ -697,7 +697,7 @@ def test_system_prompt_has_no_per_turn_values():
     assert "{" not in agent_mod.SYSTEM_PROMPT and "2026" not in agent_mod.SYSTEM_PROMPT
 
 
-# -- shared password ----------------------------------------------------------------------------
+# -- auth gate ----------------------------------------------------------------------------------
 
 
 def _basic(user: str, password: str) -> str:
@@ -705,16 +705,17 @@ def _basic(user: str, password: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
-def test_password_ok_takes_any_username():
-    from chatbot.server import password_ok
-    assert password_ok(_basic("", "s3cret"), "s3cret")
-    assert password_ok(_basic("anyone", "s3cret"), "s3cret")
-    assert password_ok(_basic("x", "pa:ss"), "pa:ss")  # only the first colon splits
+def test_basic_user_takes_any_username_in_legacy_password_mode():
+    from chatbot.auth import basic_user
+    users = {"*": "s3cret"}
+    assert basic_user(_basic("", "s3cret"), users) == "guest"
+    assert basic_user(_basic("anyone", "s3cret"), users) == "anyone"
+    assert basic_user(_basic("x", "pa:ss"), {"*": "pa:ss"}) == "x"  # only the first colon splits
     for bad in (None, "", _basic("x", "wrong"), "Bearer s3cret", "Basic %%%", "Basic czNjcmV0"):
-        assert not password_ok(bad, "s3cret")
+        assert basic_user(bad, users) is None
 
 
-def _call(app, headers=()):
+def _call(app, path="/", headers=()):
     sent = []
 
     async def receive():
@@ -723,28 +724,35 @@ def _call(app, headers=()):
     async def send(message):
         sent.append(message)
 
-    scope = {"type": "http", "method": "GET", "path": "/", "headers": list(headers)}
+    scope = {"type": "http", "method": "GET", "path": path, "query_string": b"", "headers": list(headers)}
     asyncio.run(app(scope, receive, send))
     return sent
 
 
-def test_shared_password_guards_the_site_only_when_set(monkeypatch):
-    from chatbot.server import SharedPassword
+def test_auth_middleware_guards_the_site_only_when_set(monkeypatch):
+    from chatbot.auth import AuthMiddleware, hash_password
 
     async def inner(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
-    guarded = SharedPassword(inner)
-    monkeypatch.delenv("CHATBOT_PASSWORD", raising=False)
+    guarded = AuthMiddleware(inner)
+    for var in ("CHATBOT_USERS", "CHATBOT_USERNAME", "CHATBOT_PASSWORD"):
+        monkeypatch.delenv(var, raising=False)
     assert _call(guarded)[0]["status"] == 200
 
     monkeypatch.setenv("CHATBOT_PASSWORD", "s3cret")
-    denied = _call(guarded)[0]
-    assert denied["status"] == 401
-    assert any(k == b"www-authenticate" and v.startswith(b"Basic") for k, v in denied["headers"])
-    assert _call(guarded, [(b"authorization", _basic("x", "nope").encode())])[0]["status"] == 401
-    assert _call(guarded, [(b"authorization", _basic("x", "s3cret").encode())])[0]["status"] == 200
+    redirected = _call(guarded, path="/")[0]
+    assert redirected["status"] == 302
+    assert any(k == b"location" and v == b"/login?next=/" for k, v in redirected["headers"])
+    assert _call(guarded, path="/api/health")[0]["status"] == 401
+    assert _call(guarded, path="/", headers=[(b"authorization", _basic("x", "nope").encode())])[0]["status"] == 302
+    assert _call(guarded, path="/", headers=[(b"authorization", _basic("x", "s3cret").encode())])[0]["status"] == 200
+
+    monkeypatch.delenv("CHATBOT_PASSWORD", raising=False)
+    monkeypatch.setenv("CHATBOT_USERS", f"alice:{hash_password('topsecret')}")
+    assert _call(guarded, path="/api/health", headers=[(b"authorization", _basic("bob", "topsecret").encode())])[0]["status"] == 401
+    assert _call(guarded, path="/api/health", headers=[(b"authorization", _basic("alice", "topsecret").encode())])[0]["status"] == 200
 
 
 # -- the strip's cache --------------------------------------------------------------------------
@@ -778,3 +786,27 @@ def test_a_failed_read_is_tried_again_after_a_minute_not_its_whole_ttl(monkeypat
     assert overview.cached("short", 10, lambda: None) is None
     now[0] += 11
     assert overview.cached("short", 10, lambda: "back") == "back"
+
+
+def test_cameras_matching_supports_multiple_terms():
+    from types import SimpleNamespace
+    from chatbot import context
+    from chatbot.tools.city import camera_street
+
+    cams = [
+        {"name": "Ledras End", "stream_name": "Ledras End"},
+        {"name": "Makariou Avenue cam08", "stream_name": "Makariou Avenue cam08"},
+        {"name": "CYENS Centre", "stream_name": "CYENS Centre"},
+    ]
+    fake_city = SimpleNamespace(traffic_cameras=lambda: cams)
+    assert [c["name"] for c in context.cameras_matching(fake_city, "Ledras, CYENS")] == [
+        "Ledras End", "CYENS Centre",
+    ]
+    assert [c["name"] for c in context.cameras_matching(fake_city, "cyens | makariou")] == [
+        "Makariou Avenue cam08", "CYENS Centre",
+    ]
+    fake_ctx = SimpleNamespace(router=SimpleNamespace(street_through=lambda pts: [[33.36, 35.17]]))
+    assert camera_street(fake_ctx, "Ledras, CYENS", [(35.17, 33.36)]) is None
+    assert camera_street(fake_ctx, "Ledras", [(35.17, 33.36)]) == {
+        "name": "Ledras", "coordinates": [[33.36, 35.17]],
+    }

@@ -89,6 +89,19 @@ def readouts(m: Moments, at: datetime | None, ctx: ToolContext | None = None) ->
     return out
 
 
+WEATHER_KEYS = ("temp_c", "sky", "cloud_pct", "rain_mm", "snow_cm", "wind_kmh", "visibility_m",
+                "dust_ugm3", "source")
+
+
+def weather_then(ctx: ToolContext, at: datetime) -> dict | None:
+    """The modelled weather of the hour holding a past moment, compactly: from the memory, which
+    can hold it years back (chatbot/weather_memory.py). None: not known."""
+    from chatbot.overview import past_weather
+
+    w = past_weather(ctx.weather_memory, ctx.settings, ctx.city.now(), at)
+    return {k: w.get(k) for k in WEATHER_KEYS if w.get(k) is not None} if w else None
+
+
 @tool("set_city_time",
       "Set the city clock: the one time control the whole twin follows (the night lamps, the "
       "layers on the map, the strip of readouts, the sky and base map, the inspector and the "
@@ -102,8 +115,10 @@ def readouts(m: Moments, at: datetime | None, ctx: ToolContext | None = None) ->
       "the events logged in the hour before. Returns a data_ref with one row per readout "
       "(value at the moment, and then at the compared moment). With `kind`, also a layer_ref of "
       "those devices as they were (with then_state and changed when comparing) and a data_ref "
-      "of them, linked by id. The clock reaches back 62 days; moments the memory holds "
-      "nothing for show as unknown.",
+      "of them, linked by id, and the modelled weather of the hour (`weather`: temperature, sky, "
+      "cloud, rain, wind, visibility, dust; `source` era5 is the coarser reanalysis). The clock "
+      "reaches back 62 days for the devices, and years back where the memory holds the weather: "
+      "there only the weather is known and the devices show as unknown.",
       obj({
           "at": {"type": "string",
                  "description": "The moment to show, local time ('2026-11-21T21:00'). Inside a "
@@ -183,9 +198,12 @@ def h_set_city_time(ctx: ToolContext, a: dict) -> dict:
         res["range"] = rng["label"]
         res["playing"] = bool(a.get("play", True))
     res["readouts"] = here
+    if at is not None:
+        res["weather"] = weather_then(ctx, at)
     res["events_in_the_hour_before"] = m.events_near(at or now)
     if then is not None:
         res["compare"] = {"at": label(frame_of(then)), "readouts": there,
+                          "weather": weather_then(ctx, then),
                           "events_in_the_hour_before": m.events_near(then)}
     rows = []
     for key, lab, unit, _ in READOUTS:

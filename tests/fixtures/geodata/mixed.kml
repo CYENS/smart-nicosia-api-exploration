@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <NetworkLink><Link><href>https://example.org/unused.kml</href></Link></NetworkLink>
+    <Placemark>
+      <name>Mixed KML</name>
+      <ExtendedData><Data name="category"><value>Fixture</value></Data></ExtendedData>
+      <MultiGeometry>
+        <Point><coordinates>33.3608,35.1704,0</coordinates></Point>
+        <LineString><coordinates>33.3608,35.1718 33.3621,35.1719</coordinates></LineString>
+        <Polygon><outerBoundaryIs><LinearRing><coordinates>
+          33.363,35.1700 33.364,35.1700 33.364,35.1715 33.363,35.1715 33.363,35.1700
+        </coordinates></LinearRing></outerBoundaryIs></Polygon>
+      </MultiGeometry>
+    </Placemark>
+  </Document>
+</kml>

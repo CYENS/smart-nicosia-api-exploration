@@ -179,3 +179,25 @@ def test_backfill_records_coverage_per_device(bf_cfg, bf_client):
     assert q(bf_cfg, "SELECT device, epoch_ms(start_ts), epoch_ms(end_ts) FROM coverage "
                      "ORDER BY device") == [("YP1", ms(NOW - timedelta(days=2)), ms(NOW)),
                                             ("YP2", ms(NOW - timedelta(days=2)), ms(NOW))]
+
+
+def test_stop_event_cancels_cleanly_and_reports_progress(bf_cfg, bf_client):
+    import threading
+
+    stop = threading.Event()
+    updates = []
+
+    def on_progress(p):
+        updates.append(p)
+        if p["requests"] >= 2:
+            stop.set()
+
+    res = run_backfill(
+        bf_cfg, opts(what=("traffic",), since=NOW - timedelta(days=45)),
+        client=bf_client, log_fn=lambda m: None, stop=stop, on_progress=on_progress,
+    )
+    assert res.stopped is True
+    assert res.stopped_by_budget is False
+    assert res.requests < 45
+    assert updates and updates[-1]["message"] == "Stopped"
+    assert q(bf_cfg, "SELECT status FROM job_runs WHERE job = 'backfill'") == [("partial",)]

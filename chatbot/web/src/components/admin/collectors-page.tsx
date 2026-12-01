@@ -10,11 +10,13 @@ import { ArrowLeftIcon, ArrowRightIcon, CircleAlertIcon, CircleCheckIcon, Histor
 import { Fragment, useEffect, useState } from "react"
 import { toast } from "sonner"
 
+import { BackfillDialog, BackfillStatusCard } from "@/components/admin/backfill-panel"
 import { CollectionHistory, COLLECTION_HISTORY_URL } from "@/components/admin/collection-history"
 import { HowSheet } from "@/components/admin/how-sheet"
 import { Dot, JobRow, type Tone } from "@/components/admin/job-row"
 import { SourceLink } from "@/components/admin/source-link"
 import { UnlockButton } from "@/components/admin/unlock"
+import { WeatherSection } from "@/components/admin/weather-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -27,12 +29,13 @@ import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   ago, clockTime, loadCollectors, lockChanges, number, setCollecting, setRecording, startPolling,
-  useCollectors, type CollectorsReport,
+  useCollectors, type BackfillReport, type CollectorsReport,
 } from "@/lib/collectors"
 
 // Changes need the admin password. Locked: a button to enter it (kept for this tab only).
@@ -159,15 +162,17 @@ function BudgetCard({ r }: { r: CollectorsReport }) {
         ) : (
           <p>Budget {number(limit)} a day. {number(last_24h)} sent in the last 24 hours.</p>
         )}
-        {other_per_day > 0 && <p>Road travel times ({number(other_per_day)} a day) don't count.</p>}
+        {other_per_day > 0 && <p>Other services (road travel times, the weather: {number(other_per_day)} a day) don't count.</p>}
       </CardContent>
     </Card>
   )
 }
 
-function MemoryCard({ r }: { r: CollectorsReport }) {
+function MemoryCard({ r, onOpenBackfill }: { r: CollectorsReport; onOpenBackfill: () => void }) {
   const pending = useCollectors((s) => !!s.pending.recording)
   const rec = r.recorder
+  const bf = r.backfill
+  const bfActive = bf.status === "running" || bf.status === "stopping" || bf.elsewhere_now
   const file = r.store.path.split(/[\\/]/).pop()
 
   async function set(on: boolean) {
@@ -185,7 +190,7 @@ function MemoryCard({ r }: { r: CollectorsReport }) {
           {r.store.size_mb != null && <span className="font-readout text-muted-foreground">{number(r.store.size_mb)} MB</span>}
         </CardTitle>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-1 flex-col gap-3">
         {r.store.status !== "ok" && r.store.message && (
           <Alert>
             <CircleAlertIcon />
@@ -204,7 +209,23 @@ function MemoryCard({ r }: { r: CollectorsReport }) {
             </FieldDescription>
           </FieldContent>
         </Field>
+        <p className="text-xs text-muted-foreground">
+          {bf.last_run?.started
+            ? `Last backfill ${ago(bf.last_run.started)}${bf.last_run.requests != null ? ` (${number(bf.last_run.requests)} requests)` : ""}.`
+            : "No history backfill run yet."}
+        </p>
       </CardContent>
+      <CardFooter>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!r.admin.unlocked || bfActive}
+          onClick={onOpenBackfill}
+        >
+          {bfActive ? <Spinner data-icon="inline-start" /> : <HistoryIcon data-icon="inline-start" />}
+          {bfActive ? "Backfill running" : "Backfill history"}
+        </Button>
+      </CardFooter>
     </Card>
   )
 }
@@ -325,6 +346,10 @@ function Failed({ message }: { message: string | null }) {
 export function CollectorsPage() {
   const { report, status, error } = useCollectors()
   const showHistory = new URLSearchParams(location.search).get("view") === "history"
+  const [backfillOpen, setBackfillOpen] = useState(false)
+  const [backfillKey, setBackfillKey] = useState(0)
+  const [backfillSeed, setBackfillSeed] = useState<BackfillReport["options"]>(null)
+  const [dismissedRunAt, setDismissedRunAt] = useState<string | null>(null)
 
   useEffect(() => {
     document.title = showHistory ? "Collection history, Nicosia digital twin" : "Collectors, Nicosia digital twin"
@@ -334,6 +359,15 @@ export function CollectorsPage() {
     }
     return startPolling()
   }, [showHistory])
+
+  function openBackfillDialog(seed: BackfillReport["options"]) {
+    setBackfillSeed(seed)
+    setBackfillKey((k) => k + 1)
+    setBackfillOpen(true)
+  }
+
+  const runKey = report ? (report.backfill.started_at ?? "done") : null
+  const backfillDismissed = dismissedRunAt !== null && runKey !== null && dismissedRunAt === runKey
 
   return (
     <TooltipProvider delay={250}>
@@ -380,8 +414,18 @@ export function CollectorsPage() {
                   <div className="grid gap-3 md:grid-cols-3">
                     <CollectionCard r={report} />
                     <BudgetCard r={report} />
-                    <MemoryCard r={report} />
+                    <MemoryCard
+                      r={report}
+                      onOpenBackfill={() => openBackfillDialog(null)}
+                    />
                   </div>
+                  <BackfillStatusCard
+                    report={report}
+                    dismissed={backfillDismissed}
+                    onDismiss={() => setDismissedRunAt(runKey)}
+                    onContinue={(opts) => openBackfillDialog(opts)}
+                  />
+                  <WeatherSection r={report} />
                   <Jobs r={report} />
                   <Unrecorded r={report} />
                   <RecentErrors r={report} />
@@ -390,6 +434,15 @@ export function CollectorsPage() {
             </>
           )}
         </main>
+        {report && (
+          <BackfillDialog
+            open={backfillOpen}
+            onOpenChange={setBackfillOpen}
+            report={report}
+            initialOptions={backfillSeed}
+            formKey={backfillKey}
+          />
+        )}
         <HowSheet />
         <Toaster position="bottom-center" containerAriaLabel="Notifications" />
       </div>

@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from zoneinfo import ZoneInfo
 
@@ -128,6 +129,8 @@ def test_analytics_feeds():
     f = next(f for f in feeds if f.analytics_id == 88)
     assert f.name == "Kallipoleos (Agora Agiou Antoniou)"
     assert len(f.line_names) == 4
+    first_line = json.loads(f.lines_json)[0]
+    assert {"x1", "y1", "x2", "y2", "color", "w", "h"} <= set(first_line)
 
 
 def test_camera_mapping_matches_29_by_exact_name():

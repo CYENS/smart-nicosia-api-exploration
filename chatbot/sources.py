@@ -201,6 +201,17 @@ SOURCES: tuple[Source, ...] = (
         refresh="Every 15 minutes",
         credit="Weather: Open-Meteo"),
     Source(
+        "weather_history", "Past weather (Open-Meteo and ERA5)", "the weather archive",
+        "Open-Meteo, with the ECMWF ERA5 reanalysis from the Copernicus Climate Change Service",
+        "The weather over central Nicosia hour by hour, kept in the twin's memory for the city "
+        "clock: Open-Meteo's archive of past forecasts from April 2021, with every field the map "
+        "draws, and the ERA5 reanalysis back to 1940, coarser and without visibility. Saharan "
+        "dust from 2019 (CAMS). Filled by the weather job and the admin page's weather backfill",
+        "Weather", url="https://open-meteo.com/en/docs/historical-forecast-api",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Every hour while collecting; older years when a backfill runs",
+        credit="Past weather: Open-Meteo, ERA5 (Copernicus)"),
+    Source(
         "rainviewer", "RainViewer rain radar", "RainViewer", "RainViewer",
         "Where it rains: the radar of the last two hours, ten minutes apart",
         "Weather", url="https://www.rainviewer.com/api.html",
@@ -333,6 +344,12 @@ SOURCES: tuple[Source, ...] = (
         refresh="Read again once a day, with a saved copy when a register can't be read",
         credit="Registers: ΕΟΑ"),
     Source(
+        "nasa_eclipses", "NASA solar eclipse predictions", "NASA GSFC",
+        "Fred Espenak, NASA's Goddard Space Flight Center",
+        "Published Besselian elements underlying the sampled solar eclipse paths and shadows in the geodata catalog",
+        "Weather", url="https://eclipse.gsfc.nasa.gov/SEcat5/beselm.html",
+        credit="Eclipse predictions: Fred Espenak, NASA GSFC"),
+    Source(
         "twin_memory", "The twin's memory", "the twin's memory", "This twin",
         "History, the usual for each hour, and the city clock: what the sources above reported, "
         "kept as it arrived",
@@ -418,22 +435,40 @@ SOURCES: tuple[Source, ...] = (
         licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
         refresh="A copy kept with the twin"),
     Source(
+        "flightradar24", "Live flights (Flightradar24)", "Flightradar24",
+        "Flightradar24 AB",
+        "Flights over Cyprus and its approaches, and every flight to or from Larnaca and Paphos "
+        "wherever it is: callsign, flight number, airline, origin and "
+        "destination, aircraft type and registration, altitude, speed, vertical rate and squawk, "
+        "and a flight's whole trail when it is opened. Read from the feed behind Flightradar24's "
+        "own web map, which is not an open data service: the twin uses it without permission, "
+        "against Flightradar24's terms, and it may stop answering at any time",
+        "Sky",
+        url="https://www.flightradar24.com/",
+        licence="Proprietary, no reuse licence (unofficial use, against its terms)",
+        licence_url="https://www.flightradar24.com/terms-and-conditions",
+        refresh="One request for the whole island every 12 seconds and one for Larnaca and "
+                "Paphos flights every 30 seconds at most while open; a "
+                "flight's details only when it is opened, kept 5 minutes; recorded for 24 hours",
+        credit="Flights: Flightradar24 (unofficial)"),
+    Source(
         "adsb_lol", "Live aircraft (adsb.lol)", "adsb.lol",
         "adsb.lol community ADS-B network",
-        "Aircraft within 40 nautical miles of Nicosia (altitude, speed, track and type; community "
-        "receiver coverage around Cyprus is partial, especially on quiet evenings)",
+        "Aircraft over Cyprus when the Flightradar24 feed fails or is switched off (altitude, "
+        "speed, track and type; community receiver coverage around Cyprus is partial, "
+        "especially on quiet evenings)",
         "Sky",
         url="https://api.adsb.lol/docs",
         licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
-        refresh="Every 30 seconds at most while open; recorded for 24 hours",
+        refresh="Every 30 seconds at most while it stands in; recorded for 24 hours",
         credit="Aircraft: adsb.lol, ODbL"),
     Source(
         "celestrak_iss", "International Space Station orbit (CelesTrak)", "CelesTrak",
         "CelesTrak, from US Space Force Two-Line Elements",
-        "ISS orbital elements used to compute upcoming visible twilight passes over Nicosia",
+        "ISS orbital elements used to compute visible twilight passes over Nicosia and forecast ground tracks",
         "Sky",
         url="https://celestrak.org/NORAD/elements/",
-        refresh="TLE cached for 12 hours; passes computed locally",
+        refresh="Orbital elements cached for 12 hours. Predictions computed locally.",
         credit="ISS orbit: CelesTrak"),
     Source(
         "cynap_its", "PWD CCTV & traffic detector sites (CyNAP)", "CyNAP ITS sites",
@@ -511,6 +546,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_traffic": ("smart_nicosia", "valhalla"),
     "get_speed": ("smart_nicosia",),
     "get_weather": ("open_meteo",),
+    "set_city_time": ("twin_memory", "weather_history"),
     "geocode": ("geocoding",),
     "find_places": ("openstreetmap", "overture"),
     "locate_web_places": ("web_search", "geocoding", "openstreetmap", "overture"),
@@ -531,7 +567,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "find_chargers": ("nap_chargers",),
     "find_bikes": ("nap_nextbike", "nextbike_live", "nap_bolt", "nap_public_works"),
     "list_incidents": ("twin_memory", "smart_nicosia"),
-    "explain_incident": ("twin_memory", "smart_nicosia", "open_meteo"),
+    "explain_incident": ("twin_memory", "smart_nicosia", "open_meteo", "weather_history"),
     "create_watch": ("smart_nicosia",),
     "sun_and_shade": ("dls",),
     "environment_surface": ("smart_nicosia", "open_meteo"),
@@ -551,11 +587,12 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_grid": ("tso_grid", "oil_co2", "twin_memory", "openstreetmap"),
     "get_hazards": ("emsc", "meteoalarm", "effis", "geoboundaries", "twin_memory"),
     "whats_on_tonight": ("duty_pharmacies", "dls_addresses", "visit_cyprus", "openstreetmap"),
-    "get_sky": ("adsb_lol", "celestrak_iss", "twin_memory"),
+    "get_sky": ("flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"),
     "get_its_infrastructure": ("cynap_its", "swarco_traffic"),
     "heat_exposure": ("landsat_lst", "kontur_population", "overture_base", "dls"),
     "accessibility_15min": ("openstreetmap", "overture", "overture_base", "bus_timetable", "cynap_gradients", "kontur_population"),
     "population_reach": ("kontur_population", "overture_base"),
+    "geodesic_buffer": ("geocoding", "openstreetmap", "overture"),
 }
 
 _tool: ContextVar[str | None] = ContextVar("source_tool", default=None)

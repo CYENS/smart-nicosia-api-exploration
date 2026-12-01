@@ -499,3 +499,70 @@ def test_the_report_is_as_slow_as_a_change_for_a_wrong_password(cfg, client, adm
     routes.collectors_report(request(c, ADMIN))
     routes.collectors_report(request(c))
     assert slept == [1.0]
+
+
+# -- backfill from /admin ------------------------------------------------------------------------
+
+
+def test_backfill_routes_require_admin_and_validate_options(cfg, client, admin):
+    c = make(cfg, client)
+    with pytest.raises(HTTPException) as e:
+        routes.start_backfill(request(c), {"what": ["traffic"]})
+    assert e.value.status_code == 403
+    with pytest.raises(HTTPException) as e:
+        routes.stop_backfill(request(c))
+    assert e.value.status_code == 403
+
+    req = request(c, ADMIN)
+    for bad in (
+        {"what": []},
+        {"what": ["unknown"]},
+        {"what": ["telemetry"], "types": []},
+        {"what": ["traffic"], "max_requests": 5},
+        {"what": ["traffic"], "since": "2020-01-01"},
+        {"what": ["traffic"], "since": "2099-01-01"},
+        {"what": ["traffic"], "concurrency": 3},
+    ):
+        with pytest.raises(HTTPException) as e:
+            routes.start_backfill(req, bad)
+        assert e.value.status_code == 400, bad
+
+
+def test_backfill_runs_and_updates_report(cfg, client, city, admin):  # noqa: F811
+    import time
+
+    c = make(cfg, client)
+    req = request(c, ADMIN)
+    res = routes.start_backfill(req, {
+        "what": ["traffic", "speed", "events"],
+        "since_days": 3,
+        "max_requests": 100,
+    })
+    assert res.status_code == 202
+    body = json.loads(res.body)
+    assert body["backfill"]["status"] in ("running", "done")
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        r = c.report()
+        if r["backfill"]["status"] not in ("running", "stopping"):
+            break
+        time.sleep(0.05)
+
+    r = c.report()
+    assert r["backfill"]["status"] == "done"
+    assert r["backfill"]["last_run"] is not None
+    assert r["backfill"]["last_run"]["status"] == "ok"
+    assert r["backfill"]["last_run"]["requests"] >= 1
+    with db.session(cfg.db_path, read_only=True) as con:
+        assert con.execute("SELECT count(*) FROM speeds").fetchone()[0] > 0
+
+
+def test_backfill_conflict_when_lock_is_held(cfg, client, admin):
+    c = make(cfg, client)
+    req = request(c, ADMIN)
+    with scheduler.FileLock(scheduler.lock_path(cfg, "backfill")):
+        assert c.report(NOW)["backfill"]["elsewhere_now"] is True
+        with pytest.raises(HTTPException) as e:
+            routes.start_backfill(req, {"what": ["speed"], "since_days": 3, "max_requests": 50})
+        assert e.value.status_code == 409

@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# Sets up a fresh Ubuntu VM (Oracle Cloud Always Free) to host the chatbot; see deploy/README.md.
-# Run it on the VM as the default user. It's safe to run again: it skips what's done, and once
-# .env is filled in it builds and starts (or updates) the app.
+# Sets up an Ubuntu/Debian Linux VM to host the Nicosia digital twin; see deploy/README.md.
+# Run on the VM as a sudo-capable user. Safe to re-run: skips completed steps.
 set -euo pipefail
 
 REPO=${REPO:-https://github.com/CYENS/smart-nicosia-api-exploration.git}
 BRANCH=${BRANCH:-main}
 DIR=${DIR:-$HOME/smart-nicosia}
 
-# Oracle's Ubuntu images only let SSH through iptables. Open HTTP and HTTPS (and HTTP/3), and keep
-# the rules across reboots. This runs before Docker is installed, so Docker's rules aren't saved.
-added=0
-for rule in "tcp 80" "tcp 443" "udp 443"; do
-  set -- $rule
-  if ! sudo iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null; then
-    sudo iptables -I INPUT 1 -p "$1" --dport "$2" -j ACCEPT
-    added=1
+# Open HTTP/HTTPS in ufw or iptables if present.
+if command -v ufw >/dev/null && sudo ufw status | grep -q "Status: active"; then
+  sudo ufw allow 80/tcp
+  sudo ufw allow 443/tcp
+  sudo ufw allow 443/udp
+elif command -v iptables >/dev/null; then
+  added=0
+  for rule in "tcp 80" "tcp 443" "udp 443"; do
+    set -- $rule
+    if ! sudo iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null; then
+      sudo iptables -I INPUT 1 -p "$1" --dport "$2" -j ACCEPT
+      added=1
+    fi
+  done
+  if [ "$added" = 1 ] && command -v netfilter-persistent >/dev/null; then
+    sudo netfilter-persistent save
   fi
-done
-if [ "$added" = 1 ] && command -v netfilter-persistent >/dev/null; then
-  sudo netfilter-persistent save
 fi
 
 if ! command -v docker >/dev/null; then
@@ -33,21 +37,34 @@ fi
 cd "$DIR"
 git pull --ff-only
 
-# Secrets stay on the VM, readable only by this user. Without a domain of your own, the
-# VM's public IP under sslip.io gets a real certificate too.
+# Create .env with a generated session secret and default collection enabled.
 if [ ! -f .env ]; then
   ip=$(curl -fsS https://api.ipify.org || true)
-  (umask 077 && printf 'ANTHROPIC_API_KEY=\nCHATBOT_PASSWORD=\nDOMAIN=%s\n' "${ip:+$ip.sslip.io}" > .env)
+  session_secret=$(openssl rand -hex 32)
+  (umask 077 && cat > .env <<EOF
+ANTHROPIC_API_KEY=
+CHATBOT_USERS=
+CHATBOT_SESSION_SECRET=${session_secret}
+CHATBOT_ADMIN_PASSWORD=
+CHATBOT_COLLECT=1
+DOMAIN=${ip:+$ip.sslip.io}
+EOF
+  )
 fi
-if grep -qE '^(ANTHROPIC_API_KEY|CHATBOT_PASSWORD|DOMAIN)=[[:space:]]*$' .env; then
+
+if grep -qE '^(ANTHROPIC_API_KEY|CHATBOT_USERS|CHATBOT_ADMIN_PASSWORD|DOMAIN)=[[:space:]]*$' .env; then
   echo
-  echo "Next: fill in ANTHROPIC_API_KEY, CHATBOT_PASSWORD and DOMAIN in $DIR/.env"
-  echo "  nano $DIR/.env"
-  echo "then run this script again."
+  echo "Next: configure $DIR/.env before starting:"
+  echo "  1. Set ANTHROPIC_API_KEY, CHATBOT_ADMIN_PASSWORD, and DOMAIN"
+  echo "  2. Generate a colleague login hash for CHATBOT_USERS:"
+  echo "       docker run --rm ghcr.io/cyens/smart-nicosia-chatbot:latest /app/.venv/bin/python -m chatbot.auth hash cyens"
+  echo "     (or locally: uv run python -m chatbot.auth hash cyens)"
+  echo "  3. Re-run: bash $DIR/deploy/setup-server.sh"
   exit 0
 fi
 
+sudo docker compose pull || true
 sudo docker compose up -d --build </dev/null
 echo
-echo "Up at https://$(sed -n 's/^DOMAIN=//p' .env) (the certificate can take a minute)."
+echo "Up at https://$(sed -n 's/^DOMAIN=//p' .env) (TLS certificate can take a minute)."
 echo "Logs: cd $DIR && sudo docker compose logs -f chatbot"

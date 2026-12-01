@@ -1,30 +1,35 @@
 import { ArrowUpIcon, SearchIcon, SquareIcon, XIcon } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 
+import { AttachImagesButton, ImagePreviews } from "@/components/chat/attachments"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { send, stop, useChat, useComposer } from "@/lib/chat"
-import { kindMeta, type EntityRef } from "@/lib/entities"
+import { attachImages, clearComposerDraft, MAX_CHAT_SUBJECTS, removeImage, removeSubject, send, stop, subjectKey, useChat, useComposer } from "@/lib/chat"
+import { kindMeta, type ChatSubject } from "@/lib/entities"
 import { openSearch, useLayout } from "@/lib/layout"
+import { cn } from "@/lib/utils"
 
 export const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"
 
 // The thing a question is about, as a chip: in the composer (with a way to take it off) and in
 // the question it was sent with.
-export function SubjectChip({ subject, onRemove }: { subject: EntityRef; onRemove?: () => void }) {
+function SubjectChip({ subject, onRemove }: { subject: ChatSubject; onRemove?: () => void }) {
   const Icon = kindMeta(subject.kind).icon
+  const name = subject.name ?? subject.id
+  const detail = subject.kind === "spot" && "at" in subject
+    ? `${subject.at[1].toFixed(5)}, ${subject.at[0].toFixed(5)}` : subject.id
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-sodium/40 bg-sodium/[0.08] py-0.5 pr-1 pl-1.5 text-[12.5px] leading-tight">
+    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-sodium/40 bg-sodium/[0.08] py-0.5 pr-1.5 pl-2 text-[12.5px] leading-tight">
       <Icon className="size-3.5 shrink-0 text-sodium" aria-hidden="true" />
-      <span className="truncate" lang={/[Ͱ-Ͽ]/.test(subject.name ?? "") ? "el" : undefined}>{subject.name ?? subject.id}</span>
-      {subject.name && subject.name !== subject.id && <span className="shrink-0 font-condensed text-muted-foreground">{subject.id}</span>}
+      <span className="truncate" lang={/[Ͱ-Ͽ]/.test(name ?? "") ? "el" : undefined}>{name}</span>
+      {detail && detail !== name && <span className="max-w-32 truncate font-condensed text-muted-foreground">{detail}</span>}
       {onRemove && (
         <button
           type="button"
           onClick={onRemove}
-          aria-label={`Stop asking about ${subject.name ?? subject.id}`}
-          className="ml-0.5 flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          aria-label={`Remove ${name}`}
+          className="ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
         >
           <XIcon className="size-3.5" />
         </button>
@@ -33,11 +38,25 @@ export function SubjectChip({ subject, onRemove }: { subject: EntityRef; onRemov
   )
 }
 
+export function SubjectChips({ subjects, onRemove }: { subjects: readonly ChatSubject[]; onRemove?: (key: string) => void }) {
+  return (
+    <ul aria-label="Attached map items" className={cn("flex max-w-full flex-wrap gap-1.5", onRemove ? "max-h-28 overflow-y-auto" : "justify-end")}>
+      {subjects.map((subject) => {
+        const key = subjectKey(subject)
+        return <li key={key} className="max-w-full"><SubjectChip subject={subject} onRemove={onRemove && (() => onRemove(key))} /></li>
+      })}
+    </ul>
+  )
+}
+
 export function Composer() {
   const busy = useChat((s) => s.busy)
-  const subject = useComposer((s) => s.subject)
+  const subjects = useComposer((s) => s.subjects)
   const focusAt = useComposer((s) => s.focusAt)
-  const [text, setText] = useState("")
+  const text = useComposer((s) => s.text)
+  const images = useComposer((s) => s.images)
+  const reading = useComposer((s) => s.readingImages)
+  const imageError = useComposer((s) => s.imageError)
   const ref = useRef<HTMLTextAreaElement>(null)
 
   // "/" anywhere outside a field jumps to the composer.
@@ -60,44 +79,64 @@ export function Composer() {
   }, [focusAt])
 
   const submit = () => {
-    if (busy || !text.trim()) return
-    send(text, { subject })
-    setText("")
-    useComposer.setState({ subject: null })
+    if (busy || reading || (!text.trim() && !images.length)) return
+    void send(text, { subjects, images })
+    clearComposerDraft()
   }
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); submit() }}>
+    <form
+      onSubmit={(e) => { e.preventDefault(); submit() }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault() }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        void attachImages(Array.from(e.dataTransfer.files))
+      }}
+    >
       <InputGroup className="rounded-xl bg-night/70 dark:bg-night/70">
-        {subject && (
-          <InputGroupAddon align="block-start" className="pt-2.5 pb-0">
-            <SubjectChip subject={subject} onRemove={() => { useComposer.setState({ subject: null }); ref.current?.focus() }} />
+        {(subjects.length > 0 || images.length > 0 || reading || imageError) && (
+          <InputGroupAddon align="block-start" className="min-w-0 flex-col items-start gap-1.5 pt-2.5 pb-0">
+            {subjects.length > 0 && <SubjectChips subjects={subjects} onRemove={(key) => { removeSubject(key); ref.current?.focus() }} />}
+            {subjects.length >= MAX_CHAT_SUBJECTS && <span role="status" className="text-xs">Up to {MAX_CHAT_SUBJECTS} map items per message</span>}
+            {images.length > 0 && <ImagePreviews images={images} onRemove={(id) => { removeImage(id); ref.current?.focus() }} />}
+            {reading && <span role="status" className="text-xs">Reading images</span>}
+            {imageError && <p role="alert" className="text-xs text-signal">{imageError}</p>}
           </InputGroupAddon>
         )}
         <InputGroupTextarea
           ref={ref}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => useComposer.setState({ text: e.target.value })}
+          onPaste={(e) => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            void attachImages(Array.from(e.clipboardData.files))
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
-            if (e.key === "Backspace" && !text && subject) useComposer.setState({ subject: null })
+            const last = subjects.at(-1)
+            if (e.key === "Backspace" && !e.nativeEvent.isComposing && !text && last) removeSubject(subjectKey(last))
           }}
           rows={1}
-          placeholder={subject ? "Ask about it: how has it been today?" : "Ask about Nicosia"}
-          aria-label={subject ? `Message about ${subject.name ?? subject.id}` : "Message"}
+          placeholder={subjects.length ? "Ask about the attached map items" : "Ask about Nicosia"}
+          aria-label="Message"
           className="max-h-40 min-h-12 px-3.5 pt-3 text-[15px]"
         />
         <InputGroupAddon align="block-end" className="justify-between pb-2">
-          <InputGroupButton
-            variant="ghost"
-            size="xs"
-            className="text-muted-foreground"
-            onClick={() => openSearch()}
-          >
-            <SearchIcon />
-            Search
-            <Kbd className="max-md:hidden">{MOD_KEY} K</Kbd>
-          </InputGroupButton>
+          <div className="flex items-center gap-1">
+            <AttachImagesButton onPick={(files) => void attachImages(files)} disabled={busy || reading} />
+            <InputGroupButton
+              variant="ghost"
+              size="xs"
+              className="text-muted-foreground"
+              onClick={() => openSearch()}
+            >
+              <SearchIcon />
+              Search
+              <Kbd className="max-md:hidden">{MOD_KEY} K</Kbd>
+            </InputGroupButton>
+          </div>
           {busy ? (
             // While it answers, Send becomes Stop; the keyboard stays in the field to ask again.
             <Tooltip>
@@ -122,7 +161,7 @@ export function Composer() {
               variant="default"
               size="icon-sm"
               className="rounded-lg"
-              disabled={!text.trim()}
+              disabled={reading || (!text.trim() && !images.length)}
               aria-label="Send"
             >
               <ArrowUpIcon />

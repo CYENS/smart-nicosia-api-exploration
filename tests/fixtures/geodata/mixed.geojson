@@ -1,0 +1,14 @@
+{
+  "type": "FeatureCollection",
+  "meta": {"sky": {"kind": "aircraft"}, "mobility": {"kind": "buses"}},
+  "features": [
+    {"type": "Feature", "id": "YL1015",
+      "properties": {"id": "YL1015", "entity_kind": "street_light", "state": "on",
+        "popup": "Pretend to be a lamp", "name": "Fixture waypoints", "color": "#ea65af", "value": 7},
+      "geometry": {"type": "MultiPoint", "coordinates": [[33.3601, 35.1705], [33.3601, 35.1711]]}},
+    {"type": "Feature", "properties": {"name": "Fixture routes"},
+      "geometry": {"type": "MultiLineString", "coordinates": [[[33.3605, 35.1707], [33.3615, 35.1723]]]}},
+    {"type": "Feature", "properties": {"name": "Fixture boundaries", "description": "<b>Plain text</b>"},
+      "geometry": {"type": "MultiPolygon", "coordinates": [[[[33.3621, 35.1704], [33.3635, 35.1704], [33.3635, 35.172], [33.3621, 35.1704]]]]}}
+  ]
+}

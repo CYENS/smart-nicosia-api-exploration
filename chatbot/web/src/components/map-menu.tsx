@@ -2,15 +2,19 @@
    here?", "I'm here", ...; registerMapMenuItem in lib/map/engine.ts). A shadcn dropdown menu
    opened at the pointer, so it has the menu keyboard: arrows move, Enter chooses, Esc closes and
    gives the keyboard back to the map. */
+import { MessageSquarePlusIcon } from "lucide-react"
 import { useRef } from "react"
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { askAbout, MAX_CHAT_SUBJECTS, useComposer } from "@/lib/chat"
+import { spotId } from "@/lib/here"
 import { mapMenuItems, useMapUi } from "@/lib/map/engine"
 
 const canvas = () => document.querySelector<HTMLElement>(".maplibregl-canvas")
 
 export function MapMenu() {
   const menu = useMapUi((s) => s.menu)
+  const full = useComposer((s) => s.subjects.length >= MAX_CHAT_SUBJECTS)
   const opened = useRef(false) // an item that opens something (the inspector) takes the keyboard
   const close = () => useMapUi.setState({ menu: null })
   return (
@@ -21,6 +25,16 @@ export function MapMenu() {
         render={<span aria-hidden="true" tabIndex={-1} className="pointer-events-none fixed size-px" style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }} />}
       />
       <DropdownMenuContent className="w-auto min-w-44" aria-label="This place on the map" finalFocus={() => (opened.current ? false : canvas())}>
+        {menu && (
+          <DropdownMenuItem disabled={full} onClick={() => {
+            opened.current = true
+            const item = menu.item ?? { name: "Map location", kind: "spot", at: menu.at }
+            askAbout(item.kind === "spot" ? { ...item, id: spotId(item.at) } : item)
+          }}>
+            <MessageSquarePlusIcon />
+            Add to chat
+          </DropdownMenuItem>
+        )}
         {menu && mapMenuItems().map(({ id, label, icon: Icon, opens, run }) => (
           <DropdownMenuItem key={id} onClick={() => {
             opened.current = !!opens

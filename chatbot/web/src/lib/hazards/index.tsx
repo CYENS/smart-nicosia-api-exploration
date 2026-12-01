@@ -14,7 +14,7 @@ import {
   HAZARD_FAMILIES, LEVEL_COLOR, FIRE_COLOR, loadHazards, startHazardsStore, useHazards, needHazards, type HazardsAt,
 } from "@/lib/hazards/store"
 import { KIND_ZOOM, flyToBounds, removeLayer, showLayer, useMapUi, type FC } from "@/lib/map/engine"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { matches, registerSearchProvider } from "@/lib/registries/search"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { setTrackMarks } from "@/lib/registries/track-marks"
@@ -87,7 +87,7 @@ export function setHazardsLayer(on: boolean) {
 
 registerSystemLayer({
   id: "hazards", group: "alerts", order: 20, label: "Natural hazards",
-  useOn: () => useHazardLayer((s) => s.on),
+  ...layerToggle(useHazardLayer, (s) => s.on),
   setOn: setHazardsLayer,
   Summary: HazardsSummary,
   Legend: HazardsLegend,

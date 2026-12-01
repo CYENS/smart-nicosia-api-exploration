@@ -122,6 +122,8 @@ export function formatHash({ camera, entity, clock, view, scenario }: Link): str
 
 function clockNow(): ClockLink {
   const s = useClock.getState()
+  // Geometry playback belongs to an answer layer. A shared link only restores city history.
+  if (s.range?.geometry) return { at: null, range: null, compare: s.compare }
   return { at: s.at, range: s.range ? [s.range.start, s.range.end] : null, compare: s.compare }
 }
 

@@ -5,6 +5,7 @@ fetched; this route never asks a source anything."""
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -140,6 +141,24 @@ def _memory(agent) -> dict:
         return status("unavailable", note="the twin's memory is off")
     earliest = (moments_of(agent).track(31) or {}).get("earliest")
     return status("live", note=None, holds_from=earliest)
+
+
+def _weather_history(agent) -> dict:
+    """How far back the memory holds the weather, and how fresh its newest hour is."""
+    from chatbot.weather_memory import weather_of
+
+    if agent.memory is None:
+        return status("unavailable", note="the twin's memory is off")
+    span = weather_of(agent).span()
+    if span["to"] is None:
+        return status("waiting", note="nothing kept yet: start collecting, or backfill the "
+                                      "weather on the admin page")
+    newest = span["to"].timestamp()
+    old = time.time() - newest > 3 * 3600
+    return status("stalled" if old else "live", newest,
+                  f"hours from {span['from']:%d %b %Y}" + ("; nothing new while collection is "
+                                                          "off" if old else ""),
+                  holds_from=_iso(span["from"].timestamp()))
 
 
 def _overture(agent) -> dict:
@@ -315,21 +334,42 @@ def _visit_cyprus(agent) -> dict:
     return status("live", cal.fetched_at or None, note)
 
 
-def _adsb(agent) -> dict:
+def _flightradar24(agent) -> dict:
     sky = getattr(agent, "sky", None)
-    hit = sky.aircraft.health() if sky is not None else None
+    fr = getattr(sky, "flightradar", None) if sky is not None else None
+    hit = fr.health() if fr is not None else None
+    if hit is not None and not hit.get("enabled"):
+        return status("unavailable", note="switched off in the settings (CHATBOT_FLIGHTRADAR24); adsb.lol stands in")
     if hit is None:
         return status("waiting", note="read while the aircraft layer is on the map")
     if hit.get("error"):
         at = hit.get("read_ok_at") or hit.get("read_at")
+        return status("stale" if hit.get("read_ok_at") else "unavailable", at,
+                      f"{hit['error']}; adsb.lol stands in")
+    return status("live", hit.get("read_ok_at"), f"{hit['count']} flights over Cyprus (unofficial feed)")
+
+
+def _adsb(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    hit = sky.aircraft.health() if sky is not None else None
+    if hit is None:
+        fr = getattr(sky, "flightradar", None) if sky is not None else None
+        if fr is not None and fr.enabled and fr.read_ok_at is not None:
+            return status("waiting", note="standing by while Flightradar24 answers")
+        return status("waiting", note="read while the aircraft layer is on the map")
+    if hit.get("error"):
+        at = hit.get("read_ok_at") or hit.get("read_at")
         return status("stale" if hit.get("read_ok_at") else "unavailable", at, hit["error"])
-    return status("live", hit.get("read_ok_at"),
-                  f"{hit['count']} aircraft within 40 nm (partial community coverage)")
+    note = f"{hit['count']} aircraft over Cyprus (partial community coverage)"
+    if hit.get("live_feed") == "flightradar24":
+        note = "standing by while Flightradar24 answers"
+    return status("live", hit.get("read_ok_at"), note)
 
 
 def _iss(agent) -> dict:
     sky = getattr(agent, "sky", None)
-    hit = sky.iss.health() if sky is not None else None
+    tracker = sky.iss if sky is not None else getattr(agent, "iss", None)
+    hit = tracker.health() if tracker is not None else None
     if hit is None:
         return status("waiting", note="read for the Outside card and City Clock ISS marks")
     if hit.get("error"):
@@ -394,6 +434,7 @@ PROBES: dict[str, Callable] = {
     "eea_air": lambda a: _station_feed(a, "eea"),
     "smart_nicosia": lambda a: _cached("city"),
     "open_meteo": lambda a: _cached("weather"),
+    "weather_history": _weather_history,
     "bus_live": _bus_live,
     "bus_timetable": _timetable,
     "road_speeds": _roads,
@@ -402,6 +443,7 @@ PROBES: dict[str, Callable] = {
     "waze_traffic": _road_reports("waze_traffic"),
     "cynap_its": _cynap_its,
     "swarco_traffic": _swarco,
+    "flightradar24": _flightradar24,
     "adsb_lol": _adsb,
     "celestrak_iss": _iss,
     "registers": _registers,

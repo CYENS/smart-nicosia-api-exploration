@@ -1,4 +1,5 @@
-/* State and API fetches for Living Sky (adsb.lol live aircraft + 24 h replay, CelesTrak ISS
+/* State and API fetches for Living Sky (live flights over Cyprus from Flightradar24, adsb.lol
+   when it fails, 24 h replay; CelesTrak ISS
    visible passes) and CyNAP ITS infrastructure (PWD CCTV and urban loop detectors + Swarco probe). */
 import { create } from "zustand"
 
@@ -25,6 +26,32 @@ export type AircraftItem = {
   distance_km?: number | null
   seen_s?: number | null
   reported: number
+  flight_number?: string | null
+  origin?: string | null
+  destination?: string | null
+  airline?: string | null
+  fr24_id?: string | null
+  feed?: Feed | null
+  family?: string | null
+  /** Outside the island's box: a flight to or from Larnaca or Paphos, further away. */
+  far?: boolean
+  /** The last few minutes: [lon, lat, altitude_ft, epoch s]. */
+  trail?: [number, number, number | null, number?][]
+}
+
+export type Feed = "flightradar24" | "adsb_lol"
+
+export type AirportFilter = { codes: string[]; direction: "to" | "from" | "both" }
+
+export function matchesAirports(a: AircraftItem, f: AirportFilter) {
+  const to = !!a.destination && f.codes.includes(a.destination)
+  const from = !!a.origin && f.codes.includes(a.origin)
+  return f.direction === "to" ? to : f.direction === "from" ? from : to || from
+}
+
+export function describeFilter(f: AirportFilter) {
+  const codes = f.codes.join(" and ")
+  return f.direction === "to" ? `to ${codes}` : f.direction === "from" ? `from ${codes}` : `to and from ${codes}`
 }
 
 export type AircraftBody = {
@@ -37,6 +64,11 @@ export type AircraftBody = {
   fetched_at: number
   as_of?: string
   coverage_note?: string
+  feed?: Feed | null
+  feed_label?: string | null
+  fallback_reason?: string | null
+  far?: number
+  airports?: string[]
   aircraft: AircraftItem[]
 }
 
@@ -124,6 +156,15 @@ export type SkyLayersState = {
     coverageNote: string | null
     fetchedAt: number | null
     past: boolean
+    feed: Feed | null
+    feedLabel: string | null
+    fallbackReason: string | null
+    /** Only the flights to, from, or to and from these airports (IATA), or every flight. */
+    airportFilter: AirportFilter | null
+    /** How many of the flights are outside the island's box. */
+    far: number
+    /** The airports whose every flight is read wherever it is (LCA, PFO). */
+    airports: string[]
   }
   its: {
     on: boolean
@@ -155,6 +196,12 @@ export const useSkyLayers = create<SkyLayersState>(() => ({
     coverageNote: null,
     fetchedAt: null,
     past: false,
+    feed: null,
+    feedLabel: null,
+    fallbackReason: null,
+    airportFilter: null,
+    far: 0,
+    airports: [],
   },
   its: {
     on: false,
@@ -186,8 +233,8 @@ export function setIssState(patch: Partial<SkyLayersState["iss"]>) {
   useSkyLayers.setState((s) => ({ iss: { ...s.iss, ...patch } }))
 }
 
-export async function fetchAircraft(at: string | null, signal?: AbortSignal): Promise<AircraftBody> {
-  const qs = at ? `?at=${encodeURIComponent(at)}` : ""
+export async function fetchAircraft(at: string | null, signal?: AbortSignal, follow?: string | null): Promise<AircraftBody> {
+  const qs = at ? `?at=${encodeURIComponent(at)}` : follow ? `?follow=${encodeURIComponent(follow)}` : ""
   const r = await fetch(`/api/sky/aircraft${qs}`, { signal })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return (await r.json()) as AircraftBody
@@ -204,4 +251,34 @@ export async function fetchITS(signal?: AbortSignal): Promise<ITSBody> {
   const r = await fetch("/api/sky/its", { signal })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return (await r.json()) as ITSBody
+}
+
+/** The latest live (or replayed) state of every plane by id, for the open flight card. */
+export const useLiveAircraft = create<{ byId: Record<string, AircraftItem> }>(() => ({ byId: {} }))
+
+export function setLiveAircraft(items: AircraftItem[]) {
+  const byId: Record<string, AircraftItem> = {}
+  for (const a of items) byId[a.id.toLowerCase()] = a
+  useLiveAircraft.setState({ byId })
+}
+
+/** The island's airports a flight can be shown heading to, from the Ctrl K commands. */
+export const CYPRUS_AIRPORTS: { iata: string; name: string; words: string }[] = [
+  { iata: "LCA", name: "Larnaca", words: "larnaca larnaka lca lclk" },
+  { iata: "PFO", name: "Paphos", words: "paphos pafos pfo lcph" },
+  { iata: "ECN", name: "Ercan", words: "ercan tymbou ecn lcen" },
+]
+
+/** A flight number or callsign as typed (wzz 5668, W6 4666), or null if it is not one. */
+export function flightCode(text: string): string | null {
+  const code = text.replace(/[\s-]/g, "").toUpperCase()
+  return /^[A-Z0-9]{2,3}[0-9]{1,4}[A-Z]{0,2}$/.test(code) && /[A-Z]/.test(code) ? code : null
+}
+
+export type FindBody = { code: string; status: "found" | "none" | "off" | "unavailable"; aircraft: AircraftItem[]; note?: string | null }
+
+export async function findFlight(code: string, signal?: AbortSignal): Promise<FindBody> {
+  const r = await fetch(`/api/sky/find?q=${encodeURIComponent(code)}`, { signal })
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return (await r.json()) as FindBody
 }

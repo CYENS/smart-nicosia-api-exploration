@@ -1,0 +1,34 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Northern limit of totality",
+        "color": "#ea65af",
+        "date": "2 August 2027",
+        "source": "Fred Espenak, NASA GSFC",
+        "description": "Eastern Mediterranean excerpt of the published northern limit, sampled at two-minute intervals"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [26.711667, 30.605], [27.465, 30.233333], [28.205, 29.853333],
+          [28.933333, 29.466667], [29.648333, 29.073333], [30.353333, 28.675],
+          [31.048333, 28.268333], [31.733333, 27.856667], [32.408333, 27.436667],
+          [33.076667, 27.013333], [33.735, 26.581667]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Nicosia",
+        "label": "Nicosia · partial eclipse",
+        "description": "Partial solar eclipse, local maximum at 12:52 EEST",
+        "source": "timeanddate.com local circumstances"
+      },
+      "geometry": {"type": "Point", "coordinates": [33.365, 35.1725]}
+    }
+  ]
+}

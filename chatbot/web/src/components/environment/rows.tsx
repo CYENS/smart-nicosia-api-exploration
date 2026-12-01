@@ -20,7 +20,7 @@ import {
 import { METRICS, readWind, useEnvironment, type Surface, type Wind } from "@/lib/environment/store"
 import { useMapUi } from "@/lib/map/engine"
 import { skyAt } from "@/lib/map/sky"
-import { registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { openWorkspace } from "@/lib/registries/workspaces"
 import { closeLayers } from "@/lib/layers-sheet"
@@ -81,7 +81,7 @@ function Relief() {
 
 registerSystemLayer({
   id: "env_terrain", group: ENV_GROUP, order: 0, label: "Terrain",
-  useOn: () => useEnvironment((s) => s.terrain.on),
+  ...layerToggle(useEnvironment, (s) => s.terrain.on),
   setOn: setTerrainOn,
   Summary: () => <>Hills lit by the sun, the 3D city standing on them</>,
   Legend: Relief,
@@ -89,7 +89,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "env_shadows", group: ENV_GROUP, order: 10, label: "Shadows",
-  useOn: () => useEnvironment((s) => s.shadows.on),
+  ...layerToggle(useEnvironment, (s) => s.shadows.on),
   setOn: setShadowsOn,
   Summary: function Summary() {
     const shadows = useEnvironment((s) => s.shadows)
@@ -112,7 +112,7 @@ function SunHoursKey() {
 
 registerSystemLayer({
   id: "env_sun_hours", group: ENV_GROUP, order: 20, label: "Sun hours",
-  useOn: () => useEnvironment((s) => s.sunHours.shown || s.sunHours.status === "loading"),
+  ...layerToggle(useEnvironment, (s) => s.sunHours.shown || s.sunHours.status === "loading"),
   setOn: (on) => { if (on) void mapSunHours(); else clearSunHours() },
   Summary: function Summary() {
     const sh = useEnvironment((s) => s.sunHours)
@@ -160,7 +160,7 @@ function SurfaceKey() {
 
 registerSystemLayer({
   id: "env_surface", group: ENV_GROUP, order: 30, label: "Air and noise surface",
-  useOn: () => useEnvironment((s) => s.surface.metric !== null),
+  ...layerToggle(useEnvironment, (s) => s.surface.metric !== null),
   setOn: setSurfaceOn,
   Summary: function Summary() {
     const surface = useEnvironment((s) => s.surface)
@@ -172,7 +172,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "env_wind", group: ENV_GROUP, order: 40, label: "Wind",
-  useOn: () => useEnvironment((s) => s.wind.on),
+  ...layerToggle(useEnvironment, (s) => s.wind.on),
   setOn: setWindOn,
   Summary: function Summary() {
     const wind = useEnvironment((s) => s.wind)
@@ -193,7 +193,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "env_rain", group: ENV_GROUP, order: 50, label: "Rain radar",
-  useOn: () => useEnvironment((s) => s.rain.on),
+  ...layerToggle(useEnvironment, (s) => s.rain.on),
   setOn: setRainOn,
   Summary: function Summary() {
     const rain = useEnvironment((s) => s.rain)

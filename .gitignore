@@ -26,3 +26,6 @@ data/tour/
 
 # The DLS LiDAR sheets (chatbot/lidar.py fetches them; 1.2 GB for greater Nicosia)
 data/dls_lidar/
+
+# Editor swap files
+*.sw[op]

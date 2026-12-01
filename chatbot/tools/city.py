@@ -297,7 +297,7 @@ def camera_street(ctx: ToolContext, camera: str | None,
     """The street a camera filter names, as the walking line through its cameras, for the map
     to highlight. None without a filter, when the cameras don't line up on one street, or
     when the router can't be reached (the answer does without the highlight)."""
-    if not camera or ctx.router is None:
+    if not camera or ctx.router is None or "," in camera or "|" in camera:
         return None
     try:
         line = ctx.router.street_through(points)
@@ -392,12 +392,13 @@ def add_traffic_replay(ctx: ToolContext, a: dict, res: dict) -> None:
       "analytics cameras. group_by 'day' (one row per day), 'hour_of_day' (per hour; over "
       "several days it is a summed hour-of-day profile) or 'camera' (totals per camera with "
       "coordinates and a layer_ref, good for a heatmap of where people walk). Optionally "
-      "filter to cameras whose name contains `camera` (e.g. 'Ledras', 'Makariou'). "
+      "filter to cameras whose name contains `camera` (e.g. 'Ledras', 'Makariou'), or pass "
+      "a comma-separated list (e.g. 'Ledras, CYENS') to compare multiple places in one call. "
       "'hour_of_day' for today or yesterday also returns a layer_ref that replays every "
       "camera hour by hour on the map (show it with 'columns_3d' and a value_field such as "
-      "people) and a by_camera_data_ref (one row per camera and hour). With a camera "
-      "filter along one street, the layers also draw that street on the map. Counts are "
-      "built per counting line and a camera's lines are added only where they can't count "
+      "people) and a by_camera_data_ref (one row per camera and hour). With a single-street "
+      "or multi-place camera filter along one street, the layers also draw that street on the map. "
+      "Counts are built per counting line and a camera's lines are added only where they can't count "
       "the same road user twice (the counting-lines register); how_counted names the lines "
       "left out and why. A sum over several cameras is not a count of different people.",
       obj({

@@ -15,6 +15,7 @@ from chatbot.moments import frame_of, label
 from chatbot.overview import cached, moments_of
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
+from chatbot.routes.mobility import camera_line_counts, camera_photos_for
 from chatbot.web import WebError
 
 router = APIRouter()
@@ -75,6 +76,28 @@ def entity(eid: str, request: Request, lat: float | None = None, lon: float | No
     if when is not None:
         record = _at(request, record, when)
     out = public(record)
+    if out.get("kind") == "camera":
+        if out.get("counting_lines"):
+            va_ids = sorted({int(l["analytics_id"]) for l in out["counting_lines"]
+                             if l.get("analytics_id") is not None})
+            counts_map, day_iso = camera_line_counts(agent_of(request), va_ids, when)
+            merged = []
+            for line in out["counting_lines"]:
+                item = dict(line)
+                key = (item.get("analytics_id"), item.get("name") or "")
+                if key in counts_map:
+                    item.update(counts_map[key])
+                merged.append(item)
+            out["counting_lines"] = merged
+            if counts_map and day_iso:
+                out["counting_lines_day"] = day_iso
+        aliases = [str(out.get("id") or ""), eid]
+        for a in out.get("attributes") or []:
+            if a.get("label") in ("Device id", "Stream") and a.get("value"):
+                aliases.append(str(a["value"]))
+            elif a.get("label") == "Counts traffic" and a.get("value"):
+                aliases.extend(p.strip() for p in str(a["value"]).split(",") if p.strip())
+        out["photos"] = camera_photos_for(agent_of(request), aliases)
     if series:
         out["series"] = _series(request, eid, lat, lon, when)
     return out

@@ -12,7 +12,8 @@
      place, by the real distance and the visibility. In mist it is patchy and drifts;
    - in a tilted view's sky, clouds on a deck above the camera, fading into the horizon.
    It draws nothing at all when the sky is clear, so a clear day looks exactly as before. Its
-   render also hands the camera on to the rain (lib/weather/rain.ts). */
+   render also hands the camera on to the rain (lib/weather/rain.ts) and the lightning
+   (lib/weather/lightning.ts). */
 import maplibregl, { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MlMap } from "maplibre-gl"
 
 import { BASE_SOURCE } from "@/lib/map/basemap"
@@ -22,12 +23,15 @@ import type { Ground } from "@/lib/weather/look"
 export const WEATHER_LAYER = "weather"
 export const WET_LAYER = "weather-wet"
 
-// What the rain needs of the camera, in metres around the map's centre (x east, y north, z up).
+// What the rain and the lightning need of the camera, in metres around the map's centre (x east,
+// y north, z up).
 export type Camera = {
   view: Mat4 // local metres to the camera's view space
   proj: Mat4 // view space to clip space
   dist: number // camera to the map's centre, in view units
   cssH: number
+  origin: [number, number, number] // the map's centre in mercator units, and mercator units per metre
+  ground: number // the ground's height under the centre, local metres
 }
 
 // What the layer draws this frame, from lib/weather/map.ts.
@@ -244,7 +248,7 @@ export class GroundLayer implements CustomLayerInterface {
     const dist = Math.hypot(cam[0], cam[1], cam[2] - ground)
     const cssH = map.getCanvas().clientHeight || 1
     const centreView = apply(view, 0, 0, ground, 1)
-    this.onCamera({ view, proj, dist: Math.hypot(centreView[0], centreView[1], centreView[2]), cssH })
+    this.onCamera({ view, proj, dist: Math.hypot(centreView[0], centreView[1], centreView[2]), cssH, origin: [mc.x, mc.y, s], ground })
 
     const f = this.frame()
     if (!f || !f.ground.on || this.failed || !this.prog) return
