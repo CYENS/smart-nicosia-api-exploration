@@ -1,5 +1,35 @@
 # Smart Nicosia API Exploration
 
+## Quick Start: Run in WSL2 (Windows)
+
+1. **Prerequisites (one-time):**
+   - Clone this repo on the **native WSL2 Linux filesystem** (e.g. `~/projects/smart-nicosia-api-exploration` or `~/smart-nicosia`, **not** under `/mnt/c/...`).
+   - Enable systemd in `/etc/wsl.conf` (`[boot]\nsystemd=true`).
+   - In **Docker Desktop for Windows**: enable **Use the WSL 2 based engine**, **Start Docker Desktop when you sign in to your computer**, and **Settings -> Resources -> WSL Integration** for your Ubuntu distro (e.g. `Ubuntu-26.04`).
+
+2. **Configure `.env` (`chmod 600 .env`, never commit):**
+   Copy [`.env.tunnel.example`](.env.tunnel.example) to `.env` and fill in `ANTHROPIC_API_KEY`, `CLOUDFLARE_TUNNEL_TOKEN`, optional `GOOGLE_MAPS_API_KEY` and `ELEVENLABS_API_KEY` (for voice/microphone), `CHATBOT_USERS`, `CHATBOT_SESSION_SECRET`, `CHATBOT_ADMIN_PASSWORD`, plus `COMPOSE_FILE=compose.tunnel.yaml`, `CHATBOT_COLLECT=1`, `CHATBOT_TRUST_PROXY=1`, and `CHATBOT_LOCAL_PORT=8000`.
+   > **Important:** Single-quote `CHATBOT_USERS='user:scrypt$16384$8$1$...'` so neither Docker Compose nor `deploy/backup.sh` expands `$` signs.
+
+3. **Run & manage in Ubuntu WSL2:**
+   ```bash
+   cd ~/projects/smart-nicosia-api-exploration   # or your WSL2 clone path
+   bash deploy/setup-wsl.sh                     # build, start, and wait for /healthz
+   docker compose ps                            # verify chatbot (healthy) + cloudflared (Up)
+   docker compose logs -f chatbot cloudflared   # stream container logs
+   docker compose down                          # stop stack
+   docker compose up -d                         # start stack again
+   curl -fsS http://127.0.0.1:8000/healthz      # local health check -> {"ok":true}
+   bash deploy/backup.sh                        # hot-snapshot DuckDB memory
+   ```
+
+4. **Keep running across Windows sleep & reboots (PowerShell as Administrator):**
+   ```powershell
+   powercfg.exe /change standby-timeout-ac 0
+   schtasks.exe /Create /TN "Start WSL2 for Nicosia Twin" /TR "wsl.exe -d Ubuntu-26.04 --exec /bin/true" /SC ONSTART /RL HIGHEST /F
+   ```
+   See [deploy/wsl-cloudflare.md](deploy/wsl-cloudflare.md) for the full setup and verification guide.
+
 This repo contains a small Python helper (`smart_nicosia_api.py`) for querying the
 Nokia Smart Nicosia API and saving example payloads for offline analysis. It also has a
 data collector (below) and a digital-twin chatbot.
