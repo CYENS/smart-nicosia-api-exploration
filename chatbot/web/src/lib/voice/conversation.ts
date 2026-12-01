@@ -8,6 +8,7 @@ import { send, setSpokenSource, stop as stopChat, toolLabel, useChat, useCompose
 import { unlockAudio } from "@/lib/voice/audio"
 import { playEarcon } from "@/lib/voice/earcons"
 import { makeListener, type Listener, type ListenerKind } from "@/lib/voice/listener"
+import { stopReading } from "@/lib/voice/reader"
 import { initial, phase, step, type Effect, type Event, type Phase, type Problem, type State } from "@/lib/voice/machine"
 import { micProblem } from "@/lib/voice/mic"
 import { SentenceCutter, sayable, sentenceLanguage, speakable } from "@/lib/voice/sentences"
@@ -334,7 +335,7 @@ export function previewVoice() {
 
 export function startConversation() {
   unlockAudio() // inside the tap, or the browser keeps the voice silent
-  void import("@/lib/voice/reader").then((r) => r.stopReading()) // one voice at a time
+  stopReading() // one voice at a time
   dispatch({ type: "start" })
 }
 
