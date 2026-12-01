@@ -458,3 +458,33 @@ def test_streamed_seconds_are_counted_and_cap_new_sessions():
     assert r.status_code == 429 and "listening is used up" in r.json()["detail"]  # over the day's minute
     assert c.post("/api/voice/listened", json={"seconds": 5}).json() == {"counted_s": 5.0}
     assert voice.ledger.heard == {}  # the tail of a talk is the day's, not the next exchange's
+
+
+# -- names to listen for ------------------------------------------------------------------------
+
+from chatbot.voice.hints import MAX_HINTS, hints as name_hints  # noqa: E402
+
+
+def test_hints_put_the_screen_first_and_keep_within_the_services_rules():
+    h = name_hints(None, ["Ledras St. cam05", "bad{name}", "x" * 60, "one two three four five six", "Ledras Street"])
+    assert h[:2] == ["Ledras St. cam05", "bad name"]  # on screen first, cleaned
+    assert len(h) <= MAX_HINTS and len({t.lower() for t in h}) == len(h)  # capped, no repeats
+    assert all(len(t) <= 50 and len(t.split()) <= 5 for t in h)
+    assert "Ονασαγόρου" in h and "Onasagorou Street" in h  # Auto: both languages
+    greek = name_hints("el")
+    assert "Ονασαγόρου" in greek and "Onasagorou Street" not in greek
+    assert "Onasagorou Street" in name_hints("en") and "Λήδρας" not in name_hints("en")
+
+
+def test_a_clips_hints_reach_the_speech_service():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = request.read()
+        return httpx.Response(200, json={"text": "Parking near Onasagorou Street?", "language_code": "eng"})
+
+    c = client_for(Voice(eleven(handler), Settings(voice="elevenlabs")))
+    r = c.post("/api/voice/transcribe?language=en&hint=CYENS&hint=Plateia%20Eleftherias", content=wav_bytes(tone(1)))
+    assert r.status_code == 200 and r.json()["text"] == "Parking near Onasagorou Street?"
+    body = seen["body"]
+    assert b"CYENS" in body and b"Plateia Eleftherias" in body and b"Onasagorou Street" in body

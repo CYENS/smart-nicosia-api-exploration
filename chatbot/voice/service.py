@@ -12,6 +12,7 @@ from pathlib import Path
 
 from chatbot.settings import Settings
 from chatbot.voice.config import PATH, ConfigStore, VoiceConfig, changed
+from chatbot.voice.hints import hints as name_hints
 from chatbot.voice.limits import VoiceLimits
 from chatbot.voice.provider import LANGUAGES, Clip, Provider, VoiceError, iso639_1
 from chatbot.voice.usage import DailyCap, Ledger
@@ -157,6 +158,7 @@ class Voice:
         self.daily.take_seconds(clip.seconds)
         self.ledger.add_heard(key, clip.seconds)
         lang = iso639_1(language) if language and language != "auto" else None
+        hints = name_hints(lang, hints)
         self.limits.enter()
         t0 = time.perf_counter()
         try:
@@ -214,8 +216,8 @@ class Voice:
 
     async def listen_session(self, *, key: str, language: str | None, hints: list[str]) -> dict:
         """What the page needs to stream the microphone to realtime Scribe itself: a single-use
-        token and the connection's options. Each session counts as one question in the hourly
-        budget. (A spike: the page decides between this and the endpointed clips.)"""
+        token and the connection's options, with the names to listen for (hints.py). Each
+        session counts as one question in the hourly budget."""
         provider = self.require()
         if not hasattr(provider, "listen_token"):
             raise VoiceError("unavailable", "Realtime listening needs the ElevenLabs provider.", 501)
@@ -230,7 +232,7 @@ class Voice:
         lang = iso639_1(language) if language and language != "auto" else None
         if lang:
             params.append(("language_code", lang))
-        params += [("keyterms", h) for h in hints if 0 < len(h) <= 50][:50]
+        params += [("keyterms", h) for h in name_hints(lang, hints)]
         return {"url": "wss://api.elevenlabs.io/v1/speech-to-text/realtime", "params": params + [("token", token)],
                 "expires_in_s": 900}
 
