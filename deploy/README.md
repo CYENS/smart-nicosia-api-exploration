@@ -145,3 +145,19 @@ On the VM, in `~/smart-nicosia`:
 | Run hot backup manually | `bash deploy/backup.sh` |
 | Check collector status | `sudo docker compose exec chatbot /app/.venv/bin/collector status` |
 | Apply `.env` changes | `sudo docker compose up -d` |
+
+---
+
+## 7. Local Dev & Feature Previews (WSL2 / Docker)
+
+Use [`compose.preview.yaml`](../compose.preview.yaml) with [`preview.sh`](preview.sh) (or [`preview.ps1`](preview.ps1) from PowerShell) to run isolated `dev` (`127.0.0.1:8110`) and `feat` (`127.0.0.1:8120`) previews alongside production without touching prod's DuckDB volume or API budget (`CHATBOT_COLLECT=0`, `CHATBOT_RECORD=0`):
+
+```powershell
+.\deploy\preview.ps1 up feat          # build & start feature preview + https://*.trycloudflare.com link
+.\deploy\preview.ps1 up dev --no-tunnel  # localhost-only dev preview on http://127.0.0.1:8110
+.\deploy\preview.ps1 url feat         # reprint the local and public URLs
+.\deploy\preview.ps1 ls               # list running preview containers
+.\deploy\preview.ps1 down feat        # stop and remove the feat preview stack
+```
+
+Public quick-tunnel previews require `CHATBOT_USERS` or `CHATBOT_PASSWORD` in the selected env file (falling back automatically to `~/projects/smart-nicosia-api-exploration/.env` in WSL when the checkout's `.env` has no auth configured).
