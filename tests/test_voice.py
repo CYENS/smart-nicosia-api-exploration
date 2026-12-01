@@ -307,3 +307,99 @@ def test_prompt_section_is_stable_and_keeps_the_tags():
     section = p[p.index("## Spoken conversations"):]
     assert '"spoken: yes"' in section and "<next>" in section and "<choices>" in section and "<do>" in section
     assert "{" not in p
+
+
+# -- what it costs: the daily cap, the ledger, the admin's settings ------------------------------
+
+from chatbot.voice.config import ConfigError, ConfigStore, changed  # noqa: E402
+from chatbot.voice.usage import DailyCap, Ledger  # noqa: E402
+
+
+def test_daily_cap_rolls_over_at_midnight():
+    day = ["2026-12-01"]
+    cap = DailyCap(chars=100, seconds=60, today=lambda: day[0])
+    cap.take_chars(90)
+    with pytest.raises(VoiceError) as e:
+        cap.take_chars(20)
+    assert e.value.kind == "speech_limit" and "until midnight" in e.value.message
+    cap.take_seconds(59)
+    with pytest.raises(VoiceError) as e:
+        cap.take_seconds(2)
+    assert e.value.kind == "limit" and "Type them instead" in e.value.message
+    day[0] = "2026-12-02"
+    cap.take_chars(90)
+    cap.take_seconds(59)
+    assert cap.public()["chars_today"] == 90
+    DailyCap(chars=0, seconds=0).take_chars(10**9)  # 0: no cap
+
+
+def test_ledger_writes_a_spoken_turn_once_its_answer_is_said():
+    lines = []
+    ledger = Ledger(write=lines.append)
+    ledger.add_heard("u:ip", 2.5)
+    ledger.start("aaaaaaaaaaaa", "u:ip", "c1")
+    ledger.add_said("aaaaaaaaaaaa", 25, 25)  # the opening words, while the turn runs
+    ledger.end("aaaaaaaaaaaa", "chat turn user=u conv=c1 model=m in=10 out=20 cache_read=30")
+    assert lines == []  # the answer is still being said
+    ledger.add_said("aaaaaaaaaaaa", 200, 210)
+    ledger.add_said("ffffffffffff", 50, None)  # a turn it does not know: not counted here
+    ledger.start("bbbbbbbbbbbb", "u:ip", "c1")  # the next turn: the last answer is over
+    assert lines == ["chat turn user=u conv=c1 model=m in=10 out=20 cache_read=30 heard_s=2.5 "
+                     "said_chars=225 billed_chars=235"]
+    ledger.end("cccccccccccc", "typed turn")  # never started as spoken: written at once
+    assert lines[-1] == "typed turn"
+
+
+def test_admin_settings_are_checked_and_kept(tmp_path):
+    voice = Voice(FakeProvider(first_byte_s=0), Settings(voice="fake"), config_path=tmp_path / "v.json",
+                  limits=VoiceLimits(max_clip_s=5, max_text=200, clips_per_hour=50, chars_per_hour=5000),
+                  daily=DailyCap(chars=1000, seconds=600))
+    for bad in ({}, {"nope": 1}, {"enabled": "yes"}, {"speaking_model": "eleven_v9"},
+                {"chars_per_day": -1}, {"chars_per_day": 1.5}, {"voice_id": "a b"}):
+        with pytest.raises(ConfigError):
+            voice.change(bad)
+    voice.change({"chars_per_day": 50, "clips_per_hour": 7, "speaking_model": "eleven_multilingual_v2"})
+    assert voice.daily.chars == 50 and voice.limits.clips_per_hour == 7
+    saved = json.loads((tmp_path / "v.json").read_text())
+    assert saved == {"chars_per_day": 50, "clips_per_hour": 7, "speaking_model": "eleven_multilingual_v2"}
+    again = Voice(FakeProvider(), Settings(voice="fake"), config_path=tmp_path / "v.json",
+                  daily=DailyCap(chars=1000, seconds=600))
+    assert again.config.chars_per_day == 50  # kept across a restart
+    assert ConfigStore(again.store.defaults, tmp_path / "missing.json").load() == again.store.defaults
+    assert changed(again.config, {"enabled": False}).enabled is False
+
+
+def test_routes_count_speech_and_stop_at_the_daily_cap(tmp_path):
+    voice = Voice(FakeProvider(first_byte_s=0), Settings(voice="fake"), config_path=tmp_path / "v.json",
+                  limits=VoiceLimits(max_clip_s=5, max_text=200, clips_per_hour=50, chars_per_hour=5000, max_concurrent=4),
+                  daily=DailyCap(chars=40, seconds=3), ledger=Ledger(write=lambda line: None))
+    c = client_for(voice)
+    voice.ledger.start("abcdefabcdef", "local:testclient", "c1")
+    r = c.post("/api/voice/speak", json={"text": "About 40 people are here.", "run": "abcdefabcdef"})
+    assert r.status_code == 200
+    assert voice.ledger.runs["abcdefabcdef"]["said"] == 25
+    r = c.post("/api/voice/speak", json={"text": "That is close to the midday peak."})
+    assert r.status_code == 429 and r.json()["kind"] == "speech_limit"
+    assert c.post("/api/voice/transcribe", content=wav_bytes(tone(2))).status_code == 200
+    r = c.post("/api/voice/transcribe", content=wav_bytes(tone(2)))
+    assert r.status_code == 429 and r.json()["kind"] == "limit" and "Type them" in r.json()["detail"]
+
+
+def test_admin_routes_read_openly_and_change_with_the_password(tmp_path, monkeypatch):
+    voice = Voice(FakeProvider(first_byte_s=0), Settings(voice="fake"), config_path=tmp_path / "v.json")
+    c = client_for(voice)
+    monkeypatch.delenv("CHATBOT_ADMIN_PASSWORD", raising=False)
+    report = c.get("/api/admin/voice").json()
+    assert report["provider"] == "fake" and report["admin"] == {"configured": False, "unlocked": False}
+    assert {m["id"] for m in report["speaking_models"]} == {"eleven_flash_v2_5", "eleven_multilingual_v2"}
+    assert report["today"]["chars_today"] == 0 and len(report["voices"]) == 2
+    assert c.put("/api/admin/voice", json={"enabled": False}).status_code == 403  # no password set
+    monkeypatch.setenv("CHATBOT_ADMIN_PASSWORD", "s3cret")
+    assert c.put("/api/admin/voice", json={"enabled": False}).status_code == 403  # none given
+    ok = c.put("/api/admin/voice", json={"enabled": False}, headers={"X-Admin-Password": "s3cret"})
+    assert ok.status_code == 200 and ok.json()["config"]["enabled"] is False
+    caps = c.get("/api/voice").json()
+    assert caps["available"] is False and "admin has switched talking off" in caps["reason"]
+    assert c.post("/api/voice/speak", json={"text": "Hi."}).json()["kind"] == "unavailable"
+    bad = c.put("/api/admin/voice", json={"chars_per_day": "lots"}, headers={"X-Admin-Password": "s3cret"})
+    assert bad.status_code == 400 and "whole number" in bad.json()["detail"]

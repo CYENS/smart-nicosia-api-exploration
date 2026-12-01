@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import httpx2 as httpx
 
@@ -72,7 +72,8 @@ class ElevenLabs:
                           body.get("language_probability"))
 
     async def speak(self, text: str, *, voice: str, language: str | None, speed: float,
-                    previous_text: str | None) -> AsyncIterator[bytes]:
+                    previous_text: str | None,
+                    on_billed: Callable[[int], None] | None = None) -> AsyncIterator[bytes]:
         body: dict = {"text": text, "model_id": self.tts_model, "apply_text_normalization": "auto",
                       "voice_settings": {"stability": 0.5, "similarity_boost": 0.75,
                                          "speed": min(max(speed, 0.7), 1.2)}}
@@ -86,6 +87,9 @@ class ElevenLabs:
                                           json=body) as r:
                 if r.status_code != 200:
                     raise _status(r.status_code, (await r.aread()).decode("utf-8", "replace"))
+                if on_billed:  # what it charged, for the cost log (the docs name both headers)
+                    billed = r.headers.get("x-character-count") or r.headers.get("character-cost")
+                    on_billed(int(billed) if billed and billed.isdigit() else len(text))
                 async for chunk in r.aiter_bytes():
                     if chunk:
                         yield chunk
@@ -134,6 +138,9 @@ def _status(code: int, text: str) -> VoiceError:
     if code == 429 or any(w in low for w in ("quota", "credits", "too_many", "concurren")):
         return VoiceError("limit", "The speech service's limit is reached for now. Answers still "
                           "appear as text.", 429)
+    if code == 402:
+        return VoiceError("rejected", "That voice needs a paid ElevenLabs plan. Choose one of the "
+                          "account's own voices on the admin page.", 502)
     if code in (401, 403):
         return VoiceError("rejected", "The speech service turned the key down. Check "
                           "ELEVENLABS_API_KEY on the server.", 502)

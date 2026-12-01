@@ -6,7 +6,7 @@
 import type { Problem } from "@/lib/voice/machine"
 import { audioContext, voiceOutput } from "@/lib/voice/audio"
 
-export type SpeakOptions = { voice?: string; speed: number }
+export type SpeakOptions = { voice?: string; speed: number; run?: string }
 
 type Hooks = {
   options: () => SpeakOptions
@@ -89,17 +89,20 @@ export class Speaker {
 
   private async fetch(job: Job) {
     job.started = true
-    const { voice, speed } = this.hooks.options()
+    const { voice, speed, run } = this.hooks.options()
     try {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: job.text, language: job.language ?? null, voice: voice ?? null, speed, previous_text: job.previous || null }),
+        body: JSON.stringify({ text: job.text, language: job.language ?? null, voice: voice ?? null, speed, previous_text: job.previous || null, run: run ?? null }),
         signal: job.ctrl.signal,
       })
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => null)
-        throw new SpeakError(typeof body?.detail === "string" ? body.detail : `The voice could not be fetched (HTTP ${res.status}).`)
+        const detail = typeof body?.detail === "string" ? body.detail : `The voice could not be fetched (HTTP ${res.status}).`
+        // A used-up allowance: the answers come as text from now on, and the detail says why.
+        if (res.status === 429) throw new SpeakError(detail, "speech_limit")
+        throw new SpeakError(detail)
       }
       this.rate = Number(res.headers.get("X-Sample-Rate")) || this.rate
       const reader = res.body.getReader()
@@ -116,10 +119,12 @@ export class Speaker {
     } catch (e) {
       if (job.ctrl.signal.aborted) return
       this.stop()
-      this.hooks.onError({
-        kind: "speak_failed",
-        text: e instanceof SpeakError ? `${e.message} The answer is still written below.` : "The voice stopped: the connection dropped. The answer is still written below.",
-      })
+      this.hooks.onError(e instanceof SpeakError && e.kind === "speech_limit"
+        ? { kind: "speech_limit", text: e.message }
+        : {
+          kind: "speak_failed",
+          text: e instanceof SpeakError ? `${e.message} The answer is still written below.` : "The voice stopped: the connection dropped. The answer is still written below.",
+        })
     }
   }
 
@@ -198,4 +203,10 @@ export class Speaker {
   }
 }
 
-class SpeakError extends Error {}
+class SpeakError extends Error {
+  kind: "speak_failed" | "speech_limit"
+  constructor(message: string, kind: "speak_failed" | "speech_limit" = "speak_failed") {
+    super(message)
+    this.kind = kind
+  }
+}

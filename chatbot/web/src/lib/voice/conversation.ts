@@ -60,7 +60,8 @@ function mark(key: keyof Marks) {
 const speaker = new Speaker({
   options: () => {
     const { voice, speed } = useVoiceSettings.getState()
-    return { voice: voice ?? undefined, speed }
+    // The chat turn being said, so the server counts its speech with it (the cost log).
+    return { voice: voice ?? undefined, speed, run: useChat.getState().turns.at(-1)?.run }
   },
   onStart: () => { mark("sound"); dispatch({ type: "audioStarted" }) },
   onIdle: () => dispatch({ type: "audioDone" }),

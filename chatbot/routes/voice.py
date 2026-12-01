@@ -1,6 +1,10 @@
 """Talking with the twin (chatbot/voice): what voice can do here, hearing one utterance, and saying
 one piece of an answer as streamed audio. Behind the same guard as the rest of /api, with hard
-caps and hourly budgets, because both directions spend the owner's money. Audio is never stored.
+caps, hourly budgets and a daily cap, because both directions spend the owner's money. Audio is
+never stored.
+
+The admin page reads and changes the voice settings at /api/admin/voice, with the same admin
+password as the collectors (routes/collectors.py): reading is open, changing needs it.
 """
 
 from __future__ import annotations
@@ -8,12 +12,14 @@ from __future__ import annotations
 import logging
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from chatbot.ratelimit import client_ip
+from chatbot.routes.collectors import NO_STORE, admin_state, guard_change
 from chatbot.voice import Voice, VoiceError
+from chatbot.voice.config import ConfigError
 from chatbot.voice.provider import IN_RATE
 from chatbot.voice.wav import read_wav
 
@@ -76,6 +82,7 @@ class SpeakRequest(BaseModel):
     language: str | None = Field(default=None, max_length=8)
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     previous_text: str | None = Field(default=None, max_length=1000)
+    run: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")  # its chat turn, for the cost log
 
 
 @router.post("/api/voice/speak")
@@ -85,10 +92,37 @@ async def speak(req: SpeakRequest, request: Request) -> Response:
     try:
         audio = await voice.speak(req.text, key=_key(request), voice=req.voice,
                                   language=req.language, speed=req.speed,
-                                  previous_text=req.previous_text)
+                                  previous_text=req.previous_text, run=req.run)
     except VoiceError as e:
         return _refusal(e)
     rate = voice.require().sample_rate
     return StreamingResponse(audio, media_type=f"audio/L16;rate={rate};channels=1",
                              headers={"Cache-Control": "no-store", "X-Sample-Rate": str(rate),
                                       "X-Accel-Buffering": "no"})
+
+
+# -- the admin page ------------------------------------------------------------------------------
+
+
+async def _admin(voice: Voice, request: Request) -> JSONResponse:
+    body = await voice.admin_report()
+    body["admin"] = admin_state(request)
+    return JSONResponse(body, headers=NO_STORE)
+
+
+@router.get("/api/admin/voice")
+async def admin_voice(request: Request) -> JSONResponse:
+    """The voice settings, the choices, and what talking has spent today."""
+    return await _admin(voice_of(request), request)
+
+
+@router.put("/api/admin/voice")
+async def change_voice(request: Request, body: dict = Body(...)) -> JSONResponse:
+    """Change some of the voice settings (the admin password in X-Admin-Password)."""
+    guard_change(request)
+    voice = voice_of(request)
+    try:
+        voice.change(body)
+    except ConfigError as e:
+        raise HTTPException(400, str(e)) from None
+    return await _admin(voice, request)

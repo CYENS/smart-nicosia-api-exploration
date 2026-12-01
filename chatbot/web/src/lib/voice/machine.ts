@@ -16,11 +16,13 @@ export type Phase = "off" | "starting" | "listening" | "hearing" | "transcribing
 export type ProblemKind =
   | "insecure" | "unsupported" | "mic_denied" | "no_mic" | "mic_failed" | "model_failed" // the microphone
   | "unavailable" | "limit" | "hear_failed" | "nothing_heard" | "too_long" // hearing
-  | "speak_failed" // saying the answer
+  | "speak_failed" | "speech_limit" // saying the answer; the allowance for it is used up
 export type Problem = { kind: ProblemKind; text: string }
 
 // Problems after which nothing can work until something changes: the conversation ends.
 const FATAL: ReadonlySet<ProblemKind> = new Set(["insecure", "unsupported", "mic_denied", "no_mic", "mic_failed", "model_failed", "unavailable", "limit"])
+// Problems that stay on show while the talk goes on: the answers come as text from now on.
+const STICKY: ReadonlySet<ProblemKind> = new Set(["speech_limit"])
 
 export type Clip = { id: number; text: string | null; language: string | null }
 
@@ -37,6 +39,7 @@ export type State = {
   asked: string // the question it asked, to join to if they go on talking
   voice: "silent" | "waiting" | "playing" // the twin's voice: sentences queued, or playing
   silenced: boolean // Esc (or a failure): the rest of this answer is not said
+  muted: boolean // the allowance for spoken answers is used up: answers come as text
   language: string | null // the language last heard
   problem: Problem | null
 }
@@ -77,7 +80,7 @@ export type Effect =
 
 export const initial: State = {
   on: false, micReady: false, ptt: false, speaking: false, candidate: false, clips: [], pending: "",
-  nextClip: 1, turn: "none", asked: "", voice: "silent", silenced: false, language: null, problem: null,
+  nextClip: 1, turn: "none", asked: "", voice: "silent", silenced: false, muted: false, language: null, problem: null,
 }
 
 export function phase(s: State): Phase {
@@ -196,7 +199,7 @@ export function step(s: State, ev: Event): Out {
     }
 
     case "saying":
-      if (!s.on || s.silenced || s.voice !== "silent") return out(s)
+      if (!s.on || s.silenced || s.muted || s.voice !== "silent") return out(s)
       return out({ ...s, voice: "waiting" })
 
     case "audioStarted":
@@ -216,7 +219,7 @@ export function step(s: State, ev: Event): Out {
       if (s.voice !== "silent") fx.push({ type: "stopAudio" })
       if (s.voice === "playing") fx.push({ type: "strict", on: false })
       fx.push({ type: "earcon", sound: "error" })
-      return out({ ...s, voice: "silent", silenced: true, candidate: false, problem: ev.problem })
+      return out({ ...s, voice: "silent", silenced: true, muted: s.muted || ev.problem.kind === "speech_limit", candidate: false, problem: ev.problem })
 
     case "stopSpeech":
       // Esc: the voice stops; the answer still comes as text, and the twin listens.
@@ -231,7 +234,7 @@ export function step(s: State, ev: Event): Out {
 
 // "Nothing heard" and failures of one utterance clear once they talk again.
 function transient(p: Problem | null) {
-  return p && !FATAL.has(p.kind) ? null : p
+  return p && !FATAL.has(p.kind) && !STICKY.has(p.kind) ? null : p
 }
 
 /* They talk while the twin answers. Its voice stops at once. A turn still running is stopped and

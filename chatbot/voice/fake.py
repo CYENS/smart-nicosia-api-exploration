@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import numpy as np
 
@@ -54,10 +54,13 @@ class FakeProvider:
         return Transcript(text, lang, 0.99)
 
     async def speak(self, text: str, *, voice: str, language: str | None, speed: float,
-                    previous_text: str | None) -> AsyncIterator[bytes]:
+                    previous_text: str | None,
+                    on_billed: Callable[[int], None] | None = None) -> AsyncIterator[bytes]:
         if self.fail == "speak":
             raise VoiceError("failed", "The speech service could not be reached (a test failure).")
         self.spoken.append(text)
+        if on_billed:
+            on_billed(len(text))
         pcm = hum(text, self.sample_rate, speed)
         step = int(self.sample_rate * self.chunk_s) * 2
         await asyncio.sleep(self.first_byte_s)
