@@ -155,10 +155,11 @@ export class RealtimeListener implements Listener {
   }
 
   private settled(text: string, language: string | null) {
-    window.clearTimeout(this.emptyTimer)
     const now = performance.now()
-    // The same turn comes twice (with and without timestamps): once is enough.
+    // The same turn comes twice (with and without timestamps): once is enough. (A second empty
+    // Space turn soon after the first is a duplicate too: its 2.5 s close stays set.)
     if (text === this.lastFinal.text && now - this.lastFinal.at < 1500) return
+    window.clearTimeout(this.emptyTimer)
     // A turn we (or Space) ended always gets its final, words or none, so the conversation never
     // waits for ever; a turn that was never theirs (noise, the twin's echo) is dropped.
     const goes = settles({ talking: this.talking, committed: this.committed, holding: this.holding }, text)

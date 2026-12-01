@@ -5,6 +5,7 @@
 import { useEffect } from "react"
 
 import { typing } from "@/lib/hooks"
+import { unlockAudio } from "@/lib/voice/audio"
 import { conversationOn, escapeKey, loadCapabilities, pushToTalk, useVoice } from "@/lib/voice/conversation"
 import { SPACE_HOLD_MS, spaceDown } from "@/lib/voice/turns"
 
@@ -27,6 +28,9 @@ export function VoiceKeys() {
         if (what === "ignore") return
         e.preventDefault()
         if (what === "talk") { held = true; pushToTalk(true); return }
+        // The hold's timer runs outside this key's gesture, and Safari resumes audio only inside
+        // one: unlock it now (nothing is lost if the hold turns out to be a tap).
+        unlockAudio()
         window.clearTimeout(waiting)
         waiting = window.setTimeout(() => { waiting = 0; held = true; pushToTalk(true) }, SPACE_HOLD_MS)
         return

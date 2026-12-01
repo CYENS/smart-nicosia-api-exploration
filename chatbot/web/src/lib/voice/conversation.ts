@@ -83,6 +83,16 @@ function clearEcho() {
   listener?.twinSays(null)
 }
 
+// The voice has stopped (said to the end, Esc, an interruption, a failure). Where its echo was
+// heard, its last words are still on their way through the listener: keep them a moment, so they
+// don't arrive as the person's. Elsewhere forget at once, so a quick reply is heard.
+function fadeEcho() {
+  window.clearTimeout(echoTimer)
+  const tail = echoTail(listener?.heardEcho() ?? false)
+  if (tail) echoTimer = window.setTimeout(clearEcho, tail)
+  else clearEcho()
+}
+
 const speaker = new Speaker({
   options: () => {
     const { voice, speed } = useVoiceSettings.getState()
@@ -92,12 +102,7 @@ const speaker = new Speaker({
   onStart: () => { mark("sound"); dispatch({ type: "audioStarted" }) },
   onIdle: () => {
     dispatch({ type: "audioDone" })
-    // Where its echo was heard, the room still rings for a moment: keep recognising it, then
-    // forget. Elsewhere forget at once, so a quick reply that repeats its words is heard.
-    window.clearTimeout(echoTimer)
-    const tail = echoTail(listener?.heardEcho() ?? false)
-    if (tail) echoTimer = window.setTimeout(clearEcho, tail)
-    else clearEcho()
+    fadeEcho()
   },
   onCaption: (caption) => useVoice.setState({ caption }),
   onError: (problem) => dispatch({ type: "speakFailed", problem }),
@@ -129,7 +134,7 @@ function run(fx: Effect) {
       if (followed) followed.ended = true // its end is not this conversation's news any more
       stopChat()
       break
-    case "stopAudio": speaker.stop(); clearEcho(); break
+    case "stopAudio": speaker.stop(); fadeEcho(); break
     case "earcon": if (useVoiceSettings.getState().sounds) playEarcon(fx.sound); break
   }
 }
