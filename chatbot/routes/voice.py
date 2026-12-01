@@ -1,0 +1,94 @@
+"""Talking with the twin (chatbot/voice): what voice can do here, hearing one utterance, and saying
+one piece of an answer as streamed audio. Behind the same guard as the rest of /api, with hard
+caps and hourly budgets, because both directions spend the owner's money. Audio is never stored.
+"""
+
+from __future__ import annotations
+
+import logging
+from urllib.parse import unquote
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from chatbot.ratelimit import client_ip
+from chatbot.voice import Voice, VoiceError
+from chatbot.voice.provider import IN_RATE
+from chatbot.voice.wav import read_wav
+
+log = logging.getLogger("chatbot")
+router = APIRouter()
+
+
+def voice_of(request: Request) -> Voice:
+    return request.app.state.voice
+
+
+def _key(request: Request) -> str:
+    user = getattr(getattr(request, "state", None), "user", None) or "local"
+    return f"{user}:{client_ip(request)}"
+
+
+def _refusal(e: VoiceError) -> JSONResponse:
+    return JSONResponse({"detail": e.message, "kind": e.kind}, status_code=e.status,
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/voice")
+async def capabilities(request: Request) -> dict:
+    """Whether talking works here, the voices, the languages and the limits."""
+    return await voice_of(request).capabilities()
+
+
+async def _body(request: Request, limit: int) -> bytes:
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > limit:
+        raise VoiceError("too_long", "That recording is too long. Ask in shorter pieces.", 413)
+    out = bytearray()
+    async for chunk in request.stream():
+        out += chunk
+        if len(out) > limit:
+            raise VoiceError("too_long", "That recording is too long. Ask in shorter pieces.", 413)
+    return bytes(out)
+
+
+@router.post("/api/voice/transcribe")
+async def transcribe(request: Request, language: str = "auto") -> Response:
+    """One utterance (a 16 kHz mono 16-bit WAV as the body) as text and its language."""
+    voice = voice_of(request)
+    try:
+        voice.require()
+        body = await _body(request, 64 + int(voice.limits.max_clip_s * IN_RATE * 2) + 4096)
+        clip = read_wav(body)
+        # What a browser check wants heard, percent-encoded; only the fake provider reads it.
+        fake_text = unquote(request.headers.get("x-voice-fake-text") or "")[:400] or None
+        heard = await voice.transcribe(clip, key=_key(request), language=language[:8],
+                                       fake_text=fake_text)
+    except VoiceError as e:
+        return _refusal(e)
+    return JSONResponse(heard, headers={"Cache-Control": "no-store"})
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)  # the budget's own cap is lower
+    voice: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    language: str | None = Field(default=None, max_length=8)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    previous_text: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/api/voice/speak")
+async def speak(req: SpeakRequest, request: Request) -> Response:
+    """A piece of an answer said aloud: 16-bit mono PCM at the rate in X-Sample-Rate, streamed."""
+    voice = voice_of(request)
+    try:
+        audio = await voice.speak(req.text, key=_key(request), voice=req.voice,
+                                  language=req.language, speed=req.speed,
+                                  previous_text=req.previous_text)
+    except VoiceError as e:
+        return _refusal(e)
+    rate = voice.require().sample_rate
+    return StreamingResponse(audio, media_type=f"audio/L16;rate={rate};channels=1",
+                             headers={"Cache-Control": "no-store", "X-Sample-Rate": str(rate),
+                                      "X-Accel-Buffering": "no"})

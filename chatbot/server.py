@@ -32,6 +32,7 @@ from chatbot.routes import routers
 from chatbot.routing import Router
 from chatbot.settings import ROOT, STATIC_DIR, load_settings
 from chatbot.tools import vega_lite_validator
+from chatbot.voice import Voice
 
 log = logging.getLogger("chatbot")
 
@@ -68,6 +69,8 @@ async def lifespan(app: FastAPI):
                   Places(settings, overture=overture), Router(settings), dls=dls,
                   registers=registers, memory=memory)
     app.state.agent = agent
+    app.state.voice = Voice.from_settings(settings)  # talking with the twin (chatbot/voice)
+    log.info("voice: %s", app.state.voice.provider.name if app.state.voice.provider else "off")
     # The 3D city's vector tiles (DLS buildings, OpenStreetMap's where the DLS has none).
     app.state.city_tiles = CityTiles(dls, OsmBuildings(settings))
     if settings.city_fill:
@@ -111,6 +114,7 @@ async def lifespan(app: FastAPI):
     agent.hazards.stop()
     if memory.recorder is not None:
         memory.recorder.stop()
+    await app.state.voice.close()
 
 
 app = FastAPI(title="Nicosia digital twin", lifespan=lifespan)

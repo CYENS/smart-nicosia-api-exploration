@@ -180,6 +180,18 @@ def city_clock(value: object) -> str | None:
     return "; ".join(parts)
 
 
+def spoken(value: object) -> str | None:
+    """The line saying this turn is part of a spoken conversation (the page sends {"language":
+    "el"} or true while one is on), or None. Only a language the voice knows is named."""
+    if value is not True and not isinstance(value, dict):
+        return None
+    from chatbot.voice.provider import LANGUAGES, iso639_1
+
+    lang = iso639_1(value.get("language")) if isinstance(value, dict) else None
+    heard = f"; they spoke {LANGUAGES[lang]}" if lang in LANGUAGES else ""
+    return f"yes, your answer is read aloud, so keep it under 60 words{heard}"
+
+
 def format_context(context: dict | None, now: datetime) -> str:
     context = context or {}
     lines = [f"local_time: {now.astimezone(TZ):%a %Y-%m-%d %H:%M} ({TIMEZONE})"]
@@ -230,6 +242,8 @@ def format_context(context: dict | None, now: datetime) -> str:
         lines.append(f"viewing: from {str(seen['name'])[:80]} ({seen.get('lat', 0):.5f}, "
                      f"{seen.get('lon', 0):.5f}), {seen.get('eye_m', 0):.0f} m above sea level, "
                      f"looking {seen.get('looking', '?')}")
+    if voice := spoken(context.get("spoken")):
+        lines.append(f"spoken: {voice}")
     errors = context.get("visual_errors")
     if errors:
         lines.append("visual_errors: " + "; ".join(str(e)[:300] for e in errors[:3]))
