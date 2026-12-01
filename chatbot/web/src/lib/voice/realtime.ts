@@ -54,6 +54,7 @@ export class RealtimeListener implements Listener {
   private closing = false
   private holding = false
   private committed = false // we ended this turn; its final is on the way
+  private committedText = "" // the words we ended it on
   private talking = false // their words are arriving in this turn
   private text = "" // their words so far in this turn
   private probability: number | null = null
@@ -139,12 +140,14 @@ export class RealtimeListener implements Listener {
   private partial(text: string, probability: number | null, language: string | null) {
     if (!wordsOf(text).length) return
     if (!this.talking && this.said && isEcho(text, this.said)) return // the twin, heard back
+    // After we ended the turn, Scribe may still refine its words: the same turn, not more talk.
+    const sameTurn = this.committed && isEcho(text, this.committedText)
     if (text !== this.text) { this.text = text; this.changedAt = performance.now() }
     this.probability = probability
     if (language) this.language = language
     this.talking = true
     this.hooks?.partial(text)
-    this.hooks?.words(wordsOf(text).length)
+    if (!sameTurn) this.hooks?.words(wordsOf(text).length)
     if (!this.holding && !this.committed && turnOver(text, probability, 0)) this.commit()
   }
 
@@ -181,6 +184,7 @@ export class RealtimeListener implements Listener {
     this.ws.send(JSON.stringify({ message_type: "input_audio_chunk", commit: true, sample_rate: 16000, audio_base_64: base64(new Uint8Array(320)) }))
     if (!this.committed && this.talking) this.hooks?.committing()
     this.committed = true
+    this.committedText = this.text
   }
 
   hold(on: boolean) {

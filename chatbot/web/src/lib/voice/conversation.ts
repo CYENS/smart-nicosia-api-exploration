@@ -39,7 +39,9 @@ export const useVoice = create<VoiceView>(() => ({ phase: "off", problem: null, 
 let state: State = initial
 let listener: Listener | null = null
 const IDLE_MS = 60_000 // a minute of quiet with nothing going on stops the stream
+const STALL_MS = 4000 // words waiting and nothing new heard for this long: ask what we have
 let lastActivity = 0
+let lastHeard = 0
 let idleTimer = 0
 
 // Where the time goes between the end of a question and the first sound (the latency report).
@@ -141,8 +143,8 @@ async function openListener() {
   const next = await makeListener(caps.listener ?? "clips")
   try {
     await next.open({
-      words: (count) => dispatch({ type: "words", count }),
-      partial: (text) => { lastActivity = Date.now(); useVoice.setState({ heard: text }) },
+      words: (count) => { lastHeard = Date.now(); dispatch({ type: "words", count }) },
+      partial: (text) => { lastActivity = lastHeard = Date.now(); useVoice.setState({ heard: text }) },
       committing: () => { marks = { spoke: performance.now() }; dispatch({ type: "committing" }) },
       final: (text, language) => {
         if (marks.spoke === undefined || state.ptt) marks = { spoke: performance.now() }
@@ -162,8 +164,12 @@ async function openListener() {
   lastActivity = Date.now()
   window.clearInterval(idleTimer)
   idleTimer = window.setInterval(() => {
-    if (Date.now() - lastActivity > IDLE_MS) dispatch({ type: "idle" })
-  }, 5000)
+    const now = Date.now()
+    if ((listener?.level() ?? 0) > 0.08) lastHeard = now // still talking (on-device clips have no words yet)
+    if (now - lastActivity > IDLE_MS) dispatch({ type: "idle" })
+    // Part of a question is waiting for more that never came: ask it rather than wait for ever.
+    if (state.speaking && state.pending && !state.ptt && now - lastHeard > STALL_MS) dispatch({ type: "final", text: "", language: null })
+  }, 1000)
   dispatch({ type: "micReady" })
 }
 
@@ -280,6 +286,34 @@ function onChat() {
 
 useChat.subscribe(onChat)
 setSpokenSource(() => (state.on ? { language: state.language, listened_s: listener?.takeListened() ?? 0 } : null))
+
+// -- a sample of the chosen voice (the Voice settings) ---------------------------------------------
+
+export const usePreview = create<{ playing: boolean }>(() => ({ playing: false }))
+
+const SAMPLE: Record<string, string> = {
+  en: "Hello, I'm your guide to Nicosia. Ask me how busy the old town is.",
+  el: "Γεια σας, είμαι ο οδηγός σας για τη Λευκωσία. Ρωτήστε με πόσο κόσμο έχει η παλιά πόλη.",
+}
+
+const sampler = new Speaker({
+  options: () => {
+    const { voice, speed } = useVoiceSettings.getState()
+    return { voice: voice ?? undefined, speed }
+  },
+  onStart: () => {},
+  onIdle: () => usePreview.setState({ playing: false }),
+  onCaption: () => {},
+  onError: (problem) => { usePreview.setState({ playing: false }); useVoice.setState({ problem }) },
+})
+
+export function previewVoice() {
+  if (usePreview.getState().playing) return
+  unlockAudio()
+  const lang = useVoiceSettings.getState().language === "el" ? "el" : "en"
+  usePreview.setState({ playing: true })
+  sampler.say(SAMPLE[lang], lang)
+}
 
 // -- what the page calls -------------------------------------------------------------------------
 

@@ -12,6 +12,8 @@ export function useShortcutRows(): [React.ReactNode, string][] {
     [<Kbd key="/">/</Kbd>, "Write a question"],
     [<Kbd key="esc">Esc</Kbd>, "Close the inspector, or the menu that is open"],
     [<Kbd key="f">F</Kbd>, "Fly to the thing in the inspector"],
+    [<Kbd key="hold-space">Hold Space</Kbd>, "Talk to the twin while it is held, for noisy rooms (outside a field)"],
+    [<Kbd key="esc-voice">Esc</Kbd>, "While talking: stop the twin's voice; press again to end the conversation"],
     [<><Kbd>←</Kbd> <Kbd>→</Kbd></>, "Read the 24-hour sparkline moment by moment, once it has the focus"],
     [<Kbd key="t">T</Kbd>, "Put the keyboard on the city clock"],
     [<><Kbd>←</Kbd> <Kbd>→</Kbd></>, "On the clock: a quarter hour back or on (with Shift, an hour; Page Up and Page Down, a day)"],

@@ -1,7 +1,6 @@
 import DOMPurify from "dompurify"
 import {
-  ChartSplineIcon, CheckIcon, CopyIcon, CornerDownRightIcon, InfoIcon, PencilIcon, RotateCwIcon, ShapesIcon,
-  SquareIcon, TriangleAlertIcon,
+  ChartSplineIcon, CheckIcon, CopyIcon, CornerDownRightIcon, InfoIcon, MicIcon, PencilIcon, RotateCwIcon, ShapesIcon, SquareIcon, TriangleAlertIcon,
 } from "lucide-react"
 import { marked } from "marked"
 import { createElement, memo, useEffect, useMemo, useRef, useState } from "react"
@@ -393,7 +392,11 @@ function Question({ turn, editable }: { turn: Turn; editable: boolean }) {
         {images.length > 0 && <ImagePreviews images={images} />}
         {turn.question && (
           <Bubble variant="secondary" align="end">
-            <BubbleContent className="text-[14.5px] whitespace-pre-wrap">{turn.question}</BubbleContent>
+            <BubbleContent className="text-[14.5px] whitespace-pre-wrap">
+              {/* Asked out loud: a quiet mark, so a misheard word reads as a mishearing. */}
+              {turn.spoken && <MicIcon role="img" aria-label="Asked out loud" className="mr-1.5 mb-0.5 inline size-3.5 text-muted-foreground" />}
+              {turn.question}
+            </BubbleContent>
           </Bubble>
         )}
         {editable && (

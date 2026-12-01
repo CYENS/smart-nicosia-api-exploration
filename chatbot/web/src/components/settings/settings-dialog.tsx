@@ -3,10 +3,11 @@
    section's rows on the right. A light backdrop with no blur, so the map stays readable behind
    it: the rain changes as its settings move. Esc or the close button gives the keyboard back to
    whatever opened it (lib/settings.ts). */
-import { BellIcon, CloudRainIcon, KeyboardIcon, MapIcon, type LucideIcon } from "lucide-react"
+import { BellIcon, CloudRainIcon, KeyboardIcon, MapIcon, MicIcon, type LucideIcon } from "lucide-react"
 
 import { AlertSettings, KeyboardSettings, MapSettings, WeatherSettings } from "@/components/settings/sections"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { VoiceSettings } from "@/components/voice/voice-settings"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useGeometry } from "@/lib/geometry"
 import { closeSettings, setSettingsSection, settingsOpener, useSettings, type SettingsSection } from "@/lib/settings"
@@ -16,6 +17,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; Body: ()
   { id: "map", label: "Map", icon: MapIcon, Body: MapSettings },
   { id: "weather", label: "Weather", icon: CloudRainIcon, Body: WeatherSettings },
   { id: "alerts", label: "Alerts", icon: BellIcon, Body: AlertSettings },
+  { id: "voice", label: "Voice", icon: MicIcon, Body: VoiceSettings },
   { id: "keyboard", label: "Keyboard", icon: KeyboardIcon, Body: KeyboardSettings },
 ]
 
@@ -36,7 +38,7 @@ export function SettingsDialog() {
       >
         <div className="flex h-12 shrink-0 items-center border-b border-line pr-12 pl-4">
           <DialogTitle className="text-[15px] font-semibold">Settings</DialogTitle>
-          <DialogDescription className="sr-only">The map, the weather on it, alerts and keys. Kept on this device.</DialogDescription>
+          <DialogDescription className="sr-only">The map, the weather on it, alerts, talking and keys. Kept on this device.</DialogDescription>
         </div>
         <Tabs
           orientation={desktop ? "vertical" : "horizontal"}
