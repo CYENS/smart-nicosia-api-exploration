@@ -189,6 +189,25 @@ class Voice:
 
         return rest()
 
+    async def listen_session(self, *, key: str, language: str | None, hints: list[str]) -> dict:
+        """What the page needs to stream the microphone to realtime Scribe itself: a single-use
+        token and the connection's options. Each session counts as one question in the hourly
+        budget. (A spike: the page decides between this and the endpointed clips.)"""
+        provider = self.require()
+        if not hasattr(provider, "listen_token"):
+            raise VoiceError("unavailable", "Realtime listening needs the ElevenLabs provider.", 501)
+        self.limits.take_clip(key, 0)
+        token = await provider.listen_token()  # type: ignore[attr-defined]
+        params: list[tuple[str, str]] = [
+            ("model_id", "scribe_v3_live"), ("audio_format", "pcm_16000"),
+            ("commit_strategy", "turn_prediction"), ("include_language_detection", "true")]
+        lang = iso639_1(language) if language and language != "auto" else None
+        if lang:
+            params.append(("language_code", lang))
+        params += [("keyterms", h) for h in hints if 0 < len(h) <= 50][:50]
+        return {"url": "wss://api.elevenlabs.io/v1/speech-to-text/realtime", "params": params + [("token", token)],
+                "expires_in_s": 900}
+
     async def close(self) -> None:
         if self.provider is not None:
             await self.provider.close()
