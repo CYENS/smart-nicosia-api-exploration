@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -60,7 +60,7 @@ async def _body(request: Request, limit: int) -> bytes:
 
 
 @router.post("/api/voice/transcribe")
-async def transcribe(request: Request, language: str = "auto") -> Response:
+async def transcribe(request: Request, language: str = "auto", hint: list[str] = Query(default=[])) -> Response:
     """One utterance (a 16 kHz mono 16-bit WAV as the body) as text and its language."""
     voice = voice_of(request)
     try:
@@ -70,7 +70,7 @@ async def transcribe(request: Request, language: str = "auto") -> Response:
         # What a browser check wants heard, percent-encoded; only the fake provider reads it.
         fake_text = unquote(request.headers.get("x-voice-fake-text") or "")[:400] or None
         heard = await voice.transcribe(clip, key=_key(request), language=language[:8],
-                                       fake_text=fake_text)
+                                       hints=[h[:60] for h in hint[:20]], fake_text=fake_text)
     except VoiceError as e:
         return _refusal(e)
     return JSONResponse(heard, headers={"Cache-Control": "no-store"})
