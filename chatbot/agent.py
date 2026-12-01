@@ -189,7 +189,7 @@ def spoken(value: object) -> str | None:
 
     lang = iso639_1(value.get("language")) if isinstance(value, dict) else None
     heard = f"; they spoke {LANGUAGES[lang]}" if lang in LANGUAGES else ""
-    return f"yes, your answer is read aloud, so keep it under 60 words{heard}"
+    return f"yes, your answer is read aloud, so at most three short sentences{heard}"
 
 
 def format_context(context: dict | None, now: datetime) -> str:

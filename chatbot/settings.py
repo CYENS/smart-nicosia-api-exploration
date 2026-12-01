@@ -57,7 +57,9 @@ class Settings:
     # (tests and browser checks, no key, no cost) or "off". CHATBOT_VOICE; when it is unset,
     # ElevenLabs if ELEVENLABS_API_KEY is set, else off. The key itself stays in the environment.
     voice: str = "off"
-    voice_id: str = "JBFqnCBsd6RMkjVDRZzb"  # ELEVENLABS_VOICE_ID: the voice answers start in
+    # ELEVENLABS_VOICE_ID: the voice answers start in, a premade voice every account has ("Alice",
+    # clear and engaging; chosen from the account's list, 1 December 2026). Admins change it on /admin.
+    voice_id: str = "Xb7hH8MSUJpSbSDYk0k2"
     voice_tts_model: str = "eleven_flash_v2_5"  # ELEVENLABS_TTS_MODEL
     voice_stt_model: str = "scribe_v3"  # ELEVENLABS_STT_MODEL
 

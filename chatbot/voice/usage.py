@@ -95,7 +95,7 @@ class Ledger:
                 for old in list(self.runs)[: MAX_RUNS // 2]:
                     self.runs.pop(old, None)
             self.runs[run] = {"conv": conv, "heard_s": self.heard.pop(who, 0.0), "said": 0,
-                              "billed": 0, "line": None, "timer": None}
+                              "credits": 0, "line": None, "timer": None}
 
     def add_said(self, run: str | None, chars: int, billed: int | None) -> None:
         with self._lock:
@@ -103,7 +103,7 @@ class Ledger:
             if x is None:
                 return
             x["said"] += chars
-            x["billed"] += billed if billed is not None else chars
+            x["credits"] += billed if billed is not None else chars
             line = x["line"]
         if line is not None:
             self._settle(run)  # more of the answer is being said: wait for the rest
@@ -138,4 +138,4 @@ class Ledger:
             x["timer"].cancel()
         if x["line"] is not None:
             self.write(f"{x['line']} heard_s={x['heard_s']:.1f} said_chars={x['said']} "
-                       f"billed_chars={x['billed']}")
+                       f"credits={x['credits']}")

@@ -87,9 +87,9 @@ class ElevenLabs:
                                           json=body) as r:
                 if r.status_code != 200:
                     raise _status(r.status_code, (await r.aread()).decode("utf-8", "replace"))
-                if on_billed:  # what it charged, for the cost log (the docs name both headers)
-                    billed = r.headers.get("x-character-count") or r.headers.get("character-cost")
-                    on_billed(int(billed) if billed and billed.isdigit() else len(text))
+                if on_billed:  # the credits it charged, for the cost log (seen: 0.2 a character on Flash)
+                    credits = r.headers.get("character-cost") or ""
+                    on_billed(int(credits) if credits.isdigit() else len(text))
                 async for chunk in r.aiter_bytes():
                     if chunk:
                         yield chunk

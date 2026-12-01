@@ -292,7 +292,7 @@ def test_a_failing_service_is_an_error_before_the_stream():
 
 
 def test_spoken_line():
-    plain = "yes, your answer is read aloud, so keep it under 60 words"
+    plain = "yes, your answer is read aloud, so at most three short sentences"
     assert spoken(None) is None and spoken("yes") is None and spoken({}) == plain
     assert spoken({"language": "el"}) == plain + "; they spoke Greek"
     assert spoken({"language": "ell"}).endswith("Greek")
@@ -345,7 +345,7 @@ def test_ledger_writes_a_spoken_turn_once_its_answer_is_said():
     ledger.add_said("ffffffffffff", 50, None)  # a turn it does not know: not counted here
     ledger.start("bbbbbbbbbbbb", "u:ip", "c1")  # the next turn: the last answer is over
     assert lines == ["chat turn user=u conv=c1 model=m in=10 out=20 cache_read=30 heard_s=2.5 "
-                     "said_chars=225 billed_chars=235"]
+                     "said_chars=225 credits=235"]
     ledger.end("cccccccccccc", "typed turn")  # never started as spoken: written at once
     assert lines[-1] == "typed turn"
 
