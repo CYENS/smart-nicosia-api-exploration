@@ -55,6 +55,17 @@ class DailyCap:
                                  "can't hear questions until midnight. Type them instead.", 429)
             self.used_seconds += seconds
 
+    def add_seconds(self, seconds: float) -> None:
+        """Seconds heard that were streamed already (realtime listening): counted, never refused."""
+        with self._lock:
+            self._roll()
+            self.used_seconds += max(0.0, seconds)
+
+    def seconds_left(self) -> bool:
+        with self._lock:
+            self._roll()
+            return self.seconds <= 0 or self.used_seconds < self.seconds
+
     def take_chars(self, chars: int) -> None:
         with self._lock:
             self._roll()

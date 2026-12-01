@@ -428,3 +428,33 @@ def test_listen_route_mints_a_single_use_token_and_keeps_the_key_on_the_server()
     assert "k" not in [v for _, v in params] and body["url"].startswith("wss://api.elevenlabs.io/")
     r = client_for(fake_voice()).post("/api/voice/listen", json={})
     assert r.status_code == 501 and r.json()["kind"] == "unavailable"
+
+
+def test_how_the_page_listens_follows_the_admin_setting(tmp_path):
+    voice = Voice(FakeProvider(first_byte_s=0), Settings(voice="fake"), config_path=tmp_path / "v.json")
+    c = client_for(voice)
+    assert voice.config.listening == "realtime"
+    assert c.get("/api/voice").json()["listener"] == "scripted"  # the fake stands in for realtime
+    voice.change({"listening": "clips"})
+    assert c.get("/api/voice").json()["listener"] == "clips"
+    with pytest.raises(ConfigError):
+        voice.change({"listening": "telepathy"})
+    real = Voice(eleven(lambda r: httpx.Response(200, json={"token": "t"})), Settings(voice="elevenlabs"))
+    assert real.listener() == "realtime"
+    modes = run(voice.admin_report())["listening_modes"]
+    assert {m["id"] for m in modes} == {"realtime", "clips"} and "streams to ElevenLabs" in modes[0]["label"]
+
+
+def test_streamed_seconds_are_counted_and_cap_new_sessions():
+    lines = []
+    voice = Voice(eleven(lambda r: httpx.Response(200, json={"token": "t"})), Settings(voice="elevenlabs"),
+                  daily=DailyCap(chars=1000, seconds=60), ledger=Ledger(write=lines.append))
+    c = client_for(voice)
+    assert voice.listened("u:ip", 12.5) == 12.5 and voice.listened("u:ip", "lots") == 0.0
+    assert voice.listened("u:ip", 99999) == 3600.0  # clamped
+    voice.ledger.start("aaaaaaaaaaaa", "u:ip", "c1")
+    assert voice.ledger.runs["aaaaaaaaaaaa"]["heard_s"] == 3612.5  # owned by the exchange
+    r = c.post("/api/voice/listen", json={})
+    assert r.status_code == 429 and "listening is used up" in r.json()["detail"]  # over the day's minute
+    assert c.post("/api/voice/listened", json={"seconds": 5}).json() == {"counted_s": 5.0}
+    assert voice.ledger.heard == {}  # the tail of a talk is the day's, not the next exchange's

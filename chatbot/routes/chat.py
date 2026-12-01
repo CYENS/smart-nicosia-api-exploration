@@ -106,8 +106,11 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
         run_id = uuid.uuid4().hex[:12]
         # A spoken turn's speech is counted with it, for the "chat turn" line (chatbot/voice/usage.py).
         voice = getattr(app_state, "voice", None) if app_state is not None else None
-        ledger = getattr(voice, "ledger", None) if isinstance((req.context or {}).get("spoken"), (dict, bool)) else None
+        spoken = (req.context or {}).get("spoken")
+        ledger = getattr(voice, "ledger", None) if isinstance(spoken, (dict, bool)) else None
         if ledger is not None:
+            if isinstance(spoken, dict) and spoken.get("listened_s"):
+                voice.listened(f"{user}:{ip}", spoken["listened_s"])  # streamed before this question
             ledger.start(run_id, f"{user}:{ip}", conv.id)
         usage_totals = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "model": ""}
 

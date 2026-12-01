@@ -1,5 +1,5 @@
-"""The voice settings an admin can change on /admin, without a restart: whether talking is on, the
-default voice, the speaking and listening models, and what it may spend (per day for the whole
+"""The voice settings an admin can change on /admin, without a restart: whether talking is on, how
+the twin listens, the default voice, the speaking and listening models, and what it may spend (per day for the whole
 server, per hour for each person). The environment gives the defaults; the admin's changes are
 kept in data/voice_settings.json (not in git) and win over them."""
 
@@ -22,6 +22,14 @@ SPEAKING_MODELS = {
     "eleven_flash_v2_5": "Flash v2.5: the quickest and cheapest, 32 languages",
     "eleven_multilingual_v2": "Multilingual v2: richer, slower, twice the price",
 }
+LISTENING_MODES = {
+    "realtime": "Live: the microphone streams to ElevenLabs while a conversation is on. Words "
+                "appear as people speak and a pause mid-sentence is waited out. Billed by the "
+                "minute while a conversation is open, quiet included (it stops after a quiet minute).",
+    "clips": "On this device: the browser finds each question and only that is sent. Nothing "
+             "leaves between questions and every second is counted, but a pause of 0.7 s ends a "
+             "question, and the first use loads a 17 MB listening model.",
+}
 LISTENING_MODELS = {
     "scribe_v3": "Scribe v3: the most accurate",
     "scribe_v2": "Scribe v2: the one before",
@@ -36,6 +44,7 @@ VOICE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 @dataclass(frozen=True)
 class VoiceConfig:
     enabled: bool
+    listening: str  # "realtime" or "clips"
     voice_id: str
     speaking_model: str
     listening_model: str
@@ -65,6 +74,9 @@ def changed(config: VoiceConfig, patch: object) -> VoiceConfig:
         if key == "enabled":
             if not isinstance(value, bool):
                 raise ConfigError("talking is on or off: send true or false")
+        elif key == "listening":
+            if value not in LISTENING_MODES:
+                raise ConfigError(f"listening is one of {', '.join(LISTENING_MODES)}")
         elif key == "voice_id":
             if not isinstance(value, str) or not VOICE_ID.match(value):
                 raise ConfigError("that isn't a voice id")

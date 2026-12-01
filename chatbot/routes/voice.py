@@ -93,6 +93,17 @@ async def listen(req: ListenRequest, request: Request) -> Response:
     return JSONResponse(session, headers={"Cache-Control": "no-store"})
 
 
+class Listened(BaseModel):
+    seconds: float = Field(ge=0, le=3600)
+
+
+@router.post("/api/voice/listened")
+async def listened(req: Listened, request: Request) -> dict:
+    """Seconds of microphone streamed after the last question (realtime), sent when a
+    conversation ends, so the day's count is whole."""
+    return {"counted_s": voice_of(request).listened(_key(request), req.seconds, exchange=False)}
+
+
 class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)  # the budget's own cap is lower
     voice: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
