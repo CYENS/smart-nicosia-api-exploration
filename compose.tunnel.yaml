@@ -1,0 +1,49 @@
+# Personal PC / WSL2 hosting: chatbot + Named Cloudflare Tunnel (cloudflared).
+#   docker compose -f compose.tunnel.yaml up -d --build
+# Reads .env: ANTHROPIC_API_KEY, CHATBOT_USERS, CHATBOT_SESSION_SECRET, CLOUDFLARE_TUNNEL_TOKEN.
+name: nicosia
+
+services:
+  chatbot:
+    image: ${CHATBOT_IMAGE:-ghcr.io/cyens/smart-nicosia-chatbot:latest}
+    build:
+      context: .
+      dockerfile: deploy/chatbot.Dockerfile
+      args:
+        CHATBOT_COMMIT: ${CHATBOT_COMMIT:-}
+    env_file: .env
+    environment:
+      CHATBOT_TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:${CHATBOT_LOCAL_PORT:-8000}:8000"
+    volumes:
+      - chatbot_cache:/app/data/chatbot_cache
+      - twin_memory:/app/data/memory  # smart_nicosia.duckdb + collector_controls.json
+    stop_grace_period: 35s
+    mem_limit: ${CHATBOT_MEM_LIMIT:-6g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}"
+    depends_on:
+      chatbot:
+        condition: service_healthy
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+volumes:
+  chatbot_cache:
+  twin_memory:

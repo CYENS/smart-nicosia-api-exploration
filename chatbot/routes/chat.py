@@ -26,6 +26,7 @@ from chatbot.routes import agent_of
 
 log = logging.getLogger("chatbot")
 router = APIRouter()
+CHAT_KEEPALIVE_S = 20.0
 
 
 class ChatRequest(BaseModel):
@@ -150,7 +151,11 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
             try:
                 yield f"data: {json.dumps({'type': 'conversation', 'id': conv.id, 'run': run_id})}\n\n"
                 while True:
-                    event = await queue.get()
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=CHAT_KEEPALIVE_S)
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
                     yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
                     if event["type"] == "done":
                         break
