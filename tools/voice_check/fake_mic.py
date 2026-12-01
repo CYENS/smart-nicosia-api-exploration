@@ -37,6 +37,14 @@ SCRIPT = """(() => {
     return new Promise((r) => { src.onended = () => { window.__saying = false; r(buffer.duration); }; });
   };
   window.__say = async (name, gain = 1) => play(await ensure().decodeAudioData(bytes(FIX[name])), gain);
+  // A clip's 16 kHz 16-bit PCM, for feeding a stream by hand (the realtime listening spike).
+  window.__fixturePcm = (name) => {
+    const b = new Uint8Array(bytes(FIX[name])); const v = new DataView(b.buffer);
+    for (let p = 12; p + 8 <= b.length; p += 8 + v.getUint32(p + 4, true)) {
+      if (String.fromCharCode(...b.subarray(p, p + 4)) === "data") return b.slice(p + 8, p + 8 + v.getUint32(p + 4, true));
+    }
+    return null;
+  };
   window.__cough = async (seconds = 0.15, gain = 0.6) => {
     const c = ensure(); const n = Math.round(c.sampleRate * seconds);
     const b = c.createBuffer(1, n, c.sampleRate); const d = b.getChannelData(0);

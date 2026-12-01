@@ -8,3 +8,7 @@ The `.wav` clips were made with macOS `say`, converted to 16 kHz mono 16-bit PCM
 
     say -v Samantha -o q.aiff "How busy is the centre right now?"
     afconvert -f WAVE -d LEI16@16000 -c 1 q.aiff how_busy_en.wav
+
+`pause_en.wav` is "How busy is", 0.9 s of silence, then "Ledras Street on Saturday night?": a
+question cut by a pause. `names_en.wav` and `names_el.wav` ask about parking near Onasagorou
+Street, in English and Greek, for name hints.

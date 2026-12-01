@@ -96,6 +96,17 @@ class ElevenLabs:
         except httpx.HTTPError as e:
             raise _network(e) from None
 
+    async def listen_token(self) -> str:
+        """A single-use token for realtime Scribe from the browser (15 minutes, one session), so
+        the key stays here."""
+        try:
+            r = await self.client.post("/v1/single-use-token/realtime_scribe")
+        except httpx.HTTPError as e:
+            raise _network(e) from None
+        if r.status_code != 200:
+            raise _status(r.status_code, r.text)
+        return str(r.json().get("token") or "")
+
     async def voices(self) -> list[VoiceInfo]:
         if self._voices and time.monotonic() - self._voices[0] < VOICES_TTL_S:
             return self._voices[1]

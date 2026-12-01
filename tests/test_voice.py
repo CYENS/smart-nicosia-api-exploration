@@ -404,3 +404,27 @@ def test_admin_routes_read_openly_and_change_with_the_password(tmp_path, monkeyp
     assert c.post("/api/voice/speak", json={"text": "Hi."}).json()["kind"] == "unavailable"
     bad = c.put("/api/admin/voice", json={"chars_per_day": "lots"}, headers={"X-Admin-Password": "s3cret"})
     assert bad.status_code == 400 and "whole number" in bad.json()["detail"]
+
+
+# -- realtime listening (the spike): a single-use token, never the key -----------------------------
+
+
+def test_listen_route_mints_a_single_use_token_and_keeps_the_key_on_the_server():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"], seen["key"] = request.url.path, request.headers.get("xi-api-key")
+        return httpx.Response(200, json={"token": "sutkn_fixture"})
+
+    voice = Voice(eleven(handler), Settings(voice="elevenlabs"))
+    c = client_for(voice)
+    r = c.post("/api/voice/listen", json={"language": "el", "hints": ["Λήδρας", "Ledras Street"]})
+    assert r.status_code == 200
+    body = r.json()
+    assert seen == {"path": "/v1/single-use-token/realtime_scribe", "key": "k"}
+    params = [tuple(p) for p in body["params"]]
+    assert ("token", "sutkn_fixture") in params and ("commit_strategy", "turn_prediction") in params
+    assert ("language_code", "el") in params and ("keyterms", "Λήδρας") in params
+    assert "k" not in [v for _, v in params] and body["url"].startswith("wss://api.elevenlabs.io/")
+    r = client_for(fake_voice()).post("/api/voice/listen", json={})
+    assert r.status_code == 501 and r.json()["kind"] == "unavailable"

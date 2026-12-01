@@ -76,6 +76,23 @@ async def transcribe(request: Request, language: str = "auto") -> Response:
     return JSONResponse(heard, headers={"Cache-Control": "no-store"})
 
 
+class ListenRequest(BaseModel):
+    language: str = Field(default="auto", max_length=8)
+    hints: list[str] = Field(default_factory=list, max_length=50)
+
+
+@router.post("/api/voice/listen")
+async def listen(req: ListenRequest, request: Request) -> Response:
+    """A single-use token and options for streaming the microphone to realtime Scribe from the
+    page (the key stays on the server)."""
+    try:
+        session = await voice_of(request).listen_session(key=_key(request), language=req.language,
+                                                         hints=[h[:50] for h in req.hints])
+    except VoiceError as e:
+        return _refusal(e)
+    return JSONResponse(session, headers={"Cache-Control": "no-store"})
+
+
 class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)  # the budget's own cap is lower
     voice: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
