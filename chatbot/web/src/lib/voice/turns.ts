@@ -34,3 +34,41 @@ export function turnOver(text: string, turnProbability: number | null, quietMs: 
   if ((turnProbability ?? 0) >= TURN_SURE) return true
   return quietMs >= QUIET_MS && /[.?!;;…]["'”’»)]*\s*$/.test(text)
 }
+
+// -- every ended turn finishes -------------------------------------------------------------------
+
+/* Whether a settled turn from the speech service goes on as the person's words (a final, possibly
+   empty, so the conversation never waits for ever) or is dropped (noise, or the twin's own voice,
+   that never became theirs). A turn we ended, or Space ended, always gets its final. */
+export function settles(turn: { talking: boolean; committed: boolean; holding: boolean }, text: string): boolean {
+  if (turn.committed || turn.holding) return true
+  return turn.talking && wordsOf(text).length > 0
+}
+
+export const COMMIT_WATCHDOG_MS = 8000 // a turn ended this long ago with no words back: it was empty
+
+export function watchdogDue(committingSince: number, now: number) {
+  return committingSince > 0 && now - committingSince > COMMIT_WATCHDOG_MS
+}
+
+// -- echo after the voice stops ------------------------------------------------------------------
+
+export const ECHO_TAIL_MS = 1500
+
+/* How long to keep recognising the twin's words after its voice stops: a moment, only where its
+   echo was in fact heard during that answer; otherwise none, so a quick reply that repeats its
+   words ("Nicosia or Larnaca?" "In Nicosia.") is never lost where echo cancellation works. */
+export function echoTail(echoHeard: boolean) {
+  return echoHeard ? ECHO_TAIL_MS : 0
+}
+
+// -- Space ------------------------------------------------------------------------------------------
+
+export const SPACE_HOLD_MS = 300 // with no conversation on, a hold this long opens the microphone
+
+/* What Space pressed outside a field does: nothing where talking isn't set up (and the key is left
+   alone); during a conversation, push to talk at once; otherwise wait for a real hold. */
+export function spaceDown(talk: { on: boolean; available: boolean }): "ignore" | "talk" | "hold" {
+  if (talk.on) return "talk"
+  return talk.available ? "hold" : "ignore"
+}

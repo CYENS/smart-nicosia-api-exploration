@@ -27,6 +27,7 @@ export interface Listener {
   commit(): void // end their turn now (Space let go)
   hold(on: boolean): void // Space held: no pause ends their turn
   twinSays(text: string | null): void // what the twin is saying now: its echo is not them
+  heardEcho(): boolean // the twin's own voice was heard back (and set aside) since it began
   level(): number // their loudness now, 0 to 1
   takeListened(): number // seconds streamed to the speech service since last asked
 }

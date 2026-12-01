@@ -12,6 +12,7 @@ import { stopReading } from "@/lib/voice/reader"
 import { initial, phase, step, type Effect, type Event, type Phase, type Problem, type State } from "@/lib/voice/machine"
 import { micProblem } from "@/lib/voice/mic"
 import { SentenceCutter, sayable, sentenceLanguage, speakable } from "@/lib/voice/sentences"
+import { echoTail, watchdogDue } from "@/lib/voice/turns"
 import { useVoiceSettings } from "@/lib/voice/settings"
 import { Speaker } from "@/lib/voice/speaker"
 
@@ -42,7 +43,9 @@ let listener: Listener | null = null
 const IDLE_MS = 60_000 // a minute of quiet with nothing going on stops the stream
 const STALL_MS = 4000 // words waiting and nothing new heard for this long: ask what we have
 const SESSION_MS = 20 * 60_000 // one conversation listens for 20 minutes at most
+const SESSION_GRACE_MS = 10_000 // ...and finishes the sentence being said, for at most this long
 let sessionStart = 0
+let committingSince = 0 // when their turn was ended; the watchdog closes it if no words come
 let lastActivity = 0
 let lastHeard = 0
 let idleTimer = 0
@@ -69,9 +72,16 @@ function mark(key: keyof Marks) {
   }
 }
 
-// What the twin has just been saying, so the listener knows its echo from the person.
+// What the twin is saying in this answer (every sentence queued or sounding), so the listener
+// knows its echo from the person. Reset for each new answer, cleared when the voice stops.
 let recent: string[] = []
-let echoTail = 0
+let echoTimer = 0
+
+function clearEcho() {
+  window.clearTimeout(echoTimer)
+  recent = []
+  listener?.twinSays(null)
+}
 
 const speaker = new Speaker({
   options: () => {
@@ -82,9 +92,12 @@ const speaker = new Speaker({
   onStart: () => { mark("sound"); dispatch({ type: "audioStarted" }) },
   onIdle: () => {
     dispatch({ type: "audioDone" })
-    // The room still rings for a moment: keep recognising the echo, then forget it.
-    window.clearTimeout(echoTail)
-    echoTail = window.setTimeout(() => { recent = []; listener?.twinSays(null) }, 1500)
+    // Where its echo was heard, the room still rings for a moment: keep recognising it, then
+    // forget. Elsewhere forget at once, so a quick reply that repeats its words is heard.
+    window.clearTimeout(echoTimer)
+    const tail = echoTail(listener?.heardEcho() ?? false)
+    if (tail) echoTimer = window.setTimeout(clearEcho, tail)
+    else clearEcho()
   },
   onCaption: (caption) => useVoice.setState({ caption }),
   onError: (problem) => dispatch({ type: "speakFailed", problem }),
@@ -97,6 +110,7 @@ export function dispatch(ev: Event) {
   if (ev.type === "words" || ev.type === "final" || ev.type === "turnStarted" || ev.type === "audioStarted") lastActivity = Date.now()
   const r = step(state, ev)
   state = r.state
+  committingSince = state.committing ? (committingSince || Date.now()) : 0
   useVoice.setState({ phase: phase(state), problem: state.problem, asked: state.asked })
   for (const fx of r.effects) run(fx)
 }
@@ -105,13 +119,17 @@ function run(fx: Effect) {
   switch (fx.type) {
     case "openMic": void openListener(); break
     case "closeMic": void closeListener(); break
-    case "commit": listener?.commit(); break
+    case "commit":
+      // No listener to end the turn (it closed meanwhile): end it empty, so nothing hangs.
+      if (listener) listener.commit()
+      else queueMicrotask(() => dispatch({ type: "final", text: "", language: null }))
+      break
     case "ask": void ask(fx.text, fx.language, fx.replace); break
     case "stopTurn":
       if (followed) followed.ended = true // its end is not this conversation's news any more
       stopChat()
       break
-    case "stopAudio": speaker.stop(); break
+    case "stopAudio": speaker.stop(); clearEcho(); break
     case "earcon": if (useVoiceSettings.getState().sounds) playEarcon(fx.sound); break
   }
 }
@@ -170,10 +188,14 @@ async function openListener() {
     const now = Date.now()
     if ((listener?.level() ?? 0) > 0.08) lastHeard = now // still talking (on-device clips have no words yet)
     if (now - lastActivity > IDLE_MS) dispatch({ type: "idle" })
-    // A long talk ends at the next quiet moment, so a forgotten tab can't stream for hours.
-    if (now - sessionStart > SESSION_MS) dispatch({ type: "idle", text: "Stopped listening after 20 minutes. Tap the microphone to carry on." })
+    // The hard cap: a forgotten tab, or a radio that never gives a quiet moment, can't stream for
+    // hours. It lets the sentence being said finish, for a few seconds at most.
+    const over = now - sessionStart
+    if (over > SESSION_MS && (state.voice !== "playing" || over > SESSION_MS + SESSION_GRACE_MS)) dispatch({ type: "sessionOver" })
     // Part of a question is waiting for more that never came: ask it rather than wait for ever.
     if (state.speaking && state.pending && !state.ptt && now - lastHeard > STALL_MS) dispatch({ type: "final", text: "", language: null })
+    // A turn ended with no words back (an empty commit the service never answered): close it.
+    if (watchdogDue(committingSince, now)) dispatch({ type: "final", text: "", language: null })
   }, 1000)
   dispatch({ type: "micReady" })
 }
@@ -256,8 +278,8 @@ function say(sentence: string) {
   const words = speakable(sentence)
   if (!sayable(words)) return
   mark("sentence")
-  recent = [...recent.slice(-2), words]
-  window.clearTimeout(echoTail)
+  recent = [...recent, words]
+  window.clearTimeout(echoTimer)
   listener?.twinSays(recent.join(" "))
   speaker.say(words, sentenceLanguage(words, followed.language))
   dispatch({ type: "saying" })
@@ -270,6 +292,7 @@ function onChat() {
     followed = { startedAt: turn.startedAt, said: 0, cutter: new SentenceCutter(), ended: false, language: turn.spoken.language, held: false }
     if (!asking) marks = { sent: performance.now() } // a chip, Retry or Edit: timed from the click
     asking = false
+    clearEcho() // a new answer: its own words are the ones to recognise
     dispatch({ type: "turnStarted", question: turn.question })
   }
   if (!followed || followed.startedAt !== turn.startedAt || followed.ended) return

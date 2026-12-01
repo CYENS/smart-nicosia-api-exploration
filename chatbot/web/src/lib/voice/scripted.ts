@@ -66,6 +66,10 @@ export class ScriptedListener implements Listener {
 
   twinSays() {}
 
+  heardEcho() {
+    return false
+  }
+
   level() {
     return this.loud
   }
