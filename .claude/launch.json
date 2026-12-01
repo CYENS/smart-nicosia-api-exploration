@@ -93,6 +93,17 @@
       "port": 5220
     },
     {
+      "name": "lane-b-api-fake-voice",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-c",
+        "import os; os.environ['CHATBOT_PORT'] = '8120'; os.environ['CHATBOT_VOICE'] = 'fake'; from chatbot.server import main; main()"
+      ],
+      "port": 8120
+    },
+    {
       "name": "lane-c-api",
       "runtimeExecutable": "uv",
       "runtimeArgs": [

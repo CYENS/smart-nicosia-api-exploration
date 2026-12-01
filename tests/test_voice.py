@@ -1,0 +1,309 @@
+"""Talking with the twin (chatbot/voice): the WAV reader, the fake provider, the ElevenLabs adapter
+against a mock transport, the budgets, the routes, and the spoken line and prompt section."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import struct
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+import httpx2 as httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from chatbot import prompt as prompt_mod
+from chatbot.agent import format_context, spoken
+from chatbot.routes import voice as voice_routes
+from chatbot.settings import Settings, voice_provider
+from chatbot.voice import Voice, VoiceError
+from chatbot.voice.elevenlabs import ElevenLabs
+from chatbot.voice.fake import FakeProvider
+from chatbot.voice.limits import VoiceLimits
+from chatbot.voice.provider import Clip, iso639_1
+from chatbot.voice.wav import read_wav, wav_bytes
+from tests.conftest import FIXTURES
+
+VOICE = FIXTURES / "voice"
+NOW = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+
+
+def tone(seconds: float, amp: float = 0.3, rate: int = 16000) -> bytes:
+    n = int(seconds * rate)
+    return struct.pack(f"<{n}h", *(int(amp * 32767 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n)))
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+async def collect(stream) -> bytes:
+    return b"".join([chunk async for chunk in stream])
+
+
+# -- the WAV the page sends --------------------------------------------------------------------
+
+
+def test_reads_the_speech_fixtures():
+    clip = read_wav((VOICE / "how_busy_en.wav").read_bytes())
+    assert clip.rate == 16000 and 1.5 < clip.seconds < 2.5
+
+
+def test_wav_round_trip_and_refusals():
+    pcm = tone(0.5)
+    assert read_wav(wav_bytes(pcm)).pcm == pcm
+    with pytest.raises(VoiceError) as e:
+        read_wav(b"not audio at all")
+    assert e.value.kind == "bad_audio" and e.value.status == 422
+    stereo = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36, b"WAVE", b"fmt ", 16, 1, 2, 16000, 64000, 4, 16, b"data", 0)
+    with pytest.raises(VoiceError, match="mono"):
+        read_wav(stereo)
+    with pytest.raises(VoiceError, match="16 kHz"):
+        read_wav(wav_bytes(pcm, rate=44100))
+
+
+def test_language_codes():
+    assert iso639_1("ell") == "el" and iso639_1("el-GR") == "el" and iso639_1("eng") == "en"
+    assert iso639_1("") is None and iso639_1(None) is None and iso639_1("xx-yy-zz") == "xx"
+
+
+# -- the fake provider -------------------------------------------------------------------------
+
+
+def test_fake_hears_silence_as_nothing_and_speech_as_its_script():
+    fake = FakeProvider(script=("How busy is the centre right now?", "Πόσο κόσμο έχει το κέντρο;"))
+    assert run(fake.transcribe(Clip(b"\0\0" * 16000), None, [])).text == ""
+    first = run(fake.transcribe(Clip(tone(1)), None, []))
+    second = run(fake.transcribe(Clip(tone(1)), None, []))
+    assert (first.text, first.language) == ("How busy is the centre right now?", "en")
+    assert second.language == "el"
+    asked = run(fake.transcribe(Clip(tone(1)), "en", [], text="And parking?"))
+    assert asked.text == "And parking?"
+
+
+def test_fake_speaks_a_word_shaped_hum_in_pieces():
+    fake = FakeProvider(first_byte_s=0)
+    pieces = run(_pieces(fake.speak("Four words, said slowly.", voice="fake-calm", language="en",
+                                    speed=1.0, previous_text=None)))
+    assert len(pieces) > 3 and all(len(p) % 2 == 0 for p in pieces)
+    pcm = b"".join(pieces)
+    seconds = len(pcm) / 2 / fake.sample_rate
+    assert 1.0 < seconds < 3.0
+    assert pcm == b"".join(run(_pieces(fake.speak("Four words, said slowly.", voice="x", language=None,
+                                                  speed=1.0, previous_text=None))))  # deterministic
+    faster = b"".join(run(_pieces(fake.speak("Four words, said slowly.", voice="x", language=None,
+                                             speed=1.2, previous_text=None))))
+    assert len(faster) < len(pcm)
+
+
+async def _pieces(stream):
+    return [p async for p in stream]
+
+
+# -- ElevenLabs, against a mock transport ------------------------------------------------------
+
+
+def eleven(handler) -> ElevenLabs:
+    client = httpx.AsyncClient(base_url="https://api.elevenlabs.io", headers={"xi-api-key": "k"},
+                               transport=httpx.MockTransport(handler))
+    return ElevenLabs("k", stt_model="scribe_v3", tts_model="eleven_flash_v2_5", client=client)
+
+
+def test_elevenlabs_transcribe_sends_raw_pcm_and_reads_the_language():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["key"] = request.headers.get("xi-api-key")
+        seen["body"] = request.read()
+        return httpx.Response(200, json=json.loads((VOICE / "elevenlabs_stt.json").read_text()))
+
+    heard = run(eleven(handler).transcribe(Clip(tone(0.5)), "el", ["Ledras Street", "Eleftheria Square", "bad{term}"]))
+    assert (heard.text, heard.language) == ("Πόσο κόσμο έχει το κέντρο τώρα;", "el")
+    assert seen["path"] == "/v1/speech-to-text" and seen["key"] == "k"
+    body = seen["body"]
+    for field, value in (("model_id", b"scribe_v3"), ("file_format", b"pcm_s16le_16"),
+                         ("language_code", b"el"), ("tag_audio_events", b"false"),
+                         ("keyterms", b"Ledras Street"), ("keyterms", b"Eleftheria Square")):
+        assert f'name="{field}"'.encode() in body and value in body
+    assert b"bad{term}" not in body  # characters the service refuses are left out
+
+
+def test_elevenlabs_speak_streams_pcm():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"], seen["params"] = request.url.path, dict(request.url.params)
+        seen["json"] = json.loads(request.read())
+        return httpx.Response(200, content=b"\x01\x00" * 4800)
+
+    pcm = run(collect(eleven(handler).speak("Hello there.", voice="V1", language="el", speed=1.1,
+                                            previous_text="Before.")))
+    assert len(pcm) == 9600
+    assert seen["path"] == "/v1/text-to-speech/V1/stream"
+    assert seen["params"] == {"output_format": "pcm_24000"}
+    assert seen["json"]["model_id"] == "eleven_flash_v2_5" and seen["json"]["language_code"] == "el"
+    assert seen["json"]["voice_settings"]["speed"] == 1.1 and seen["json"]["previous_text"] == "Before."
+
+
+@pytest.mark.parametrize("status,body,kind", [
+    (401, {"detail": {"status": "invalid_api_key", "message": "Invalid API key"}}, "rejected"),
+    (401, {"detail": {"status": "quota_exceeded", "message": "You have 0 credits remaining"}}, "limit"),
+    (429, {"detail": {"status": "too_many_concurrent_requests", "message": "busy"}}, "limit"),
+    (500, {"detail": "boom"}, "failed"),
+])
+def test_elevenlabs_errors_become_plain_words(status, body, kind):
+    provider = eleven(lambda r: httpx.Response(status, json=body))
+    with pytest.raises(VoiceError) as e:
+        run(collect(provider.speak("Hi.", voice="V", language=None, speed=1, previous_text=None)))
+    assert e.value.kind == kind and "ELEVENLABS" not in e.value.message or kind == "rejected"
+    with pytest.raises(VoiceError) as e:
+        run(provider.transcribe(Clip(tone(0.3)), None, []))
+    assert e.value.kind == kind
+
+
+def test_elevenlabs_unreachable():
+    def handler(request):
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(VoiceError, match="could not be reached"):
+        run(eleven(handler).transcribe(Clip(tone(0.3)), None, []))
+
+
+def test_elevenlabs_voices():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json=json.loads((VOICE / "elevenlabs_voices.json").read_text()))
+
+    provider = eleven(handler)
+    voices = run(provider.voices())
+    run(provider.voices())
+    assert calls == ["/v2/voices"]  # kept an hour
+    george, eleni = voices
+    assert george.id == "JBFqnCBsd6RMkjVDRZzb" and george.languages == ("el", "en")
+    assert "british" in george.description and eleni.languages == ("el",)
+
+
+# -- budgets -----------------------------------------------------------------------------------
+
+
+def test_budgets():
+    limits = VoiceLimits(max_clip_s=10, max_text=50, clips_per_hour=2, chars_per_hour=60, max_concurrent=1)
+    with pytest.raises(VoiceError) as e:
+        limits.take_clip("a", 11)
+    assert e.value.status == 413
+    limits.take_clip("a", 2)
+    limits.take_clip("a", 2)
+    with pytest.raises(VoiceError, match="hourly limit"):
+        limits.take_clip("a", 2)
+    limits.take_clip("b", 2)  # per person
+    with pytest.raises(VoiceError):
+        limits.take_chars("a", 51)
+    limits.take_chars("a", 40, now=0)
+    with pytest.raises(VoiceError, match="used up"):
+        limits.take_chars("a", 30, now=1)
+    limits.take_chars("a", 30, now=3601)  # an hour on
+    limits.enter()
+    with pytest.raises(VoiceError, match="busy"):
+        limits.enter()
+    limits.leave()
+    limits.enter()
+
+
+def test_which_provider():
+    assert voice_provider({}) == "off"
+    assert voice_provider({"ELEVENLABS_API_KEY": "k"}) == "elevenlabs"
+    assert voice_provider({"ELEVENLABS_API_KEY": "k", "CHATBOT_VOICE": "fake"}) == "fake"
+    assert voice_provider({"ELEVENLABS_API_KEY": "k", "CHATBOT_VOICE": "off"}) == "off"
+    missing = Voice.from_settings(Settings(voice="elevenlabs"))
+    assert missing.provider is None and "ELEVENLABS_API_KEY" in missing.reason
+
+
+# -- the routes --------------------------------------------------------------------------------
+
+
+def client_for(voice: Voice) -> TestClient:
+    app = FastAPI()
+    app.state.voice = voice
+    app.include_router(voice_routes.router)
+    return TestClient(app)
+
+
+def fake_voice(**kw) -> Voice:
+    return Voice(FakeProvider(first_byte_s=0, **kw), Settings(voice="fake"),
+                 limits=VoiceLimits(max_clip_s=5, max_text=200, clips_per_hour=50, chars_per_hour=5000, max_concurrent=4))
+
+
+def test_routes_say_why_voice_is_off():
+    c = client_for(Voice.from_settings(Settings(voice="off")))
+    caps = c.get("/api/voice").json()
+    assert caps["available"] is False and "Typing works" in caps["reason"]
+    r = c.post("/api/voice/transcribe", content=wav_bytes(tone(1)))
+    assert r.status_code == 503 and r.json()["kind"] == "unavailable"
+    r = c.post("/api/voice/speak", json={"text": "Hello."})
+    assert r.status_code == 503 and r.json()["kind"] == "unavailable"
+
+
+def test_routes_hear_and_speak_on_the_fake():
+    c = client_for(fake_voice())
+    caps = c.get("/api/voice").json()
+    assert caps["available"] and caps["provider"] == "fake" and caps["sample_rate"] == 24000
+    assert {v["id"] for v in caps["voices"]} == {"fake-calm", "fake-bright"}
+    assert caps["limits"]["max_clip_s"] == 5
+    heard = c.post("/api/voice/transcribe?language=auto",
+                   content=(VOICE / "how_busy_en.wav").read_bytes()).json()
+    assert heard["text"] == "How busy is the centre right now?" and heard["language"] == "en"
+    asked = c.post("/api/voice/transcribe", content=(VOICE / "how_busy_el.wav").read_bytes(),
+                   headers={"X-Voice-Fake-Text": quote("Πόσο κόσμο έχει το κέντρο τώρα;")}).json()
+    assert asked["language"] == "el"
+    assert c.post("/api/voice/transcribe", content=wav_bytes(b"\0\0" * 16000)).json()["text"] == ""
+    r = c.post("/api/voice/speak", json={"text": "About 40 people are in the centre.", "language": "en"})
+    assert r.status_code == 200 and r.headers["x-sample-rate"] == "24000"
+    assert r.headers["content-type"].startswith("audio/L16") and len(r.content) > 24000
+
+
+def test_routes_refuse_what_costs_too_much():
+    c = client_for(fake_voice())
+    r = c.post("/api/voice/transcribe", content=wav_bytes(tone(6)))
+    assert r.status_code == 413 and r.json()["kind"] == "too_long"
+    r = c.post("/api/voice/transcribe", content=b"RIFF....nonsense")
+    assert r.status_code == 422 and r.json()["kind"] == "bad_audio"
+    r = c.post("/api/voice/speak", json={"text": "x" * 201})
+    assert r.status_code == 413
+    r = c.post("/api/voice/speak", json={"text": "   "})
+    assert r.status_code == 422
+
+
+def test_a_failing_service_is_an_error_before_the_stream():
+    c = client_for(fake_voice(fail="speak"))
+    r = c.post("/api/voice/speak", json={"text": "Hello."})
+    assert r.status_code == 502 and r.json()["kind"] == "failed"
+    c = client_for(fake_voice(fail="hear"))
+    r = c.post("/api/voice/transcribe", content=wav_bytes(tone(1)))
+    assert r.status_code == 502 and "could not be reached" in r.json()["detail"]
+
+
+# -- the turn: one line in <context>, one section in the prompt ---------------------------------
+
+
+def test_spoken_line():
+    plain = "yes, your answer is read aloud, so keep it under 60 words"
+    assert spoken(None) is None and spoken("yes") is None and spoken({}) == plain
+    assert spoken({"language": "el"}) == plain + "; they spoke Greek"
+    assert spoken({"language": "ell"}).endswith("Greek")
+    assert spoken({"language": "<b>x</b>"}) == plain
+    text = format_context({"spoken": {"language": "el"}}, NOW)
+    assert f"spoken: {plain}; they spoke Greek" in text
+    assert "spoken" not in format_context({}, NOW)
+
+
+def test_prompt_section_is_stable_and_keeps_the_tags():
+    p = prompt_mod.SYSTEM_PROMPT
+    section = p[p.index("## Spoken conversations"):]
+    assert '"spoken: yes"' in section and "<next>" in section and "<choices>" in section and "<do>" in section
+    assert "{" not in p
