@@ -1,0 +1,27 @@
+{
+  "voices": [
+    {
+      "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+      "name": "George",
+      "category": "premade",
+      "labels": {"accent": "british", "age": "middle aged", "gender": "male", "use_case": "narration"},
+      "description": "",
+      "preview_url": "https://example.invalid/george.mp3",
+      "verified_languages": [
+        {"language": "en", "model_id": "eleven_flash_v2_5", "accent": "british", "locale": "en-GB"},
+        {"language": "el", "model_id": "eleven_flash_v2_5", "accent": "standard", "locale": "el-GR"}
+      ]
+    },
+    {
+      "voice_id": "abc123",
+      "name": "Eleni",
+      "category": "professional",
+      "labels": {"language": "el", "gender": "female"},
+      "preview_url": null,
+      "verified_languages": []
+    }
+  ],
+  "has_more": false,
+  "total_count": 2,
+  "next_page_token": null
+}

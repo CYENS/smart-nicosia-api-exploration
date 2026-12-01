@@ -16,6 +16,7 @@
     "@base-ui/react": "^1.9.0",
     "@fontsource-variable/sofia-sans": "^5.3.0",
     "@fontsource-variable/sofia-sans-condensed": "^5.3.0",
+    "@ricky0123/vad-web": "^0.0.31",
     "@shadcn/react": "^0.3.1",
     "@tailwindcss/vite": "^4",
     "class-variance-authority": "^0.7.1",

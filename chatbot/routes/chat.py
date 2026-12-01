@@ -104,6 +104,14 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
         conv = agent.conversation(req.conversation_id)
         queue: asyncio.Queue = asyncio.Queue()
         run_id = uuid.uuid4().hex[:12]
+        # A spoken turn's speech is counted with it, for the "chat turn" line (chatbot/voice/usage.py).
+        voice = getattr(app_state, "voice", None) if app_state is not None else None
+        spoken = (req.context or {}).get("spoken")
+        ledger = getattr(voice, "ledger", None) if isinstance(spoken, (dict, bool)) else None
+        if ledger is not None:
+            if isinstance(spoken, dict) and spoken.get("listened_s"):
+                voice.listened(f"{user}:{ip}", spoken["listened_s"])  # streamed before this question
+            ledger.start(run_id, f"{user}:{ip}", conv.id)
         usage_totals = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "model": ""}
 
         def emit_event(event: dict) -> None:
@@ -132,15 +140,13 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 conv.runs.pop(run_id, None)
                 release_once()
                 if usage_totals["model"] or usage_totals["input"] or usage_totals["output"]:
-                    log.info(
-                        "chat turn user=%s conv=%s model=%s in=%d out=%d cache_read=%d",
-                        user,
-                        conv.id,
-                        usage_totals["model"] or "-",
-                        usage_totals["input"],
-                        usage_totals["output"],
-                        usage_totals["cache_read"],
-                    )
+                    line = ("chat turn user=%s conv=%s model=%s in=%d out=%d cache_read=%d" % (
+                        user, conv.id, usage_totals["model"] or "-", usage_totals["input"],
+                        usage_totals["output"], usage_totals["cache_read"]))
+                    if ledger is not None:  # written once the answer has been said
+                        ledger.end(run_id, line + f" cache_write={usage_totals['cache_write']}")
+                    else:
+                        log.info(line)
                 queue.put_nowait({"type": "done"})
 
         task = asyncio.create_task(run())

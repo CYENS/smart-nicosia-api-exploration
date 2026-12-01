@@ -61,6 +61,7 @@ from chatbot.webplaces import WebPlaces
 log = logging.getLogger(__name__)
 TZ = ZoneInfo(TIMEZONE)
 BETAS = ["server-side-fallback-2026-07-01"]
+EFFORT_BETA = "mid-conversation-output-config-2026-07-01"  # per-message effort (spoken turns)
 Emit = Callable[[dict], None]
 
 
@@ -180,6 +181,27 @@ def city_clock(value: object) -> str | None:
     return "; ".join(parts)
 
 
+def spoken(value: object) -> str | None:
+    """The line saying this turn is part of a spoken conversation (the page sends {"language":
+    "el"} or true while one is on), or None. Only a language the voice knows is named."""
+    if value is not True and not isinstance(value, dict):
+        return None
+    from chatbot.voice.provider import LANGUAGES, iso639_1
+
+    lang = iso639_1(value.get("language")) if isinstance(value, dict) else None
+    heard = f"; they spoke {LANGUAGES[lang]}" if lang in LANGUAGES else ""
+    return f"yes, your answer is read aloud, so at most three short sentences{heard}"
+
+
+def effort_in_force(messages: list[dict], default: str) -> str:
+    """The effort the next turn runs at: the last per-message effort message, else the
+    request's own."""
+    for m in reversed(messages):
+        if m.get("role") == "system" and isinstance(m.get("output_config"), dict):
+            return str(m["output_config"].get("effort") or default)
+    return default
+
+
 def format_context(context: dict | None, now: datetime) -> str:
     context = context or {}
     lines = [f"local_time: {now.astimezone(TZ):%a %Y-%m-%d %H:%M} ({TIMEZONE})"]
@@ -230,6 +252,8 @@ def format_context(context: dict | None, now: datetime) -> str:
         lines.append(f"viewing: from {str(seen['name'])[:80]} ({seen.get('lat', 0):.5f}, "
                      f"{seen.get('lon', 0):.5f}), {seen.get('eye_m', 0):.0f} m above sea level, "
                      f"looking {seen.get('looking', '?')}")
+    if voice := spoken(context.get("spoken")):
+        lines.append(f"spoken: {voice}")
     errors = context.get("visual_errors")
     if errors:
         lines.append("visual_errors: " + "; ".join(str(e)[:300] for e in errors[:3]))
@@ -349,6 +373,13 @@ class Agent:
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})
+        # Spoken turns at their own effort, when set: an effort-only system message right after
+        # the question applies to this answer and keeps the prompt cache; a typed turn after one
+        # puts the usual effort back the same way. History stays append-only.
+        if self.settings.spoken_effort:
+            want = self.settings.spoken_effort if spoken((context or {}).get("spoken")) else self.settings.effort
+            if want != effort_in_force(conv.messages[:-1], self.settings.effort):
+                conv.messages.append({"role": "system", "content": [], "output_config": {"effort": want}})
 
         json_retries = 0
         offered: list[str] = []  # actions the tools asked the page to offer (share_location...)
@@ -417,7 +448,7 @@ class Agent:
             thinking={"type": "adaptive", "display": "summarized"},
             output_config={"effort": self.settings.effort},
             cache_control={"type": "ephemeral"},
-            betas=BETAS,
+            betas=BETAS + ([EFFORT_BETA] if self.settings.spoken_effort else []),
             fallbacks="default",
         ) as stream:
             async for event in stream:

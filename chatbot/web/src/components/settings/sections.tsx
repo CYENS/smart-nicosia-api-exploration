@@ -29,7 +29,7 @@ import {
 // A setting: its name and what it does, then its control. `id` names the control's own id (a
 // switch, an input) so the label points at it; `labelId` is for controls named by aria-labelledby
 // (a toggle group, a slider).
-function Row({ label, description, id, labelId, disabled, children }: {
+export function Row({ label, description, id, labelId, disabled, children }: {
   label: string; description: ReactNode; id?: string; labelId?: string; disabled?: boolean; children: ReactNode
 }) {
   return (
@@ -44,7 +44,7 @@ function Row({ label, description, id, labelId, disabled, children }: {
 }
 
 // Rows with a thin line between them.
-function Rows({ children }: { children: ReactNode[] }) {
+export function Rows({ children }: { children: ReactNode[] }) {
   const rows = children.filter(Boolean)
   return (
     <FieldGroup className="gap-4">

@@ -26,9 +26,11 @@ def routers() -> list:
     from chatbot.routes import hazards
     from chatbot.routes import tonight
     from chatbot.routes import sky
+    from chatbot.routes import voice
 
     return [live.router, memory.router, chat.router, buildings.router, entities.router,
             clock.router, mobility.router, sources.router, devices.router, watch.router,
             environment.router, here.router, views.router, scenarios.router,
             streets.router, reports.router, facilities.router, energy.router, hazards.router,
-            tonight.router, sky.router, fabric.router, collectors.router, traffic_lines.router]
+            tonight.router, sky.router, fabric.router, collectors.router, traffic_lines.router,
+            voice.router]
