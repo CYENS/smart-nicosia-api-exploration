@@ -70,6 +70,12 @@ The site enforces three independent layers around `ANTHROPIC_API_KEY`:
    - `POST /api/chat` defaults to `30` turns/hour per `user:ip` (`CHATBOT_CHAT_RATE_LIMIT`) and `3` concurrent Claude streams (`CHATBOT_MAX_CONCURRENT_CHATS`).
    - Create a dedicated Anthropic API key with a **hard monthly spend cap** (e.g. $25–$50) in the Anthropic Console.
 
+4. **Talking (`ELEVENLABS_API_KEY`):**
+   - Put the ElevenLabs key in `.env` only; it never reaches the page. Live listening streams the microphone from the browser to ElevenLabs with a single-use token the server mints (`POST /api/voice/listen`).
+   - The microphone needs HTTPS (Caddy provides it) or `localhost`.
+   - Spend is capped per request (30 s a clip, 600 characters a piece), per person per hour, and per day for the whole server (`CHATBOT_VOICE_CHARS_PER_DAY`, `CHATBOT_VOICE_SECONDS_PER_DAY`); at a cap the conversation carries on as text. Admins switch talking off, choose how it listens, its voice and models, and change the caps on `/admin` (Talking); the spend so far today shows there too.
+   - Set a monthly usage limit on the ElevenLabs key as well. A typical spoken exchange costs about $0.05, about 70% of it Claude ([docs/voice-conversation.md](../docs/voice-conversation.md)).
+
 ---
 
 ## 3. Initial Server Setup

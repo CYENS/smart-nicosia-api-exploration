@@ -35,6 +35,13 @@ everything with Ctrl K; press ? for the keyboard shortcuts.
 
 It also has:
 
+- **Talking.** Tap the microphone beside the question field and talk: the twin answers aloud in
+  a natural voice (English, Greek and more) while the map and charts show the answer, then
+  listens again. Talk over it to interrupt, hold Space to push to talk, Esc to stop the voice.
+  ElevenLabs hears and speaks; Claude still answers, with its tools. Settings, Voice for the
+  voice, speed and language; `/admin`, Talking for how it listens and what it may spend. See
+  [docs/voice-conversation.md](docs/voice-conversation.md).
+
 - **The inspector.** Click anything on the map (a lamp, even one glowing at night, a parking
   bay, a bin, an air station, a camera, a register building, any building of the 3D city, a
   place, a route) and it opens beside the map: its status, its live readings with their age, a
@@ -152,6 +159,10 @@ To record the three minute showcase video of a running copy (captioned, on live 
   in parallel and loops until Claude answers. History is append-only. The system prompt and
   tool list are fixed, so prompt caching works. Refused requests retry on a fallback model
   (`fallbacks: "default"`).
+- [chatbot/voice/](chatbot/voice/) is talking: a provider seam with an ElevenLabs adapter and a
+  fake, the routes the page hears and speaks through, what it may spend (per request, person and
+  day) and the admin's settings. The page side is `chatbot/web/src/lib/voice/` (the conversation
+  as a tested state machine, the listeners, sentence cutting and gapless playback).
 - [chatbot/tools/](chatbot/tools/) defines 25 tools plus Claude's web search, one module per
   domain, in the order [registry.py](chatbot/tools/registry.py) sets. Every input is validated
   against its JSON schema.
