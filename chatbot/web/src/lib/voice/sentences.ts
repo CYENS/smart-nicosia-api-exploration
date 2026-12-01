@@ -44,7 +44,10 @@ export function sentenceEnd(text: string, from = 0): number | null {
     let k = i + 1
     while (k < text.length && ".!?…".includes(text[k])) k++ // "?!", "..."
     while (k < text.length && CLOSERS.includes(text[k])) k++
-    if (k >= text.length) return null // the next character decides
+    // At the end of what has come so far: a question, an exclamation, or a full stop after a
+    // plain word ("cameras.") ends the sentence now, so the opening words are said at once.
+    // A full stop after a number, an initial or an abbreviation waits for the next character.
+    if (k >= text.length) return k === i + 1 && clearEnd(text, i) ? k : null
     if (!/\s/.test(text[k])) continue // 3.5, e.g.x, a URL
     if (c === ".") {
       const word = wordBefore(text, i)
@@ -63,6 +66,13 @@ export function sentenceEnd(text: string, from = 0): number | null {
   return -1
 }
 
+function clearEnd(text: string, i: number) {
+  const c = text[i]
+  if (c !== ".") return c !== "…"
+  const word = wordBefore(text, i)
+  return /^\p{L}{2,}$/u.test(word) && !ABBREVIATIONS.has(word)
+}
+
 export class SentenceCutter {
   private buf = ""
   private carry = ""
@@ -75,7 +85,8 @@ export class SentenceCutter {
       let end = sentenceEnd(this.buf)
       if ((end === -1 || end === null) && this.buf.length > MAX_CHARS) end = commaCut(this.buf)
       if (end === null || end === -1) break
-      const piece = this.buf.slice(0, end).trim()
+      // A closer cut from the sentence before it ("town.|" Next) is not said.
+      const piece = this.buf.slice(0, end).trim().replace(/^["'”’»)\]]+\s*/, "")
       this.buf = this.buf.slice(end)
       if (!piece) continue
       // Joined on a line break, so speakable() still sees where each piece started.

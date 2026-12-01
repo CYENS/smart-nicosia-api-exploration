@@ -83,7 +83,7 @@ class Provider(Protocol):
 
     async def transcribe(self, clip: Clip, language: str | None, hints: list[str]) -> Transcript: ...
 
-    # on_billed gets the characters the service says it charged, once it answers.
+    # on_billed gets the credits the service says it charged, once it answers.
     def speak(self, text: str, *, voice: str, language: str | None, speed: float,
               previous_text: str | None,
               on_billed: Callable[[int], None] | None = None) -> AsyncIterator[bytes]: ...

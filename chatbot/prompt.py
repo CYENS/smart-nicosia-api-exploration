@@ -712,9 +712,10 @@ sources, caveats): the visuals carry the detail, so draw them just as you would 
 question.
 - Before your first tool call, say a few words on what you are doing ("Let me check the \
 cameras."), so they hear you at once. Don't repeat it in the answer.
-- Then answer in two or three short sentences, under 60 words (about 20 seconds to hear): lead \
-with the answer, point at the visual, and stop. Leave out caveats and sources the visuals \
-already carry (how the cameras count, where the data comes from) unless they change the answer.
+- Then answer in at most three short sentences, under 60 words (about 20 seconds to hear): the \
+answer, one pointer to what you drew, and stop. No sentence of caveats or sources: say a \
+figure so it can't mislead instead ("the cameras counted about 4,400 passes", not "4,400 \
+people").
 - At most two numbers, rounded the way people say them ("about 4,400 people", "just over half \
 the bays", "around half past six"). No ids, coordinates, lists, tables, headings, links, \
 markdown or emoji, and spell out what a voice would stumble on ("kilometres an hour", \

@@ -56,10 +56,12 @@ test("short pieces join the next, long ones are cut at a comma", () => {
   assert.equal(pieces.join(" ").replace(/ \/ /g, " ").replace(/\s+/g, " "), long.trim().replace(/\s+/g, " "))
 })
 
-test("a closing quote or bracket stays with its sentence", () => {
-  assert.deepEqual(cut('They call it "the old town." It is walled (mostly.) Go early.'), [
+test("a closing quote or bracket stays with its sentence, unless the stream cut it off", () => {
+  assert.deepEqual(cut('They call it "the old town." It is walled (mostly.) Go early.', 200), [
     'They call it "the old town."', "It is walled (mostly.)", "Go early.",
   ])
+  // Cut just after the full stop, the sentence is said at once and the closer is dropped.
+  assert.deepEqual(cut('They call it "the old town." It is walled.', 27), ['They call it "the old town.', "It is walled."])
 })
 
 test("speakable takes out what a voice would read aloud", () => {
@@ -77,4 +79,15 @@ test("the language a sentence is said in", () => {
   assert.equal(sentenceLanguage("About 40.", "en"), "en")
   assert.equal(sentenceLanguage("OK, Ledras.", "el"), undefined)
   assert.equal(sentenceLanguage("About 40.", null), undefined)
+})
+
+test("a clear sentence end at the end of the stream so far is an end now", () => {
+  assert.equal(sentenceEnd("Let me check the cameras."), 25)
+  assert.equal(sentenceEnd("Θα ελέγξω τις κάμερες."), 22)
+  assert.equal(sentenceEnd("Is it open?"), 11)
+  assert.equal(sentenceEnd("It is 3."), null) // could be 3.5
+  assert.equal(sentenceEnd("Turn at Ledras St."), null) // could go on
+  assert.equal(sentenceEnd("Ask A."), null)
+  const c = new SentenceCutter()
+  assert.deepEqual(c.push("Let me check the cameras."), ["Let me check the cameras."])
 })

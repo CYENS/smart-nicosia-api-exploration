@@ -83,8 +83,15 @@ export class Speaker {
     return this.busy
   }
 
+  // One sentence ahead, no more: what is fetched and not yet heard stays at two sentences, so an
+  // interruption wastes little (each character asked for is paid for).
   private pump() {
-    for (const job of this.queue.slice(0, 2)) if (!job.started) void this.fetch(job)
+    const now = audioContext().currentTime
+    let ahead = this.lines.filter((l) => l.end > now).length + this.queue.filter((j) => j.started && !j.line).length
+    for (const job of this.queue) {
+      if (ahead >= 2) break
+      if (!job.started) { void this.fetch(job); ahead++ }
+    }
   }
 
   private async fetch(job: Job) {
@@ -182,6 +189,7 @@ export class Speaker {
   }
 
   private tick() {
+    this.pump()
     const now = audioContext().currentTime
     this.lines = this.lines.filter((l) => l.end > now - 0.2)
     this.setCaption(this.lines.find((l) => l.start <= now + 0.02 && now < l.end)?.text ?? (this.queue.length ? this.caption : null))
