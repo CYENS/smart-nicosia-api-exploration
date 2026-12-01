@@ -54,7 +54,8 @@ export type Event =
   | { type: "committing" } // their turn has ended (the listener is sure enough)
   | { type: "final"; text: string; language: string | null } // the words of a turn, settled
   | { type: "listenFailed"; problem: Problem }
-  | { type: "idle"; text?: string } // nothing said for a while (or the session's time is up)
+  | { type: "idle"; text?: string } // nothing said for a while, nothing going on
+  | { type: "sessionOver" } // the session's time is up: it ends whatever is going on
   | { type: "pttDown" }
   | { type: "pttUp" }
   | { type: "turnStarted"; question: string }
@@ -179,6 +180,13 @@ export function step(s: State, ev: Event): Out {
       fx.push({ type: "closeMic" }, { type: "earcon", sound: "end" })
       return out(off({ kind: "idle", text: ev.text ?? "Stopped listening after a minute of quiet. Tap the microphone to talk again." }))
 
+    case "sessionOver":
+      // The hard cap: a room with a radio on may never give a quiet moment, so this ends the
+      // talk whatever is happening (a running answer goes on as text).
+      if (!s.on) return out(s)
+      fx.push({ type: "stopAudio" }, { type: "closeMic" }, { type: "earcon", sound: "end" })
+      return out(off({ kind: "idle", text: "Stopped listening after 20 minutes. Tap the microphone to carry on." }))
+
     case "pttDown": {
       if (s.ptt) return out(s)
       if (!s.on) {
@@ -191,6 +199,16 @@ export function step(s: State, ev: Event): Out {
 
     case "pttUp": {
       if (!s.ptt) return out(s)
+      if (!s.micReady) {
+        // Let go before the microphone had opened: nothing reached it. A stopped question is
+        // asked again rather than lost; otherwise say why nothing was heard.
+        const released = { ...s, ptt: false, speaking: false, committing: false, more: false }
+        if (s.pending) {
+          fx.push({ type: "ask", text: s.pending, language: s.language, replace: s.replacing })
+          return out({ ...released, pending: "", replacing: false, turn: "running", asked: s.pending, silenced: false })
+        }
+        return out({ ...released, problem: { kind: "nothing_heard", text: "The microphone was still starting. Hold Space a moment longer, then talk." } })
+      }
       fx.push({ type: "commit" }, { type: "earcon", sound: "heard" })
       return out({ ...s, ptt: false, speaking: false, committing: true })
     }

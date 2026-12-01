@@ -7,12 +7,15 @@ you end it. It feels like asking a guide who knows the city: short spoken answer
 detail on screen.
 
 - **Hands-free.** One tap starts a conversation; another (or the close button on the strip, or
-  Esc twice) ends it. A quiet minute stops listening; so do 20 minutes of talk.
+  Esc twice) ends it. A quiet minute stops listening, and 20 minutes ends the talk whatever is
+  going on (it lets the sentence being said finish).
 - **Talk over it.** Two words of yours stop the twin's voice at once, and what you say is the
   next question. Its own voice through the speakers doesn't count, and neither does a cough.
 - **Pauses.** Stop to think mid-sentence and it waits for the rest. If you go on before the answer
   is complete, the two parts are asked as one question.
-- **Push to talk.** In a noisy room, hold Space (outside a field) while you speak.
+- **Push to talk.** In a noisy room, hold Space (outside a field) while you speak. With no
+  conversation on, a short hold (0.3 s) starts one; a tap does nothing, and where talking isn't
+  set up Space is left alone.
 - **Esc** stops the voice (the answer still comes as text); Esc again ends the conversation.
 - **Always on screen.** A strip shows what is happening: listening, with your words as you say
   them; the tool the twin is using ("Counting traffic"); and the sentence it is saying, as a
@@ -180,8 +183,18 @@ The microphone needs a secure page: `https`, or `localhost`.
 - Spoken answers still run to four or five sentences at times, where the prompt asks for three.
 - Greek turns end later than English ones: Scribe's turn prediction is rarely sure for Greek, so
   our commit waits for the question mark and 0.7 s of quiet.
-- Echo is recognised by the twin's recent words; on laptop speakers without echo cancellation a
-  loud room can still be heard as talk. Turn "Interrupt by talking" off in that case.
+- Echo is recognised by the words of the answer being said. A partial counts as echo when 70% of
+  its words are the twin's, which is fragile for two or three words: one misheard word of three
+  makes it the person, and three words interrupt. It can't be tuned without real speakers; on
+  laptop speakers without echo cancellation, turn "Interrupt by talking" off. After the voice
+  stops, the twin's words are kept for 1.5 s only where its echo was heard during that answer.
+- Push to talk isn't push-to-talk only: once Space is let go the talk goes on hands-free, which in
+  a noisy room is what Space was for. A follow-up: a talk started with Space listens only while
+  Space is held.
+- Today's spend is kept in memory, so a restart resets the daily cap, and live listening's seconds
+  are the ones the page reports. The monthly usage limit on the ElevenLabs key is the backstop.
+- Eleven v4 Turbo (more natural, over ElevenLabs' WebSocket transport) is a follow-up if the voice
+  should sound better; samples of it beside Flash were made for the owner.
 - The 17 MB Silero model and ONNX runtime ship with the page for "On this device", loaded only
   when it is chosen.
 - Live listening bills quiet seconds too; the idle stop and the 20-minute session cap bound it, and

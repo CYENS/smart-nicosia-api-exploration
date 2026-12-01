@@ -12,3 +12,6 @@ The `.wav` clips were made with macOS `say`, converted to 16 kHz mono 16-bit PCM
 `pause_en.wav` is "How busy is", 0.9 s of silence, then "Ledras Street on Saturday night?": a
 question cut by a pause. `names_en.wav` and `names_el.wav` ask about parking near Onasagorou
 Street, in English and Greek, for name hints.
+
+`in_nicosia_en.wav` is "In Nicosia.": a quick reply that repeats the twin's own words (its
+clarifying question), which the echo filter must not drop.
