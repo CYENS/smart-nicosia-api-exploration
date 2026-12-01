@@ -5,6 +5,7 @@ import { Composer } from "@/components/chat/composer"
 import { PickHint } from "@/components/chat/pick-hint"
 import { TurnView } from "@/components/chat/turn"
 import { Welcome } from "@/components/chat/welcome"
+import { VoiceStrip } from "@/components/voice/voice-strip"
 import { WallsMark } from "@/components/walls-mark"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -116,6 +117,7 @@ function Conversation() {
       )}
 
       <div className="flex shrink-0 flex-col gap-2 border-t border-line p-3">
+        <VoiceStrip />
         <Composer />
         <p className="px-1 text-[12px] text-muted-foreground">
           Answers can be wrong, so check what matters.{" "}

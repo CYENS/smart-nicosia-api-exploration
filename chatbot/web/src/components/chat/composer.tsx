@@ -5,6 +5,7 @@ import { AttachImagesButton, ImagePreviews } from "@/components/chat/attachments
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { MicButton } from "@/components/voice/mic-button"
 import { attachImages, clearComposerDraft, MAX_CHAT_SUBJECTS, removeImage, removeSubject, send, stop, subjectKey, useChat, useComposer } from "@/lib/chat"
 import { kindMeta, type ChatSubject } from "@/lib/entities"
 import { openSearch, useLayout } from "@/lib/layout"
@@ -137,6 +138,8 @@ export function Composer() {
               <Kbd className="max-md:hidden">{MOD_KEY} K</Kbd>
             </InputGroupButton>
           </div>
+          <div className="flex items-center gap-1">
+          <MicButton />
           {busy ? (
             // While it answers, Send becomes Stop; the keyboard stays in the field to ask again.
             <Tooltip>
@@ -167,6 +170,7 @@ export function Composer() {
               <ArrowUpIcon />
             </InputGroupButton>
           )}
+          </div>
         </InputGroupAddon>
       </InputGroup>
     </form>

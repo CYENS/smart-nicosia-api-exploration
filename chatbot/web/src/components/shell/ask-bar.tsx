@@ -10,6 +10,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { MicButton } from "@/components/voice/mic-button"
 import { WallsMark } from "@/components/walls-mark"
 import { attachImages, clearComposerDraft, send, useChat, useComposer } from "@/lib/chat"
 import { useGeometry } from "@/lib/geometry"
@@ -95,6 +96,7 @@ export function AskBar() {
         />
         <InputGroupAddon align="inline-end" className="gap-1 pr-1.5">
           <AttachImagesButton onPick={pickImages} disabled={busy || reading} />
+          <MicButton />
           {text.trim() || images.length ? (
             <InputGroupButton type="submit" variant="default" size="icon-sm" className="rounded-lg" disabled={busy || reading} aria-label={busy ? "Working" : "Ask"}>
               {busy ? <Spinner /> : <ArrowUpIcon />}

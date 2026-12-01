@@ -85,9 +85,14 @@ export type Part =
   | { kind: "note"; text: string; error: boolean }
   | { kind: "card"; card: string; data: Record<string, unknown> } // lib/registries/turn-cards.ts
 
+// A turn asked during a spoken conversation (lib/voice): the answer is read aloud, and the
+// server's <context> says so. `language` is the one the question was heard in.
+export type Spoken = { language: string | null }
+
 export type Turn = {
   id: string
   question: string
+  spoken?: Spoken
   images?: readonly ChatImage[]
   subjects: readonly ChatSubject[]
   parts: Part[]
@@ -287,7 +292,15 @@ function clearTurn(turn: Turn) {
   })
 }
 
-export async function send(text: string, opts: { subjects?: readonly ChatSubject[]; replace?: Turn; images?: readonly ChatImage[] } = {}) {
+// While a spoken conversation is on, every question is spoken (a follow-up chip, Retry, Edit,
+// a typed one): lib/voice registers where to read that from.
+let spokenSource: (() => Spoken | null) | null = null
+
+export function setSpokenSource(source: (() => Spoken | null) | null) {
+  spokenSource = source
+}
+
+export async function send(text: string, opts: { subjects?: readonly ChatSubject[]; replace?: Turn; images?: readonly ChatImage[]; spoken?: Spoken | null } = {}) {
   const { busy } = useChat.getState()
   const { replace } = opts
   const images = opts.images ?? replace?.images ?? []
@@ -295,9 +308,11 @@ export async function send(text: string, opts: { subjects?: readonly ChatSubject
   if (replace) clearTurn(replace)
   const { conversationId } = useChat.getState()
   const subjects = opts.subjects ?? replace?.subjects ?? []
+  const spoken = opts.spoken !== undefined ? opts.spoken : (spokenSource?.() ?? null)
   const turn: Turn = {
     id: replace?.id ?? nextId("t"), question: text.trim(), images, subjects, parts: [], status: "running",
     startedAt: performance.now(), usage: { input: 0, output: 0, cacheRead: 0 }, layers: [],
+    ...(spoken ? { spoken } : {}),
   }
   const controller = new AbortController()
   running = { turnId: turn.id, controller }
@@ -318,6 +333,7 @@ export async function send(text: string, opts: { subjects?: readonly ChatSubject
       inspecting_map_item: open && local ? { name: local.title, kind: local.kind, at: local.center, layer: local.layerRef } : null,
       subjects,
       viewing: viewContext(),
+      spoken: spoken ? { language: spoken.language } : undefined,
     }
     const res = await fetch("/api/chat", {
       method: "POST",

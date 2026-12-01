@@ -21,6 +21,8 @@ import { Stage } from "@/components/stage"
 import { CityClock } from "@/components/clock/city-clock"
 import { CompareSwipe } from "@/components/clock/compare-swipe"
 import { ViewCard } from "@/components/view-card"
+import { VoiceDock } from "@/components/voice/voice-dock"
+import { VoiceKeys } from "@/components/voice/voice-keys"
 import "@/components/view-section" // "View from here" in the inspector
 import "@/components/topics/builtin" // Buses, Parking, Traffic and Outside
 import { Toaster } from "@/components/ui/sonner"
@@ -110,6 +112,7 @@ export function App() {
         <TopicChips />
         {chatOpen && <ChatPanel />}
         <AskBar />
+        <VoiceDock />
         <NowLine />
         <CityClock />
         <MapControls />
@@ -127,6 +130,7 @@ export function App() {
         <SettingsDialog />
         <SourcesPanel />
         <GlobalKeys />
+        <VoiceKeys />
         {/* Toasts from the twin's watch: announced politely, Alt T puts the keyboard on them. */}
         <Toaster
           position="top-center"
