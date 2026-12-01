@@ -10,5 +10,7 @@ if (-not $WslRepo) {
     throw "Could not translate $RepoRoot to a WSL path."
 }
 
-& wsl bash "$WslRepo/deploy/preview.sh" @PreviewArgs
+$EscapedArgs = ($PreviewArgs | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join " "
+$Cmd = "PREVIEW_REPO_ROOT='$WslRepo' bash -s -- $EscapedArgs < <(tr -d '\r' < '$WslRepo/deploy/preview.sh')"
+& wsl bash -c $Cmd
 exit $LASTEXITCODE

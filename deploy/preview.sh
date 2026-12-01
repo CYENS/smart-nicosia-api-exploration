@@ -2,8 +2,12 @@
 # Manage isolated dev / feature preview builds in WSL2 Docker with optional quick-tunnel links.
 set -euo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
+if [ -n "${PREVIEW_REPO_ROOT:-}" ]; then
+  REPO_ROOT="$PREVIEW_REPO_ROOT"
+else
+  SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)
+  REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
+fi
 COMPOSE_FILE="$REPO_ROOT/compose.preview.yaml"
 
 usage() {
