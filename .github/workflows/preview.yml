@@ -171,7 +171,7 @@ jobs:
 
   deploy_preview:
     name: Deploy preview on WSL runner
-    runs-on: [self-hosted, linux, x64, wsl-preview]
+    runs-on: [self-hosted, linux, x64]
     needs: [authorize, test]
     if: always() && needs.authorize.result == 'success' && needs.authorize.outputs.action == 'start' && (needs.test.result == 'success' || needs.test.result == 'skipped')
     steps:
@@ -253,7 +253,7 @@ jobs:
 
   stop_preview:
     name: Stop preview on WSL runner
-    runs-on: [self-hosted, linux, x64, wsl-preview]
+    runs-on: [self-hosted, linux, x64]
     needs: [authorize]
     if: always() && (github.event_name == 'pull_request_target' || (needs.authorize.result == 'success' && needs.authorize.outputs.action == 'stop'))
     env:
@@ -291,7 +291,7 @@ jobs:
 
   list_previews:
     name: List active WSL previews
-    runs-on: [self-hosted, linux, x64, wsl-preview]
+    runs-on: [self-hosted, linux, x64]
     needs: authorize
     if: needs.authorize.outputs.action == 'list'
     steps:
