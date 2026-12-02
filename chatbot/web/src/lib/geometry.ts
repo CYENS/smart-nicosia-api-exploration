@@ -53,6 +53,7 @@ export function useGeometry() {
   const wide = useMedia(`(min-width: ${WIDE_PX}px)`)
   const { vw, vh } = useViewport()
   const chatOpen = useLayout((s) => s.chatOpen)
+  const chatSheet = useLayout((s) => s.chatSheet)
   const layersOpen = useLayout((s) => s.layersOpen)
   const inspecting = useInspector((s) => s.open)
   const wsSide = useWorkspaceSide() !== null
@@ -105,7 +106,10 @@ export function useGeometry() {
   const phoneSheet = phoneOverlay || (!desktop && wsSide)
   const cardAvailable = topic && !viewing && (desktop ? !stage.expanded : !(chatOpen || wsSide || stage.open))
   const cardShown = cardAvailable && !phoneOverlay
-  const chatBottom = !desktop && (chatOpen || wsSide) ? (wsSide ? sheetH : Math.round(vh * 0.56)) + PHONE_GAP : 0
+  const peekH = Math.min(168, Math.round(vh * 0.24))
+  const chatBottom = !desktop && (chatOpen || wsSide)
+    ? (wsSide ? sheetH + PHONE_GAP : chatSheet === "peek" ? peekH : Math.round(vh * 0.56))
+    : 0
   const stageBottom = !desktop && stage.open && !stage.expanded ? stageH + PHONE_GAP : 0
   const cardH = useLayout((s) => s.cardH)
   const cardBottom = !desktop && (cardAvailable || viewing) ? (cardH || Math.round(vh * 0.34)) + PHONE_GAP : 0

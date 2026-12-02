@@ -42,7 +42,7 @@ class Source:
 
 GROUPS = ("City sensors", "Mobility", "Sky", "Weather", "Hazards", "Urban fabric",
           "Map, places and routes", "Buildings", "Energy", "Tonight in Nicosia",
-          "This twin", "Figures the scenarios assume")
+          "Accommodation", "This twin", "Figures the scenarios assume")
 
 SOURCES: tuple[Source, ...] = (
     Source(
@@ -532,6 +532,32 @@ SOURCES: tuple[Source, ...] = (
         licence_url="https://cdla.dev/permissive-2-0/",
         refresh="Clipped from Overture monthly release during build",
         credit="Base layers: Overture Maps"),
+    Source(
+        "trivago_mcp", "Trivago accommodation search (MCP)", "Trivago MCP",
+        "trivago N.V.",
+        "Live accommodation rates, ratings, amenities and monthly price trends aggregated across "
+        "Booking.com, Airbnb, Agoda, Trip.com and hotel sites in Nicosia and worldwide",
+        "Accommodation",
+        url="https://mcp.trivago.com/mcp",
+        refresh="Queried live per search and cached for 15 minutes",
+        credit="Stays: Trivago MCP"),
+    Source(
+        "stayker_mcp", "1Stay direct hotel rates (MCP)", "1Stay MCP",
+        "1Stay",
+        "Direct hotel rates, room bed types, nightly breakdowns and cancellation policies",
+        "Accommodation",
+        url="https://mcp.stayker.com/mcp",
+        refresh="Queried live per search and property detail request",
+        credit="Direct rates: 1Stay MCP"),
+    Source(
+        "booking_mcp", "Booking.com Demand API (MCP)", "Booking.com MCP",
+        "Booking.com B.V.",
+        "Optional official Booking.com partner inventory and rates when affiliate credentials "
+        "are configured",
+        "Accommodation",
+        url="https://demandapi-mcp.booking.com/v1/sp/mcp/",
+        refresh="Queried live per search when affiliate credentials are set",
+        credit="Stays: Booking.com MCP"),
 )
 
 BY_ID: dict[str, Source] = {s.id: s for s in SOURCES}
@@ -593,6 +619,9 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "accessibility_15min": ("openstreetmap", "overture", "overture_base", "bus_timetable", "cynap_gradients", "kontur_population"),
     "population_reach": ("kontur_population", "overture_base"),
     "geodesic_buffer": ("geocoding", "openstreetmap", "overture"),
+    "search_accommodation": ("trivago_mcp", "stayker_mcp", "booking_mcp", "openstreetmap", "overture"),
+    "get_accommodation_details": ("stayker_mcp", "trivago_mcp"),
+    "get_accommodation_price_trends": ("trivago_mcp",),
 }
 
 _tool: ContextVar[str | None] = ContextVar("source_tool", default=None)

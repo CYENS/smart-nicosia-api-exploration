@@ -66,6 +66,9 @@ export const TOOL_LABELS: Record<string, string> = {
   population_reach: "Counting modelled 2022 residents",
   draw_geometry: "Preparing map geometry", fetch_geodata: "Importing map geometry",
   geodesic_buffer: "Computing the distance boundary",
+  search_accommodation: "Searching accommodation",
+  get_accommodation_details: "Checking room rates and details",
+  get_accommodation_price_trends: "Checking seasonal accommodation prices",
 }
 
 export function toolLabel(name: string) {

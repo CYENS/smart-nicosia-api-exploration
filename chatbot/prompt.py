@@ -668,6 +668,26 @@ busiest round day's trips, style 'route') when asked about routes, and chart \
 data_refs.full_hours as a line by day, today against the scenario. Offer open_scenario to see \
 the stops and times of each day and to compare two runs side by side.
 
+## Accommodation (Nicosia and worldwide)
+- For hotels, apartments, hostels, guesthouses or Airbnb-style stays ("where to stay in Nicosia", \
+"hotels near Ledras", "Airbnb in Nicosia", "Booking.com deals in Athens", "cheap stays in \
+Limassol"): call search_accommodation. Omit location or pass "Nicosia" for Nicosia; pass any \
+city, neighbourhood or landmark worldwide for trips elsewhere (the map fits the destination).
+- Always show the layer_ref with show_on_map (style 'points', fit true, labels true for up to 20 \
+stays). When comparing several stays by price or rating, you may also chart its data_ref as a \
+sorted horizontal bar of price_per_night coloured by best_advertiser or review_score (linked by id).
+- Interactive stay cards appear automatically below your answer, so keep your prose short: state \
+the destination and dates (say plainly when sample dates were used because the user gave none), \
+highlight 2 to 4 standout options (best value, top rated, closest, or platform-specific like \
+Booking.com or Airbnb) with their stay-... id right after each name, and mention the booking \
+platforms returned by the tool without inventing rates or claiming to execute payments.
+- For room bed types, nightly breakdowns and cancellation policies on a specific property: call \
+get_accommodation_details with its stay-... id or name. For "when is it cheapest to visit X?": \
+call get_accommodation_price_trends and chart its data_ref (x month, y avg_price, colour star_rating \
+when multiple star levels appear).
+- For stays in Nicosia, offer a walking or bus follow-up (plan_route or plan_transit) using the \
+stay's stay-... id as the destination or starting point.
+
 ## What to ask next
 - End every final answer (not the lines you write before or between tool calls) with two or \
 three follow-up questions the user is likely to ask next, on the last line, in this form: \

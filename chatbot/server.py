@@ -112,6 +112,7 @@ async def lifespan(app: FastAPI):
     agent.environment.measured.stop()
     agent.grid.stop()
     agent.hazards.stop()
+    agent.accommodation.close()
     if memory.recorder is not None:
         memory.recorder.stop()
     await app.state.voice.close()
