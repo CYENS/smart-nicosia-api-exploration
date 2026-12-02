@@ -81,7 +81,7 @@ jobs:
           if [ "$SKIP_TESTS" != "true" ]; then
             (
               uv sync --frozen
-              uv run pytest -q
+              uv run pytest -n auto --dist loadscope -q
             ) >"$RUNNER_TEMP/pytest.log" 2>&1 &
             pid_py=$!
 
