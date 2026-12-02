@@ -3,12 +3,25 @@ name: Build and Deploy
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
     inputs:
       image_tag:
         description: Optional existing tag to deploy or roll back to (leave empty to build from HEAD)
         required: false
         default: ""
+      skip_tests:
+        description: Skip Python and frontend tests (emergency hotfix only)
+        type: boolean
+        required: false
+        default: false
+      push_ghcr:
+        description: Also build and push multi-arch (amd64+arm64) image to GHCR and deploy VM if configured
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -18,29 +31,125 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}-chatbot
 
 jobs:
-  test:
-    name: Tests and page checks
-    runs-on: ubuntu-latest
+  deploy_wsl:
+    name: Build, Test, and Deploy (StudioPCCyens)
+    runs-on: [self-hosted, linux, x64]
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      image_tag: ${{ steps.target.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --frozen
-      - run: uv run pytest -q
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: chatbot/web/package-lock.json
-      - working-directory: chatbot/web
-        run: |
-          npm ci
-          npm run typecheck
-          npm run lint
 
-  build:
-    name: Build and push Docker image
-    needs: test
-    if: github.event_name != 'workflow_dispatch' || inputs.image_tag == ''
+      - name: Resolve target image
+        id: target
+        run: |
+          repo_lower=$(printf '%s' "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          input_tag="${{ inputs.image_tag }}"
+          if [ -z "$input_tag" ]; then
+            short_sha="${GITHUB_SHA::12}"
+            tag="sha-${short_sha}"
+            echo "mode=build" >> "$GITHUB_OUTPUT"
+            echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+            echo "image=nicosia-chatbot:${tag}" >> "$GITHUB_OUTPUT"
+            echo "skip_pull=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=existing" >> "$GITHUB_OUTPUT"
+            echo "tag=${input_tag}" >> "$GITHUB_OUTPUT"
+            if docker image inspect "nicosia-chatbot:${input_tag}" >/dev/null 2>&1; then
+              echo "image=nicosia-chatbot:${input_tag}" >> "$GITHUB_OUTPUT"
+              echo "skip_pull=1" >> "$GITHUB_OUTPUT"
+            else
+              echo "image=${repo_lower}:${input_tag}" >> "$GITHUB_OUTPUT"
+              echo "skip_pull=0" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Run tests and Docker build in parallel
+        env:
+          MODE: ${{ steps.target.outputs.mode }}
+          TARGET_IMAGE: ${{ steps.target.outputs.image }}
+          SKIP_TESTS: ${{ inputs.skip_tests }}
+        run: |
+          export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+          pid_py=""
+          pid_web=""
+          pid_docker=""
+
+          if [ "$SKIP_TESTS" != "true" ]; then
+            (
+              uv sync --frozen
+              uv run pytest -q
+            ) >"$RUNNER_TEMP/pytest.log" 2>&1 &
+            pid_py=$!
+
+            (
+              cd chatbot/web
+              npm ci --no-audit --no-fund
+              npm run typecheck
+              npm run lint
+              npm test
+            ) >"$RUNNER_TEMP/web.log" 2>&1 &
+            pid_web=$!
+          fi
+
+          if [ "$MODE" = "build" ]; then
+            (
+              DOCKER_BUILDKIT=1 docker build \
+                -f deploy/chatbot.Dockerfile \
+                --build-arg "CHATBOT_COMMIT=${GITHUB_SHA}" \
+                -t "$TARGET_IMAGE" \
+                .
+            ) >"$RUNNER_TEMP/docker.log" 2>&1 &
+            pid_docker=$!
+          fi
+
+          rc_py=0
+          rc_web=0
+          rc_docker=0
+
+          if [ -n "$pid_py" ]; then
+            wait "$pid_py" || rc_py=$?
+            echo "::group::Python tests (exit $rc_py)"
+            cat "$RUNNER_TEMP/pytest.log"
+            echo "::endgroup::"
+          fi
+
+          if [ -n "$pid_web" ]; then
+            wait "$pid_web" || rc_web=$?
+            echo "::group::Web checks (exit $rc_web)"
+            cat "$RUNNER_TEMP/web.log"
+            echo "::endgroup::"
+          fi
+
+          if [ -n "$pid_docker" ]; then
+            wait "$pid_docker" || rc_docker=$?
+            echo "::group::Docker BuildKit build (exit $rc_docker)"
+            cat "$RUNNER_TEMP/docker.log"
+            echo "::endgroup::"
+          fi
+
+          if [ "$rc_py" -ne 0 ] || [ "$rc_web" -ne 0 ] || [ "$rc_docker" -ne 0 ]; then
+            echo "Error: parallel checks/build failed (pytest=$rc_py web=$rc_web docker=$rc_docker)" >&2
+            exit 1
+          fi
+
+      - name: Swap production container
+        env:
+          TARGET_IMAGE: ${{ steps.target.outputs.image }}
+          SKIP_PULL: ${{ steps.target.outputs.skip_pull }}
+          PROD_DIR: /home/tom/projects/smart-nicosia-api-exploration
+          GHCR_USER: ${{ secrets.GHCR_USERNAME || github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          PUBLIC_HEALTH_URL: https://inicosia.chrysostomos-chadjiminas.com/healthz
+        run: bash deploy/deploy-wsl-prod.sh
+
+  build_ghcr:
+    name: Build and push multi-arch Docker image (GHCR)
+    needs: [deploy_wsl]
+    if: github.event_name == 'workflow_dispatch' && inputs.push_ghcr == true && inputs.image_tag == ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -81,10 +190,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
+  deploy_vm:
     name: Deploy to VM
-    needs: [test, build]
-    if: always() && needs.test.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    needs: [deploy_wsl, build_ghcr]
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.push_ghcr == true && needs.deploy_wsl.result == 'success' && (needs.build_ghcr.result == 'success' || needs.build_ghcr.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - name: Check deployment secrets
@@ -102,7 +211,7 @@ jobs:
           repo_lower=$(printf '%s' "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
           tag="${{ inputs.image_tag }}"
           if [ -z "$tag" ]; then
-            tag="${{ needs.build.outputs.image_tag }}"
+            tag="${{ needs.build_ghcr.outputs.image_tag }}"
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "image=${repo_lower}:${tag}" >> "$GITHUB_OUTPUT"
@@ -171,33 +280,3 @@ jobs:
           fi
           exit 1
           EOF
-
-  deploy_wsl:
-    name: Deploy to WSL2 (StudioPCCyens)
-    needs: [test, build]
-    if: always() && needs.test.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
-    runs-on: [self-hosted, linux, x64]
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Compute target image
-        id: target
-        run: |
-          repo_lower=$(printf '%s' "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
-          tag="${{ inputs.image_tag }}"
-          if [ -z "$tag" ]; then
-            tag="${{ needs.build.outputs.image_tag }}"
-          fi
-          echo "image=${repo_lower}:${tag}" >> "$GITHUB_OUTPUT"
-
-      - name: Pre-pull and atomically swap chatbot container
-        env:
-          TARGET_IMAGE: ${{ steps.target.outputs.image }}
-          PROD_DIR: /home/tom/projects/smart-nicosia-api-exploration
-          GHCR_USER: ${{ secrets.GHCR_USERNAME || github.actor }}
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-          PUBLIC_HEALTH_URL: https://inicosia.chrysostomos-chadjiminas.com/healthz
-        run: bash deploy/deploy-wsl-prod.sh

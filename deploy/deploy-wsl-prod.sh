@@ -4,6 +4,7 @@
 set -euo pipefail
 
 TARGET_IMAGE="${TARGET_IMAGE:-}"
+SKIP_PULL="${SKIP_PULL:-0}"
 PROD_DIR="${PROD_DIR:-/home/tom/projects/smart-nicosia-api-exploration}"
 GHCR_USER="${GHCR_USER:-}"
 GHCR_TOKEN="${GHCR_TOKEN:-}"
@@ -34,13 +35,21 @@ cd "$PROD_DIR"
 local_port=$(grep -E '^[[:space:]]*CHATBOT_LOCAL_PORT=' .env | tail -n 1 | cut -d= -f2- | tr -d '[:space:]\r' || true)
 local_port=${local_port:-8000}
 
-if [ -n "$GHCR_TOKEN" ]; then
-  echo "==> Logging in to ghcr.io..."
-  printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
-fi
+if [ "$SKIP_PULL" = "1" ]; then
+  echo "==> Using local Docker image $TARGET_IMAGE (SKIP_PULL=1)..."
+  if ! docker image inspect "$TARGET_IMAGE" >/dev/null 2>&1; then
+    echo "Error: local Docker image '$TARGET_IMAGE' not found" >&2
+    exit 1
+  fi
+else
+  if [ -n "$GHCR_TOKEN" ]; then
+    echo "==> Logging in to ghcr.io..."
+    printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
+  fi
 
-echo "==> Pre-pulling $TARGET_IMAGE while production stays live..."
-docker pull "$TARGET_IMAGE"
+  echo "==> Pre-pulling $TARGET_IMAGE while production stays live..."
+  docker pull "$TARGET_IMAGE"
+fi
 
 prev_image=$(docker inspect --format '{{.Config.Image}}' nicosia-chatbot-1 2>/dev/null || true)
 if [ -z "$prev_image" ] && [ -f "$PROD_DIR/.deploy-current" ]; then
@@ -82,6 +91,18 @@ if [ "$healthy" = "1" ]; then
   printf '%s\n' "$TARGET_IMAGE" > "$PROD_DIR/.deploy-current"
   docker tag "$TARGET_IMAGE" ghcr.io/cyens/smart-nicosia-chatbot:latest >/dev/null 2>&1 || true
   docker image prune -f --filter "until=72h" >/dev/null 2>&1 || true
+
+  # Keep the 5 most recent local nicosia-chatbot:sha-* tags for fast rollbacks; remove older ones.
+  kept=0
+  while IFS= read -r old_img; do
+    [ -n "$old_img" ] || continue
+    kept=$((kept + 1))
+    if [ "$kept" -le 5 ] || [ "$old_img" = "$TARGET_IMAGE" ] || [ "$old_img" = "$prev_image" ]; then
+      continue
+    fi
+    docker rmi "$old_img" >/dev/null 2>&1 || true
+  done < <(docker images --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' nicosia-chatbot 2>/dev/null \
+    | grep '^[^|]*|nicosia-chatbot:sha-' | sort -r | cut -d'|' -f2)
 
   public_status="skipped"
   if [ -n "$PUBLIC_HEALTH_URL" ]; then

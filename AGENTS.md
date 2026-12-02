@@ -37,5 +37,5 @@ Every agent working in this repository must automate testing and phone preview d
    - Never commit auto-discovered runtime rows appended to `data/camera_locations.csv`; keep `data/camera_locations.csv` unstaged unless intentionally editing camera coordinates.
 
 4. **Production Auto-Deploy (`main`):**
-   - Pushing to `main` automatically deploys `https://inicosia.chrysostomos-chadjiminas.com/` via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) (`deploy_wsl` job on `StudioPCCyens` running [`deploy/deploy-wsl-prod.sh`](deploy/deploy-wsl-prod.sh): pre-pulls the new GHCR image, atomically swaps `nicosia-chatbot-1`, verifies `/healthz`, and auto-rolls back on failure).
-   - Manual rollback: `gh workflow run deploy.yml -f image_tag=sha-<12>`.
+   - Pushing to `main` (skipping docs-only `*.md`/`docs/**` changes) automatically builds, tests, and deploys `https://inicosia.chrysostomos-chadjiminas.com/` locally in parallel on `StudioPCCyens` via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and [`deploy/deploy-wsl-prod.sh`](deploy/deploy-wsl-prod.sh) (`nicosia-chatbot:sha-<12>`, atomic swap of `nicosia-chatbot-1`, `/healthz` check, and auto-rollback).
+   - Manual rollback / optional GHCR push: `gh workflow run deploy.yml -f image_tag=sha-<12>` (or `-f push_ghcr=true` to also publish multi-arch GHCR images).
