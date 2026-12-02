@@ -1,0 +1,304 @@
+name: PR Preview (WSL Runner)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to perform on the WSL preview runner
+        type: choice
+        required: true
+        default: start
+        options:
+          - start
+          - stop
+          - list
+      ref:
+        description: Branch, tag, or commit SHA to preview (defaults to current ref)
+        type: string
+        required: false
+        default: ""
+      preview_id:
+        description: Preview ID (lowercase a-z, 0-9, hyphens; auto-derived if empty)
+        type: string
+        required: false
+        default: ""
+      skip_tests:
+        description: Skip CI test gate before deploying preview
+        type: boolean
+        required: false
+        default: false
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: preview-${{ github.event.issue.number || github.event.pull_request.number || inputs.preview_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  authorize:
+    name: Authorize and resolve preview target
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request != null &&
+       startsWith(github.event.comment.body, '/preview') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    outputs:
+      action: ${{ steps.resolve.outputs.action }}
+      preview_id: ${{ steps.resolve.outputs.preview_id }}
+      target_sha: ${{ steps.resolve.outputs.target_sha }}
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+    steps:
+      - name: Resolve target and verify repository trust boundary
+        id: resolve
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const repoFull = `${owner}/${repo}`;
+
+            const sanitizeId = (raw) => {
+              const cleaned = (raw || '')
+                .replace(/^refs\/(heads|tags)\//, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9-]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 32)
+                .replace(/-+$/g, '');
+              return cleaned;
+            };
+
+            const assertValidId = (id) => {
+              if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) {
+                core.setFailed(`Invalid preview_id "${id}". Must match ^[a-z0-9][a-z0-9-]{0,31}$.`);
+                return false;
+              }
+              return true;
+            };
+
+            let action = 'start';
+            let previewId = '';
+            let targetSha = '';
+            let prNumber = '';
+
+            if (context.eventName === 'issue_comment') {
+              const prNum = context.payload.issue.number;
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: prNum,
+              });
+
+              if (!pr.head.repo || pr.head.repo.full_name !== repoFull) {
+                core.setFailed(
+                  `Blocked: PR #${prNum} originates from a fork (${pr.head.repo ? pr.head.repo.full_name : 'deleted repo'}). Self-hosted previews only run branches from ${repoFull}.`
+                );
+                return;
+              }
+
+              const body = (context.payload.comment.body || '').trim();
+              if (/^\/preview\s+stop\b/i.test(body)) {
+                action = 'stop';
+              } else if (/^\/preview\s+list\b/i.test(body)) {
+                action = 'list';
+              } else {
+                action = 'start';
+              }
+
+              previewId = `pr-${pr.number}`;
+              targetSha = pr.head.sha;
+              prNumber = String(pr.number);
+            } else if (context.eventName === 'workflow_dispatch') {
+              const inputs = context.payload.inputs || {};
+              action = inputs.action || 'start';
+
+              if (action === 'start') {
+                const ref = (inputs.ref || '').trim() || context.ref;
+                const { data: commit } = await github.rest.repos.getCommit({
+                  owner,
+                  repo,
+                  ref,
+                });
+                targetSha = commit.sha;
+                previewId = sanitizeId(inputs.preview_id) || sanitizeId(ref) || 'manual';
+                if (!assertValidId(previewId)) return;
+              } else if (action === 'stop') {
+                previewId = sanitizeId(inputs.preview_id) || sanitizeId(inputs.ref);
+                if (!previewId) {
+                  core.setFailed('Provide preview_id (or ref) when action is "stop".');
+                  return;
+                }
+                if (!assertValidId(previewId)) return;
+              }
+            }
+
+            core.setOutput('action', action);
+            core.setOutput('preview_id', previewId);
+            core.setOutput('target_sha', targetSha);
+            core.setOutput('pr_number', prNumber);
+
+  test:
+    name: Tests and page checks
+    runs-on: ubuntu-latest
+    needs: authorize
+    if: needs.authorize.outputs.action == 'start' && inputs.skip_tests != true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.target_sha }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: chatbot/web/package-lock.json
+      - working-directory: chatbot/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+
+  deploy_preview:
+    name: Deploy preview on WSL runner
+    runs-on: [self-hosted, linux, x64, wsl-preview]
+    needs: [authorize, test]
+    if: always() && needs.authorize.result == 'success' && needs.authorize.outputs.action == 'start' && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.target_sha }}
+
+      - name: Build, start, and open Cloudflare Quick Tunnel
+        id: deploy
+        env:
+          PREVIEW_ID: ${{ needs.authorize.outputs.preview_id }}
+          TARGET_SHA: ${{ needs.authorize.outputs.target_sha }}
+        run: |
+          /home/tom/nicosia-previews/bin/preview-wsl.sh deploy-dir "$PREVIEW_ID" "$GITHUB_WORKSPACE" "$TARGET_SHA"
+
+      - name: Write job summary
+        env:
+          PREVIEW_ID: ${{ steps.deploy.outputs.preview_id }}
+          PREVIEW_PORT: ${{ steps.deploy.outputs.preview_port }}
+          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+          TARGET_SHA: ${{ needs.authorize.outputs.target_sha }}
+        run: |
+          {
+            echo "### Nicosia Preview Ready"
+            echo ""
+            echo "- **Phone URL:** ${PREVIEW_URL}"
+            echo "- **Preview ID:** \`${PREVIEW_ID}\` (local port \`${PREVIEW_PORT}\`)"
+            echo "- **Commit:** \`${TARGET_SHA}\`"
+            echo "- **Stop:** comment \`/preview stop\` on the PR or run workflow with \`action=stop\` and \`preview_id=${PREVIEW_ID}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment preview URL on PR
+        if: needs.authorize.outputs.pr_number != ''
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+          PREVIEW_ID: ${{ steps.deploy.outputs.preview_id }}
+          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+          TARGET_SHA: ${{ needs.authorize.outputs.target_sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = Number(process.env.PR_NUMBER);
+            const marker = '<!-- nicosia-preview-comment -->';
+            const shortSha = (process.env.TARGET_SHA || '').slice(0, 12);
+            const body = [
+              marker,
+              '### Full-Stack WSL Preview Ready',
+              '',
+              `- **Phone link:** ${process.env.PREVIEW_URL}`,
+              `- **Preview ID:** \`${process.env.PREVIEW_ID}\``,
+              `- **Commit:** \`${shortSha}\``,
+              '',
+              '_Comment `/preview` to redeploy after new pushes, or `/preview stop` to tear down early (auto-cleans when PR closes)._',
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+  stop_preview:
+    name: Stop preview on WSL runner
+    runs-on: [self-hosted, linux, x64, wsl-preview]
+    needs: [authorize]
+    if: always() && (github.event_name == 'pull_request_target' || (needs.authorize.result == 'success' && needs.authorize.outputs.action == 'stop'))
+    env:
+      PREVIEW_ID: ${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || needs.authorize.outputs.preview_id }}
+      PR_NUMBER: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || needs.authorize.outputs.pr_number }}
+    steps:
+      - name: Stop preview and remove workspace
+        run: |
+          /home/tom/nicosia-previews/bin/preview-wsl.sh stop "$PREVIEW_ID"
+          echo "Stopped and cleaned up preview \`$PREVIEW_ID\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update PR preview comment
+        if: env.PR_NUMBER != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = Number(process.env.PR_NUMBER);
+            const marker = '<!-- nicosia-preview-comment -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body: `${marker}\n### Preview Stopped\n\nPreview \`${process.env.PREVIEW_ID}\` has been stopped and cleaned up.`,
+              });
+            }
+
+  list_previews:
+    name: List active WSL previews
+    runs-on: [self-hosted, linux, x64, wsl-preview]
+    needs: authorize
+    if: needs.authorize.outputs.action == 'list'
+    steps:
+      - name: List active previews
+        run: |
+          {
+            echo "### Active WSL Previews"
+            echo ""
+            /home/tom/nicosia-previews/bin/preview-wsl.sh list
+          } >> "$GITHUB_STEP_SUMMARY"
