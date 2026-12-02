@@ -35,3 +35,7 @@ Every agent working in this repository must automate testing and phone preview d
    - Always verify `/healthz` returns `{"ok":true}` before handing the HTTPS link to the user.
    - Run `uv run pytest` (use `uv run --no-sync pytest` if a local `chatbot.exe` process locks `.venv`) and `cd chatbot/web && npm run typecheck && npm run lint && npm test` before committing or merging.
    - Never commit auto-discovered runtime rows appended to `data/camera_locations.csv`; keep `data/camera_locations.csv` unstaged unless intentionally editing camera coordinates.
+
+4. **Production Auto-Deploy (`main`):**
+   - Pushing to `main` automatically deploys `https://inicosia.chrysostomos-chadjiminas.com/` via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) (`deploy_wsl` job on `StudioPCCyens` running [`deploy/deploy-wsl-prod.sh`](deploy/deploy-wsl-prod.sh): pre-pulls the new GHCR image, atomically swaps `nicosia-chatbot-1`, verifies `/healthz`, and auto-rolls back on failure).
+   - Manual rollback: `gh workflow run deploy.yml -f image_tag=sha-<12>`.

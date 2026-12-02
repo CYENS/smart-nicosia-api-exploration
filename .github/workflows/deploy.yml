@@ -12,7 +12,7 @@ on:
 
 concurrency:
   group: deploy-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}-chatbot
@@ -171,3 +171,33 @@ jobs:
           fi
           exit 1
           EOF
+
+  deploy_wsl:
+    name: Deploy to WSL2 (StudioPCCyens)
+    needs: [test, build]
+    if: always() && needs.test.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: [self-hosted, linux, x64]
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute target image
+        id: target
+        run: |
+          repo_lower=$(printf '%s' "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          tag="${{ inputs.image_tag }}"
+          if [ -z "$tag" ]; then
+            tag="${{ needs.build.outputs.image_tag }}"
+          fi
+          echo "image=${repo_lower}:${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Pre-pull and atomically swap chatbot container
+        env:
+          TARGET_IMAGE: ${{ steps.target.outputs.image }}
+          PROD_DIR: /home/tom/projects/smart-nicosia-api-exploration
+          GHCR_USER: ${{ secrets.GHCR_USERNAME || github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          PUBLIC_HEALTH_URL: https://inicosia.chrysostomos-chadjiminas.com/healthz
+        run: bash deploy/deploy-wsl-prod.sh
