@@ -69,8 +69,6 @@ export const TOOL_LABELS: Record<string, string> = {
   search_accommodation: "Searching accommodation",
   get_accommodation_details: "Checking room rates and details",
   get_accommodation_price_trends: "Checking seasonal accommodation prices",
-  tool_search_tool_bm25: "Choosing the right tools",
-  get_domain_guide: "Checking domain rules",
 }
 
 export function toolLabel(name: string) {

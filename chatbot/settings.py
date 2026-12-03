@@ -23,8 +23,6 @@ class Settings:
     max_tokens: int = 32000
     max_steps: int = 14  # model calls per user message
     web_search: bool = True
-    deferred_tools: bool = True  # load specialist tools on demand via tool_search_tool_bm25
-    modular_prompt: bool = True  # lean core prompt + on-demand domain guides
     cache_ttl: str = "1h"  # static prefix cache TTL: "1h" or "5m"
 
     host: str = "127.0.0.1"
@@ -123,8 +121,6 @@ def load_settings() -> Settings:
         host=env.get("CHATBOT_HOST", Settings.host),
         port=int(env.get("CHATBOT_PORT") or env.get("PORT") or Settings.port),
         web_search=_flag(env.get("CHATBOT_WEB_SEARCH"), True),
-        deferred_tools=_flag(env.get("CHATBOT_DEFERRED_TOOLS"), Settings.deferred_tools),
-        modular_prompt=_flag(env.get("CHATBOT_MODULAR_PROMPT"), Settings.modular_prompt),
         cache_ttl=_cache_ttl(env.get("CHATBOT_CACHE_TTL"), Settings.cache_ttl),
         memory_path=memory_path(),
         record=_flag(env.get("CHATBOT_RECORD"), True),

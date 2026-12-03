@@ -26,7 +26,6 @@ from chatbot.tools import hazards
 from chatbot.tools import tonight
 from chatbot.tools import sky
 from chatbot.tools import accommodation
-from chatbot.tools import guides
 from chatbot.tools.base import Handler, LocationNotShared, Tool, ToolContext, ToolError
 from chatbot.web import WebError
 
@@ -53,8 +52,6 @@ DOMAINS += (fabric,)
 DOMAINS += (geodata,)
 # Accommodation search, room rates, and price trends (Nicosia and worldwide).
 DOMAINS += (accommodation,)
-# On-demand domain playbook loader (appended at the end for prompt-cache stability).
-DOMAINS += (guides,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]
@@ -63,58 +60,11 @@ SCHEMAS: dict[str, dict] = {t.name: t.definition["input_schema"] for t in TOOLS}
 if len(HANDLERS) != len(TOOLS):
     raise RuntimeError("two tools share a name")
 
-TOOL_SEARCH_BM25: dict = {
-    "type": "tool_search_tool_bm25_20251119",
-    "name": "tool_search_tool_bm25",
-}
-
-CORE_TOOL_NAMES: frozenset[str] = frozenset({
-    "city_overview",
-    "find_devices",
-    "find_places",
-    "plan_route",
-    "get_entity",
-    "open_inspector",
-    "show_on_map",
-    "map_fly_to",
-    "map_clear",
-    "show_chart",
-    "get_domain_guide",
-})
-
-_DOMAIN_ALIASES: dict[str, str] = {
-    "roadreports": "mobility",
-    "maps": "",
-    "charts": "",
-    "entities": "",
-    "guides": "",
-}
-
-TOOL_DOMAIN: dict[str, str] = {
-    t.name: _DOMAIN_ALIASES.get(
-        domain.__name__.rsplit(".", 1)[-1],
-        domain.__name__.rsplit(".", 1)[-1],
-    )
-    for domain in DOMAINS
-    for t in domain.TOOLS
-}
-
 WEB_SEARCH = {
     "type": "web_search_20260209", "name": "web_search", "max_uses": 3,
     # No "country": the API rejects "CY" as an unsupported country code for web search.
     "user_location": {"type": "approximate", "city": "Nicosia", "timezone": TIMEZONE},
 }
-
-
-def build_tools(*, web_search: bool = True, deferred: bool = True) -> list[dict]:
-    """Return the tool list sent to Claude, either with deferred BM25 search or all upfront."""
-    if not deferred:
-        defs = [t.definition for t in TOOLS if t.name != "get_domain_guide"]
-    else:
-        core = [t.definition for t in TOOLS if t.name in CORE_TOOL_NAMES]
-        rest = [{**t.definition, "defer_loading": True} for t in TOOLS if t.name not in CORE_TOOL_NAMES]
-        defs = [TOOL_SEARCH_BM25, *core, *rest]
-    return defs + ([WEB_SEARCH] if web_search else [])
 
 _LOWER = {name.lower(): name for name in HANDLERS}
 

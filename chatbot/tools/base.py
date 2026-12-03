@@ -168,6 +168,12 @@ def resolve_place(ctx: ToolContext, text: str) -> dict:
         stay = acc.get_stay(text)
         if stay and stay.get("lat") is not None and stay.get("lon") is not None:
             return {"name": stay["name"], "lat": stay["lat"], "lon": stay["lon"], "id": stay["id"]}
+    mob = getattr(ctx, "mobility", None)
+    fac = getattr(mob, "facilities", None) if mob is not None else None
+    if fac is not None and fac.kind_of(text) is not None:
+        hit = fac.get(text)
+        if hit is not None:
+            return {"name": hit.name, "lat": hit.lat, "lon": hit.lon, "id": hit.id}
     loc = ctx.user_location
     near = (loc["lat"], loc["lon"]) if loc else None
     # An Overture place by its id (ov-d5564327fe43); by its name only after OSM's places.
