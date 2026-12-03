@@ -24,3 +24,6 @@ data/tour/
 
 # The DLS LiDAR sheets (chatbot/lidar.py fetches them; 1.2 GB for greater Nicosia)
 data/dls_lidar/
+
+# Chat check runs (tools/chat_check)
+data/chat_check/

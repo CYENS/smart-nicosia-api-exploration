@@ -59,6 +59,7 @@ PRICES = {
     "claude-fable-5-2": (8.00, 40.00, 0.20, 10.00),
 }
 WEB_SEARCH_USD = 0.01
+PROMPT_TEXT = (ROOT / "chatbot" / "prompt.py").read_text(encoding="utf-8")
 DASHES = ("\u2014", "\u2013")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DATA_FREE = {"show_on_map", "show_chart", "show_visual", "map_fly_to", "map_callouts", "map_clear",
@@ -75,10 +76,13 @@ def tool_labels() -> dict[str, str]:
 
 
 def id_in_text() -> re.Pattern:
-    """The page's own pattern for ids it turns into chips (lib/entities.ts ID_IN_TEXT)."""
+    """The ids the page turns into chips: its ID_KINDS in lib/entities.ts, from which it builds
+    ID_IN_TEXT the same way."""
     text = (WEB / "lib" / "entities.ts").read_text(encoding="utf-8")
-    m = re.search(r"export const ID_IN_TEXT = /(.+)/g", text)
-    return re.compile(m.group(1) if m else r"(?!)")
+    block = re.search(r"const ID_KINDS[^=]*=\s*\[(.*?)\n\]", text, re.S)
+    kinds = re.findall(r"\[/(.+?)/,\s*\"[a-z_0-9]+\"\]", block.group(1) if block else "")
+    parts = [f"(?:{k.replace('^', '').replace('$', '')})" for k in kinds]
+    return re.compile(rf"\b(?:{'|'.join(parts)})\b" if parts else r"(?!)")
 
 
 def page_actions() -> set[str]:
@@ -399,7 +403,9 @@ def check(q: dict, d: dict, labels: dict, ids: re.Pattern, actions: set[str], se
                 if not any(key in (t["input"] or {}) for t in runs):
                     problems.append(f"{name} was not given {key}")
     if traced or seen_results:
-        pool = numbers_from(seen_results + [t["result"] for t in traced]
+        # The prompt's own rules count as a source too (a lamp is on if it reported in the last
+        # 70 minutes, a bin is full at 80%).
+        pool = numbers_from(seen_results + [t["result"] for t in traced] + [PROMPT_TEXT]
                             + [t.get("summary") or "" for t in d["tools"]])
         missing = [n for n in numbers_in(text) if not found(n, pool)]
         if missing:
@@ -433,6 +439,16 @@ def chains(qs: list[dict]) -> list[list[dict]]:
     return out
 
 
+def record(q: dict, d: dict, problems: list[str], warnings: list[str]) -> dict:
+    """The line results.jsonl keeps: tool results only as their size, to stay readable."""
+    out = json.loads(json.dumps(d))
+    for t in out["tools"]:
+        if "result" in t:
+            t["result_chars"] = len(t.pop("result"))
+    return {"id": q["id"], "feature": q["feature"], "ask": q["ask"], "follows": q.get("follows"),
+            "verdict": "fail" if problems else "pass", "problems": problems, "warnings": warnings, **out}
+
+
 def run_chain(chain: list[dict], backend: Backend, sink, now: datetime, statics) -> None:
     labels, ids, actions = statics
     conversation = None
@@ -448,14 +464,36 @@ def run_chain(chain: list[dict], backend: Backend, sink, now: datetime, statics)
         d["seconds"] = round(time.monotonic() - started, 1)
         conversation = d["conversation"] or conversation
         problems, warnings = check(q, d, labels, ids, actions, seen)
+        d["cost_usd"] = round(cost_of(d["usage"]), 4)
+        trace = {"id": q["id"], "digest": d, "seen": list(seen)}  # for --recheck
         seen += [t["result"] for t in d["tools"] if "result" in t]
         layers += [f"{layer['ref']} ({layer['title']})" for layer in d["layers"]]
-        d["cost_usd"] = round(cost_of(d["usage"]), 4)
-        for t in d["tools"]:  # keep the record readable: results only as their size
-            if "result" in t:
-                t["result_chars"] = len(t.pop("result"))
-        sink({"id": q["id"], "feature": q["feature"], "ask": q["ask"], "follows": q.get("follows"),
-              "verdict": "fail" if problems else "pass", "problems": problems, "warnings": warnings, **d})
+        sink(record(q, d, problems, warnings), trace)
+
+
+def recheck(run: Path, qs: list[dict]) -> int:
+    """Check a run's answers again, with the checks and expectations as they are now: nothing is
+    asked. Writes recheck.jsonl and recheck.md beside the run's own results."""
+    by_id = {q["id"]: q for q in qs}
+    labels, ids, actions = tool_labels(), id_in_text(), page_actions()
+    out = []
+    for line in (run / "traces.jsonl").read_text(encoding="utf-8").splitlines():
+        t = json.loads(line)
+        q = by_id.get(t["id"])
+        if q is None:
+            continue
+        problems, warnings = check(q, t["digest"], labels, ids, actions, t["seen"])
+        out.append(record(q, t["digest"], problems, warnings))
+    order = {q["id"]: i for i, q in enumerate(qs)}
+    out.sort(key=lambda r: order[r["id"]])
+    (run / "recheck.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in out), encoding="utf-8")
+    write_markdown(run / "recheck.md", out)
+    for r in out:
+        if r["verdict"] == "fail":
+            print(f"FAIL {r['id']}: " + "; ".join(r["problems"]))
+    passed = sum(r["verdict"] == "pass" for r in out)
+    print(f"{passed} of {len(out)} pass on a recheck of {run}")
+    return 0 if passed == len(out) else 1
 
 
 def write_markdown(path: Path, results: list[dict]) -> None:
@@ -491,9 +529,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=3, help="conversations asked at once")
     ap.add_argument("--timeout", type=float, default=360, help="seconds per question")
     ap.add_argument("--spend", action="store_true", help="really ask: this spends Claude API credit")
+    ap.add_argument("--recheck", type=Path, help="a run's folder: check its answers again, asking nothing")
     a = ap.parse_args(argv)
 
     qs = load_questions(a.questions)
+    if a.recheck:
+        return recheck(a.recheck, qs)
     wanted = None
     if a.only:
         wanted = set(a.only.split(","))
@@ -542,11 +583,13 @@ def main(argv: list[str] | None = None) -> int:
     lock = threading.Lock()
     order = {q["id"]: i for i, q in enumerate(qs)}
 
-    def sink(r: dict) -> None:
+    def sink(r: dict, trace: dict) -> None:
         with lock:
             results.append(r)
             with (out / "results.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            with (out / "traces.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(trace, ensure_ascii=False) + "\n")
             mark = "ok  " if r["verdict"] == "pass" else "FAIL"
             print(f"{mark} {r['id']:<28} {r['seconds']:>6.1f}s ${r['cost_usd']:.3f}  "
                   f"{' > '.join(t['name'] for t in r['tools'])}", flush=True)
