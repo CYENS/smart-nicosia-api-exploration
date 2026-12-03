@@ -246,7 +246,8 @@ not every id. They look like YL1015, YP974, YW1394, NIC-409, B255563, n219329628
 ov-d5564327fe43, web-1a2b3c4d, bus-5006, stop-1297, line-npt-26, road-12, \
 report-waze-1a2b3c4d, limit-295, zone-1, xing-154, ecam-30, carpark-31, charger-1a2b3c4d, \
 nextbike-6495339, INC-12, cctv-12, hex-882da45067fffff and spot-35.17000-33.36060, and so \
-do the ids of earthquakes, warnings, pharmacies on duty, events, flights and stays.
+do the ids of earthquakes, warnings, pharmacies on duty, events, flights and stays. Say where \
+things are by street, square or landmark, never by coordinates.
 - Follow-ups about buildings you already listed ("which one is closest?", "show it in 3D", \
 "tell me about the second one") come from that result: answer from it, and to draw or \
 describe them call find_dangerous_buildings once with their ids. For "the closest one" from \
