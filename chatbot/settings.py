@@ -23,7 +23,7 @@ class Settings:
     max_tokens: int = 32000
     max_steps: int = 14  # model calls per user message
     web_search: bool = True
-    cache_ttl: str = "1h"  # static prefix cache TTL: "1h" or "5m"
+    cache_ttl: str = "5m"  # static prefix cache TTL: "5m" (default) or "1h" (opt-in)
 
     host: str = "127.0.0.1"
     port: int = 8000
@@ -89,7 +89,7 @@ def _flag(value: str | None, default: bool) -> bool:
     return value.strip().lower() not in ("0", "false", "no", "off")
 
 
-def _cache_ttl(value: str | None, default: str = "1h") -> str:
+def _cache_ttl(value: str | None, default: str = "5m") -> str:
     chosen = (value or "").strip().lower()
     return chosen if chosen in ("1h", "5m") else default
 

@@ -56,8 +56,19 @@ def _make_agent(script, **settings_kw):
 
 
 def test_cache_ttl_1h_and_5m_usage_telemetry(monkeypatch):
+    monkeypatch.delenv("CHATBOT_CACHE_TTL", raising=False)
+    s_default = load_settings()
+    assert s_default.cache_ttl == "5m"
+    _, captured5, agent5, conv5 = _make_agent([final([block("text", text="5m.")])])
+    asyncio.run(agent5.run_turn(conv5, "hi", None, lambda e: None))
+    assert captured5[0]["system"] == SYSTEM_PROMPT
+    assert captured5[0]["cache_control"] == {"type": "ephemeral"}
+
+    monkeypatch.setenv("CHATBOT_CACHE_TTL", "1h")
+    s = load_settings()
+    assert s.cache_ttl == "1h"
     msg1 = _final_with_cache([block("text", text="Ok.")], "end_turn", cw_1h=65000, cw_5m=120)
-    _, captured, agent, conv = _make_agent([msg1])
+    _, captured, agent, conv = _make_agent([msg1], cache_ttl="1h")
     events = []
     asyncio.run(agent.run_turn(conv, "hi", None, events.append))
     call = captured[0]
@@ -67,15 +78,6 @@ def test_cache_ttl_1h_and_5m_usage_telemetry(monkeypatch):
     assert call["cache_control"] == {"type": "ephemeral"}
     usage = next(e for e in events if e["type"] == "usage")
     assert usage["cache_write_1h"] == 65000 and usage["cache_write_5m"] == 120
-
-    monkeypatch.setenv("CHATBOT_CACHE_TTL", "5m")
-    s = load_settings()
-    assert s.cache_ttl == "5m"
-    _, captured5, agent5, conv5 = _make_agent([final([block("text", text="5m.")])], cache_ttl="5m")
-    asyncio.run(agent5.run_turn(conv5, "hi", None, lambda e: None))
-    assert captured5[0]["system"] == [
-        {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
-    ]
 
 
 def test_dls_circuit_breaker_and_stale_tile_fallback(tmp_path, monkeypatch):

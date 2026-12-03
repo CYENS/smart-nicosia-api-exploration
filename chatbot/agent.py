@@ -449,15 +449,15 @@ class Agent:
             if text:
                 emit({"type": "text", "text": text})
 
-        sys_cache: dict = (
-            {"type": "ephemeral", "ttl": "1h"}
+        system_arg: str | list[dict] = (
+            [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
             if self.settings.cache_ttl == "1h"
-            else {"type": "ephemeral"}
+            else SYSTEM_PROMPT
         )
         async with self.client.beta.messages.stream(
             model=self.settings.model,
             max_tokens=self.settings.max_tokens,
-            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": sys_cache}],
+            system=system_arg,
             tools=self.tools,
             messages=conv.messages,
             thinking={"type": "adaptive", "display": "summarized"},
