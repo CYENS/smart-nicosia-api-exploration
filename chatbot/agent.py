@@ -41,6 +41,7 @@ from chatbot.geo import Places
 from chatbot.hazards import Hazards
 from chatbot.memory import Memory
 from chatbot.mobility import Mobility
+from chatbot.model_routing import choose_turn_model
 from chatbot.moments import Moments
 from chatbot.weather_memory import WeatherMemory
 from chatbot.prompt import SYSTEM_PROMPT
@@ -71,6 +72,8 @@ class Conversation:
         self.id = cid
         self.messages: list[dict] = []
         self.turns: list[int] = []  # where each finished turn starts in messages
+        self.escalated: bool = False
+        self.escalated_snapshots: list[bool] = []
         self.runs: dict[str, asyncio.Task] = {}  # turns asked for and not yet over, by run id
         self.store = SessionStore()
         self.lock = asyncio.Lock()
@@ -82,6 +85,9 @@ class Conversation:
         if 0 <= turn < len(self.turns):
             del self.messages[self.turns[turn]:]
             del self.turns[turn:]
+            if turn < len(self.escalated_snapshots):
+                self.escalated = self.escalated_snapshots[turn]
+                del self.escalated_snapshots[turn:]
 
 
 def user_location(context: dict | None) -> dict | None:
@@ -349,6 +355,7 @@ class Agent:
             conv.rewind(replace)
         turn = len(conv.turns)
         conv.turns.append(len(conv.messages))
+        conv.escalated_snapshots.append(conv.escalated)
         emit({"type": "turn", "index": turn})
         try:
             await self._turn(conv, text, context, emit, images or [])
@@ -376,12 +383,17 @@ class Agent:
                                weather_memory=self.weather_memory,
                                accommodation=self.accommodation)
         question = text if text.strip() else "Describe the attached image or images."
+        model_name, is_fast, route_reason = choose_turn_model(
+            question, context, escalated=conv.escalated, has_images=bool(images), settings=self.settings
+        )
+        if not is_fast:
+            conv.escalated = True
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})
         # Spoken turns at their own effort, when set: an effort-only system message right after
         # the question applies to this answer and keeps the prompt cache; a typed turn after one
         # puts the usual effort back the same way. History stays append-only.
-        if self.settings.spoken_effort:
+        if not is_fast and self.settings.spoken_effort:
             want = self.settings.spoken_effort if spoken((context or {}).get("spoken")) else self.settings.effort
             if want != effort_in_force(conv.messages[:-1], self.settings.effort):
                 conv.messages.append({"role": "system", "content": [], "output_config": {"effort": want}})
@@ -390,7 +402,7 @@ class Agent:
         offered: list[str] = []  # actions the tools asked the page to offer (share_location...)
         for _ in range(self.settings.max_steps):
             try:
-                final, follow_ups = await self._stream(conv, emit)
+                final, follow_ups = await self._stream(conv, emit, model=model_name, is_fast=is_fast)
             except ValueError:
                 # Tool input JSON the SDK couldn't parse at all (eager streaming): no tool_use
                 # block to answer, so re-issue the same request, a bounded number of times.
@@ -408,6 +420,7 @@ class Agent:
                   "cache_read": u.cache_read_input_tokens or 0,
                   "cache_write": u.cache_creation_input_tokens or 0,
                   "cache_write_1h": cw_1h, "cache_write_5m": cw_5m,
+                  "route_reason": route_reason,
                   "model": final.model})
 
             if final.stop_reason == "refusal":
@@ -440,7 +453,7 @@ class Agent:
             conv.messages.append({"role": "user", "content": list(results)})
         emit({"type": "error", "message": f"Stopped after {self.settings.max_steps} steps."})
 
-    async def _stream(self, conv: Conversation, emit: Emit):
+    async def _stream(self, conv: Conversation, emit: Emit, *, model: str | None = None, is_fast: bool = False):
         """One request, streamed to the page. Returns the final message and the follow-ups
         (`<next>`, `<choices>`) taken out of its text."""
         tags = TagFilter()
@@ -454,18 +467,20 @@ class Agent:
             if self.settings.cache_ttl == "1h"
             else SYSTEM_PROMPT
         )
-        async with self.client.beta.messages.stream(
-            model=self.settings.model,
-            max_tokens=self.settings.max_tokens,
-            system=system_arg,
-            tools=self.tools,
-            messages=conv.messages,
-            thinking={"type": "adaptive", "display": "summarized"},
-            output_config={"effort": self.settings.effort},
-            cache_control={"type": "ephemeral"},
-            betas=BETAS + ([EFFORT_BETA] if self.settings.spoken_effort else []),
-            fallbacks="default",
-        ) as stream:
+        stream_kw: dict = {
+            "model": model or self.settings.model,
+            "max_tokens": self.settings.max_tokens,
+            "system": system_arg,
+            "tools": self.tools,
+            "messages": conv.messages,
+            "thinking": {"type": "disabled"} if is_fast else {"type": "adaptive", "display": "summarized"},
+            "cache_control": {"type": "ephemeral"},
+            "betas": list(BETAS) + ([EFFORT_BETA] if (not is_fast and self.settings.spoken_effort) else []),
+            "fallbacks": "default",
+        }
+        if not is_fast:
+            stream_kw["output_config"] = {"effort": self.settings.effort}
+        async with self.client.beta.messages.stream(**stream_kw) as stream:
             async for event in stream:
                 if event.type in ("content_block_start", "content_block_stop"):
                     text_out(tags.flush())  # tags never span blocks

@@ -510,7 +510,7 @@ def test_spoken_turns_can_run_at_their_own_effort_without_touching_the_cache():
 
         fake.beta = SimpleNamespace(messages=SimpleNamespace(stream=recording))
         city = SimpleNamespace(now=lambda: NOW)
-        return fake, betas, Agent(Settings(spoken_effort=effort), city, None, None, client=fake)
+        return fake, betas, Agent(Settings(spoken_effort=effort, fast_model=""), city, None, None, client=fake)
 
     def ask(agent, conv, ctx):
         asyncio.run(agent.run_turn(conv, "How busy is it?", ctx, lambda e: None))

@@ -146,7 +146,7 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
         usage_totals = {
             "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
             "cache_write_1h": 0, "cache_write_5m": 0,
-            "steps": 0, "tool_calls": 0, "model": "",
+            "steps": 0, "tool_calls": 0, "route_reason": "", "model": "",
         }
 
         def emit_event(event: dict) -> None:
@@ -159,6 +159,8 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 usage_totals["cache_write"] += int(event.get("cache_write") or 0)
                 usage_totals["cache_write_1h"] += int(event.get("cache_write_1h") or 0)
                 usage_totals["cache_write_5m"] += int(event.get("cache_write_5m") or 0)
+                if event.get("route_reason"):
+                    usage_totals["route_reason"] = str(event["route_reason"])
                 if event.get("model"):
                     usage_totals["model"] = str(event["model"])
             elif etype == "tool_start":
@@ -183,13 +185,14 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 if usage_totals["model"] or usage_totals["input"] or usage_totals["output"]:
                     ms = int((time.monotonic() - t_start) * 1000)
                     usd = estimate_turn_usd(usage_totals)
+                    route = f" route={usage_totals['route_reason']}" if usage_totals["route_reason"] else ""
                     line = ("chat turn user=%s conv=%s model=%s in=%d out=%d cache_read=%d "
-                            "cache_write=%d steps=%d tools=%d ms=%d usd=%.5f" % (
+                            "cache_write=%d steps=%d tools=%d ms=%d usd=%.5f%s" % (
                                 user, conv.id, usage_totals["model"] or "-",
                                 usage_totals["input"], usage_totals["output"],
                                 usage_totals["cache_read"], usage_totals["cache_write"],
                                 usage_totals["steps"], usage_totals["tool_calls"],
-                                ms, usd))
+                                ms, usd, route))
                     if ledger is not None:  # written once the answer has been said
                         ledger.end(run_id, line)
                     else:

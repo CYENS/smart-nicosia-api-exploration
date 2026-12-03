@@ -19,7 +19,9 @@ NICOSIA_CENTER = (35.1725, 33.3615)
 @dataclass(frozen=True)
 class Settings:
     model: str = "claude-sonnet-5-5"
+    fast_model: str = "claude-haiku-5-5"  # CHATBOT_FAST_MODEL (empty disables tiered routing)
     effort: str = "medium"
+    fast_effort: str = "medium"  # CHATBOT_FAST_EFFORT (low | medium | high)
     max_tokens: int = 32000
     max_steps: int = 14  # model calls per user message
     web_search: bool = True
@@ -117,7 +119,11 @@ def load_settings() -> Settings:
     env = os.environ
     return Settings(
         model=env.get("CHATBOT_MODEL", Settings.model),
+        fast_model=env.get("CHATBOT_FAST_MODEL", Settings.fast_model).strip(),
         effort=env.get("CHATBOT_EFFORT", Settings.effort),
+        fast_effort=(env.get("CHATBOT_FAST_EFFORT") or Settings.fast_effort).strip().lower()
+        if (env.get("CHATBOT_FAST_EFFORT") or Settings.fast_effort).strip().lower() in ("low", "medium", "high")
+        else Settings.fast_effort,
         host=env.get("CHATBOT_HOST", Settings.host),
         port=int(env.get("CHATBOT_PORT") or env.get("PORT") or Settings.port),
         web_search=_flag(env.get("CHATBOT_WEB_SEARCH"), True),
