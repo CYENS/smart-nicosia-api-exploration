@@ -15,7 +15,13 @@ cd chatbot/web && npm ci          # once per checkout or worktree
 npm run dev                       # Vite on 5180, proxies /api to CHATBOT_URL (default :8000)
 npm run typecheck && npm run lint
 npm run build                     # writes chatbot/static (committed, see below)
+uv run tools/chat_check/chat_check.py --base http://127.0.0.1:8000   # lists the chat check's questions
 ```
+
+`uv run pytest` also checks every chat tool's contract (`tests/test_tool_contracts.py`, and the
+plugin in `tests/tool_contracts.py` on every tool run). The chat check asks a running backend real
+questions and spends API credit, so it asks nothing without `--spend`
+([docs/chat-check.md](docs/chat-check.md)).
 
 ## How the code is laid out
 

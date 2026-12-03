@@ -347,7 +347,7 @@ ask = "Which roads are slow right now?"
 tools = ["get_road_speeds"]
 visual = ["layer:route"]
 ids = true
-unless_say = ["usual speeds? (aren't|are not|isn't|is not) (stored|known|kept)", "no usual", "no earlier weeks"]
+unless_say = ["usual speeds? (aren't|are not|isn't|is not) (stored|known|kept)", "no usual", "no earlier weeks", "show no reading", "won't name"]
 
 [[question]]
 id = "roads-last-week"
