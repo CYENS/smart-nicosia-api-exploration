@@ -708,6 +708,7 @@ feature = "sky"
 ask = "What's flying over Nicosia right now?"
 tools = ["get_sky"]
 visual = ["layer"]
+unless_say = ['nothing (is )?flying', 'no (aircraft|planes|flights)']
 
 [[question]]
 id = "sky-larnaca-arrivals"

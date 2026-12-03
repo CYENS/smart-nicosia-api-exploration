@@ -89,6 +89,15 @@ def isolated_traffic_register(tmp_path, monkeypatch):
     monkeypatch.setattr(traffic_lines, "REGISTER", tmp_path / "traffic_lines.csv")
 
 
+@pytest.fixture(autouse=True)
+def isolated_attribute_cache(tmp_path, monkeypatch):
+    """Every test's CityData keeps device attributes in its own folder, never the checkout's
+    data/chatbot_cache: a fixture's attributes saved there became every lamp's name on the
+    running twin (found by the chat check, 3 December)."""
+    from chatbot import city
+    monkeypatch.setattr(city, "CACHE_DIR", tmp_path / "chatbot_cache")
+
+
 # Every tool any test runs through run_tool is checked against the tool contract: compact
 # results, refs in the store that name their sources, ids linked to the map, ui commands the
 # page handles (tests/tool_contracts.py).

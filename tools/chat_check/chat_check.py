@@ -177,6 +177,13 @@ def context_for(q: dict, now: datetime, layers: list[str]) -> dict:
 # -- asking -------------------------------------------------------------------------------------
 
 
+class RateLimited(Exception):
+    """The backend refuses more chats for a long while: the run stops."""
+
+
+STOP = threading.Event()  # set when the run must stop asking (the backend's hourly limit)
+
+
 class Backend:
     def __init__(self, base: str, timeout_s: float):
         self.base = base.rstrip("/")
@@ -195,12 +202,28 @@ class Backend:
         with self.request(path) as r:
             return json.loads(r.read())
 
+    def open_chat(self, body: dict):
+        """POST /api/chat, waiting out "busy" (the backend's cap on chats at once). The hourly
+        limit per client stops the run: its answers would all be empty."""
+        for _ in range(20):
+            try:
+                return self.request("/api/chat", body, timeout=self.timeout_s)
+            except urllib.error.HTTPError as e:
+                wait = float(e.headers.get("Retry-After") or 10)
+                if e.code != 429 or wait > 60:
+                    if e.code == 429:
+                        raise RateLimited(f"the backend's hourly chat limit is reached ({e.read()[:200]!r}); "
+                                          "for a check, start it with CHATBOT_CHAT_RATE_LIMIT=2000") from None
+                    raise
+                time.sleep(wait)
+        raise RateLimited("the backend stayed busy for minutes")
+
     def ask(self, message: str, conversation: str | None, context: dict) -> list[dict]:
         """One turn; every event of its stream, in order."""
         events: list[dict] = []
         body = {"message": message, "conversation_id": conversation, "context": context}
         deadline = time.monotonic() + self.timeout_s
-        with self.request("/api/chat", body, timeout=self.timeout_s) as r:
+        with self.open_chat(body) as r:
             data: list[str] = []
             for raw in r:
                 line = raw.decode("utf-8").rstrip("\r\n")
@@ -508,9 +531,16 @@ def run_chain(chain: list[dict], backend: Backend, sink, now: datetime, statics)
     layers: list[str] = []
     seen: list[str] = []
     for q in chain:
+        if STOP.is_set():
+            return
         started = time.monotonic()
         try:
             events = backend.ask(q["ask"], conversation, context_for(q, now, layers))
+        except RateLimited as e:
+            if not STOP.is_set():
+                print(f"STOPPED: {e}", file=sys.stderr, flush=True)
+            STOP.set()
+            return
         except (urllib.error.URLError, OSError) as e:
             events = [{"type": "error", "message": f"chat check: {e}"}]
         d = digest(events, backend)
