@@ -2,13 +2,13 @@
    the readouts the strip across the top used to show (lamps lit, free parking, full bins, air,
    the registers, buses and the slowest road), at the clock's moment. */
 import { DotLegend } from "@/components/topics/builtin"
-import { RoadLegend } from "@/components/mobility/parts"
+import { RoadLegend, TrafficCountsLegend } from "@/components/mobility/parts"
 import { cityHeights, cityOsmGrey, setCity3d, setNightLights, showRegisters, useMapUi } from "@/lib/map/engine"
-import { setBusesOn, setRoadsOn } from "@/lib/mobility/map"
+import { setBusesOn, setRoadsOn, setTrafficCountsOn } from "@/lib/mobility/map"
 import { stalledShort } from "@/lib/mobility/stalled"
 import { useMobility } from "@/lib/mobility/store"
 import { AIR_WORDS, airWords, fmtCount, parkingWord, useSky, useStrip } from "@/lib/readouts"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { setSystemLayer, useSystemLayers, type SystemLayerId } from "@/lib/system-layers"
 
 const NO_RECORD = "No record for this moment"
@@ -36,7 +36,7 @@ function useSystemStatus(id: SystemLayerId): string | null {
 
 registerSystemLayer({
   id: "street_lights", group: "sensors", order: 0, label: "Street lights",
-  useOn: () => useMapUi((s) => s.nightLights),
+  ...layerToggle(useMapUi, (s) => s.nightLights),
   setOn: setNightLights,
   Summary: function Summary() {
     const { strip, past } = useStrip()
@@ -51,7 +51,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "parking_sensor", group: "sensors", order: 10, label: "Parking sensors",
-  useOn: () => useSystemLayers((s) => s.parking_sensor.on),
+  ...layerToggle(useSystemLayers, (s) => s.parking_sensor.on),
   setOn: (on) => setSystemLayer("parking_sensor", on),
   Summary: function Summary() {
     const { strip, past } = useStrip()
@@ -67,7 +67,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "waste_bin", group: "sensors", order: 20, label: "Waste bins",
-  useOn: () => useSystemLayers((s) => s.waste_bin.on),
+  ...layerToggle(useSystemLayers, (s) => s.waste_bin.on),
   setOn: (on) => setSystemLayer("waste_bin", on),
   Summary: function Summary() {
     const { strip, past } = useStrip()
@@ -83,7 +83,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "air_station", group: "sensors", order: 30, label: "Air and noise",
-  useOn: () => useSystemLayers((s) => s.air_station.on),
+  ...layerToggle(useSystemLayers, (s) => s.air_station.on),
   setOn: (on) => setSystemLayer("air_station", on),
   Summary: function Summary() {
     const { strip } = useStrip()
@@ -99,7 +99,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "camera", group: "sensors", order: 40, label: "Traffic cameras",
-  useOn: () => useSystemLayers((s) => s.camera.on),
+  ...layerToggle(useSystemLayers, (s) => s.camera.on),
   setOn: (on) => setSystemLayer("camera", on),
   Summary: function Summary() {
     const status = useSystemStatus("camera")
@@ -113,7 +113,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "buses", group: "sensors", order: 50, label: "Buses",
-  useOn: () => useMobility((s) => s.buses.on),
+  ...layerToggle(useMobility, (s) => s.buses.on),
   setOn: setBusesOn,
   Summary: function Summary() {
     const b = useMobility((s) => s.buses)
@@ -130,7 +130,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "roads", group: "sensors", order: 60, label: "Road speeds",
-  useOn: () => useMobility((s) => s.roads.on),
+  ...layerToggle(useMobility, (s) => s.roads.on),
   setOn: setRoadsOn,
   Summary: function Summary() {
     const r = useMobility((s) => s.roads)
@@ -146,11 +146,32 @@ registerSystemLayer({
   Legend: () => <RoadLegend />,
 })
 
+registerSystemLayer({
+  id: "traffic_counts", group: "sensors", order: 65, label: "Traffic counts",
+  ...layerToggle(useMobility, (s) => s.counts.on),
+  setOn: setTrafficCountsOn,
+  Summary: function Summary() {
+    const c = useMobility((s) => s.counts)
+    const { past } = useStrip()
+    if (c.on && (c.status === "loading" || c.status === "idle")) return <>Reading the city's traffic cameras</>
+    if (c.on && c.status === "unavailable") {
+      return <>{past ? "The twin's memory has no camera counts for that day" : "Smart Nicosia cameras aren't answering right now"}</>
+    }
+    if (c.on && c.status === "no_data") return <>{past ? "No camera counts recorded for that day" : "No camera counts reported today yet"}</>
+    if (c.on && c.cameras > 0) {
+      const speed = c.speedKmh !== null ? `, city speed ${Math.round(c.speedKmh)} km/h` : ""
+      return <>{fmtCount(c[c.metric])} crossings across {fmtCount(c.cameras)} cameras{speed}</>
+    }
+    return <>Vehicle and pedestrian counts from Smart Nicosia cameras</>
+  },
+  Legend: () => <TrafficCountsLegend />,
+})
+
 // -- Buildings ------------------------------------------------------------------------------------
 
 registerSystemLayer({
   id: "registers", group: "buildings", order: 0, label: "Dangerous buildings",
-  useOn: () => useMapUi((s) => s.registers.on),
+  ...layerToggle(useMapUi, (s) => s.registers.on),
   setOn: (on) => { void showRegisters(on) },
   Summary: function Summary() {
     const { strip } = useStrip()
@@ -187,7 +208,7 @@ function HeightRamp() {
 
 registerSystemLayer({
   id: "city3d", group: "buildings", order: 10, label: "Heights and the 3D city",
-  useOn: () => useMapUi((s) => s.city.on),
+  ...layerToggle(useMapUi, (s) => s.city.on),
   setOn: setCity3d,
   Summary: function Summary() {
     const status = useMapUi((s) => s.city.status)
@@ -200,7 +221,7 @@ registerSystemLayer({
 
 registerSystemLayer({
   id: "alarms", group: "alerts", order: 0, label: "Alarms now",
-  useOn: () => useSystemLayers((s) => s.alarms.on),
+  ...layerToggle(useSystemLayers, (s) => s.alarms.on),
   setOn: (on) => setSystemLayer("alarms", on),
   Summary: function Summary() {
     const status = useSystemStatus("alarms")

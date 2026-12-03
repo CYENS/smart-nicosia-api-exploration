@@ -10,7 +10,7 @@ import { setReportsOn, startReportMap } from "@/lib/reports/map"
 import { REPORT_KINDS, useReports, type ReportKind } from "@/lib/reports/store"
 import { registerInspectorSection } from "@/lib/registries/inspector-sections"
 import { registerLayerKey } from "@/lib/registries/layer-keys"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
 import { registerTopicSection } from "@/lib/registries/topics"
 import { registerActiveSources } from "@/lib/sources"
@@ -23,7 +23,7 @@ registerInspectorSection({ id: "road-report-text", order: 16, kinds: ["road_repo
 
 registerSystemLayer({
   id: "road_reports", group: "sensors", order: 61, label: "Road reports",
-  useOn: () => useReports((s) => s.on),
+  ...layerToggle(useReports, (s) => s.on),
   setOn: setReportsOn,
   Summary: function Summary() {
     const on = useReports((s) => s.on)

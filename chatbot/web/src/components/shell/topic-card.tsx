@@ -25,12 +25,14 @@ export function TopicCard() {
   const shown = !!topic && g.cardShown
   // Its height, so the map's credits and its camera keep clear of it on a phone.
   useEffect(() => {
+    if (!topic) { useLayout.setState({ cardH: 0 }); return }
     const el = box.current
-    if (!shown || !el) { useLayout.setState({ cardH: 0 }); return }
+    // Keep the measurement when another sheet temporarily covers the topic.
+    if (!el) return
     const ro = new ResizeObserver(() => useLayout.setState({ cardH: Math.round(el.offsetHeight) }))
     ro.observe(el)
-    return () => { ro.disconnect(); useLayout.setState({ cardH: 0 }) }
-  }, [shown])
+    return () => ro.disconnect()
+  }, [topic, shown])
   if (!topic || !shown) return null
 
   const close = () => { selectTopic(null); focusChips() }

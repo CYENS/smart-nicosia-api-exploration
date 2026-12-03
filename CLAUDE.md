@@ -78,6 +78,17 @@ npm run build                     # writes chatbot/static (committed, see below)
   and time with who did what, watches, and a live server-sent events stream
   (`/api/watch/stream`). On the page, `lib/watch/` is the incident inbox (Alt 4), its Layers
   row under Alerts, the toasts (shadcn Sonner, Alt T) and the clock's incident marks.
+- `chatbot/voice/` is talking with the twin: a provider seam (ElevenLabs, and a fake that every
+  test and browser check uses), `/api/voice*`, the spend caps and the per-exchange cost ledger,
+  and the admin's settings. The page side is `lib/voice/` (the conversation as a pure state
+  machine in `machine.ts`, the listener seam: realtime, clips, scripted) and `components/voice/`.
+  A spoken turn carries a `spoken:` line in `<context>`; the prompt's last section is how to
+  speak ([docs/voice-conversation.md](docs/voice-conversation.md)).
+- `collector/weather.py` keeps the weather over the centre hour by hour in the memory's
+  `weather_hours` (the `weather` job, and a backfill from the admin page or `collector
+  weather-backfill`: Open-Meteo's forecast archive from April 2021, ERA5 back to 1940);
+  `chatbot/weather_memory.py` reads it for the clock, which reaches back as far as it holds the
+  weather (`moments.reach`) ([docs/weather-history.md](docs/weather-history.md)).
 - `chatbot/hazards/` reads earthquakes (EMSC with the Geological Survey Department, and felt
   reports), Meteoalarm's weather warnings and EFFIS's fire danger into the memory's `hazards`
   table; `chatbot/watch/hazards.py` raises them as incidents through `detectors.register` and
@@ -204,3 +215,22 @@ A new worktree has no `.env` and no caches. If they are missing, copy `.env` and
 `data/chatbot_cache/` from the main checkout (`.worktreeinclude` lists them), then `npm ci` in
 `chatbot/web`. Questions to the chatbot spend the owner's Claude API credit: check features
 with a handful of questions, not dozens.
+
+## Live phone previews (WSL2 runner + Cloudflare Quick Tunnel)
+
+When finishing user-facing or full-stack work, proactively run tests and spin up an isolated live HTTPS phone preview URL (`trycloudflare.com`) without waiting for the owner to ask or look up commands.
+
+1. **GitHub Actions on the self-hosted WSL2 runner (`StudioPCCyens`, for pushed branches/PRs):**
+   - Workflow: [`.github/workflows/preview.yml`](.github/workflows/preview.yml) runs Python + web tests on `ubuntu-latest`, deploys on `[self-hosted, linux, x64]`, and outputs/comments a live `https://<random>.trycloudflare.com` URL.
+   - Trigger from CLI: `gh workflow run preview.yml -f action=start -f ref=<branch>` (or comment `/preview` on a same-repo PR; `/preview stop` or closing the PR tears it down).
+2. **Direct WSL2 native preview (works for uncommitted local changes too):**
+   - Start/update: `wsl -d Ubuntu-26.04 -- ~/nicosia-previews/bin/preview-wsl.sh deploy-dir <slug> /mnt/c/Users/ChrysostomosChadjimi/projects/smart-nicosia-api-exploration`
+   - List active previews: `wsl -d Ubuntu-26.04 -- ~/nicosia-previews/bin/preview-wsl.sh list`
+   - Stop & clean up: `wsl -d Ubuntu-26.04 -- ~/nicosia-previews/bin/preview-wsl.sh stop <slug>`
+   - *(Docker Compose alternative: `.\deploy\preview.ps1 up <slug>` / `down <slug>` via `compose.preview.yaml`.)*
+
+**Operational rules:**
+- Each WSL preview runs isolated on ports `8100..8299` via `systemd --user` with `CHATBOT_COLLECT=0`, `CHATBOT_TRUST_PROXY=1`, an isolated DuckDB, and `/login` auth via `/home/tom/nicosia-previews/preview.env`.
+- Verify `/healthz` returns `{"ok":true}` (and `/` requires `/login` or renders cleanly) before sharing the URL.
+- Never commit auto-appended runtime rows in `data/camera_locations.csv`.
+- **Production auto-deploy (`main`):** Pushing to `main` (skipping `*.md`/`docs/**` docs-only commits) automatically runs tests + local Docker BuildKit build in parallel on `StudioPCCyens` via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and [`deploy/deploy-wsl-prod.sh`](deploy/deploy-wsl-prod.sh), atomically swaps `nicosia-chatbot-1` (`nicosia-chatbot:sha-<12>`) in `/home/tom/projects/smart-nicosia-api-exploration` (`compose.tunnel.yaml`, keeping `nicosia-cloudflared-1` running), verifies `/healthz`, and auto-rolls back on failure. Roll back manually with `gh workflow run deploy.yml -f image_tag=sha-<12>` (or pass `-f push_ghcr=true` to also push multi-arch images to GHCR).

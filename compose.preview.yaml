@@ -1,0 +1,52 @@
+# Isolated dev / feature preview stack (never touches prod's DuckDB or collector quota).
+# Usage via helper:
+#   bash deploy/preview.sh up feat          # or: .\deploy\preview.ps1 up feat
+#   bash deploy/preview.sh up dev --no-tunnel
+#   bash deploy/preview.sh down feat
+
+services:
+  chatbot:
+    image: smart-nicosia-chatbot:preview-${PREVIEW_SLOT:-feat}
+    build:
+      context: ${PREVIEW_CONTEXT:-.}
+      dockerfile: deploy/chatbot.Dockerfile
+      args:
+        CHATBOT_COMMIT: ${CHATBOT_COMMIT:-}
+    env_file:
+      - ${PREVIEW_ENV_FILE:-.env}
+    environment:
+      CHATBOT_TRUST_PROXY: "1"
+      CHATBOT_COLLECT: "0"
+      CHATBOT_RECORD: "0"
+    ports:
+      - "127.0.0.1:${PREVIEW_PORT:-8120}:8000"
+    volumes:
+      - preview_cache:/app/data/chatbot_cache
+      - preview_memory:/app/data/memory
+    stop_grace_period: 20s
+    mem_limit: ${PREVIEW_MEM_LIMIT:-4g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--url", "http://chatbot:8000"]
+    depends_on:
+      chatbot:
+        condition: service_healthy
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    restart: unless-stopped
+
+volumes:
+  preview_cache:
+  preview_memory:

@@ -1,5 +1,35 @@
 # Smart Nicosia API Exploration
 
+## Quick Start: Run in WSL2 (Windows)
+
+1. **Prerequisites (one-time):**
+   - Clone this repo on the **native WSL2 Linux filesystem** (e.g. `~/projects/smart-nicosia-api-exploration` or `~/smart-nicosia`, **not** under `/mnt/c/...`).
+   - Enable systemd in `/etc/wsl.conf` (`[boot]\nsystemd=true`).
+   - In **Docker Desktop for Windows**: enable **Use the WSL 2 based engine**, **Start Docker Desktop when you sign in to your computer**, and **Settings -> Resources -> WSL Integration** for your Ubuntu distro (e.g. `Ubuntu-26.04`).
+
+2. **Configure `.env` (`chmod 600 .env`, never commit):**
+   Copy [`.env.tunnel.example`](.env.tunnel.example) to `.env` and fill in `ANTHROPIC_API_KEY`, `CLOUDFLARE_TUNNEL_TOKEN`, optional `GOOGLE_MAPS_API_KEY` and `ELEVENLABS_API_KEY` (for voice/microphone), `CHATBOT_USERS`, `CHATBOT_SESSION_SECRET`, `CHATBOT_ADMIN_PASSWORD`, plus `COMPOSE_FILE=compose.tunnel.yaml`, `CHATBOT_COLLECT=1`, `CHATBOT_TRUST_PROXY=1`, and `CHATBOT_LOCAL_PORT=8000`.
+   > **Important:** Single-quote `CHATBOT_USERS='user:scrypt$16384$8$1$...'` so neither Docker Compose nor `deploy/backup.sh` expands `$` signs.
+
+3. **Run & manage in Ubuntu WSL2:**
+   ```bash
+   cd ~/projects/smart-nicosia-api-exploration   # or your WSL2 clone path
+   bash deploy/setup-wsl.sh                     # build, start, and wait for /healthz
+   docker compose ps                            # verify chatbot (healthy) + cloudflared (Up)
+   docker compose logs -f chatbot cloudflared   # stream container logs
+   docker compose down                          # stop stack
+   docker compose up -d                         # start stack again
+   curl -fsS http://127.0.0.1:8000/healthz      # local health check -> {"ok":true}
+   bash deploy/backup.sh                        # hot-snapshot DuckDB memory
+   ```
+
+4. **Keep running across Windows sleep & reboots (PowerShell as Administrator):**
+   ```powershell
+   powercfg.exe /change standby-timeout-ac 0
+   schtasks.exe /Create /TN "Start WSL2 for Nicosia Twin" /TR "wsl.exe -d Ubuntu-26.04 --exec /bin/true" /SC ONSTART /RL HIGHEST /F
+   ```
+   See [deploy/wsl-cloudflare.md](deploy/wsl-cloudflare.md) for the full setup and verification guide.
+
 This repo contains a small Python helper (`smart_nicosia_api.py`) for querying the
 Nokia Smart Nicosia API and saving example payloads for offline analysis. It also has a
 data collector (below) and a digital-twin chatbot.
@@ -34,6 +64,13 @@ Mobility and Environment, also on Alt and a number and in Ctrl K), what the answ
 everything with Ctrl K; press ? for the keyboard shortcuts.
 
 It also has:
+
+- **Talking.** Tap the microphone beside the question field and talk: the twin answers aloud in
+  a natural voice (English, Greek and more) while the map and charts show the answer, then
+  listens again. Talk over it to interrupt, hold Space to push to talk, Esc to stop the voice.
+  ElevenLabs hears and speaks; Claude still answers, with its tools. Settings, Voice for the
+  voice, speed and language; `/admin`, Talking for how it listens and what it may spend. See
+  [docs/voice-conversation.md](docs/voice-conversation.md).
 
 - **The inspector.** Click anything on the map (a lamp, even one glowing at night, a parking
   bay, a bin, an air station, a camera, a register building, any building of the 3D city, a
@@ -81,6 +118,10 @@ It also has:
   comes from the store in about a second, as a line against the typical day, an hour by
   weekday grid, a calendar or a ranking linked to the map. See
   [docs/twin-memory.md](docs/twin-memory.md).
+- **The weather's history.** The twin keeps the weather over the centre hour by hour, and the
+  admin page backfills past years from Open-Meteo (its forecast archive from April 2021, the ERA5
+  reanalysis back to 1940). The city clock replays the weather of any hour it holds, years back
+  too: "Go to a day" on the clock jumps there. See [docs/weather-history.md](docs/weather-history.md).
 - **The street in question.** Ask about one street's traffic (Ledras, Kyriakou Matsi) and the
   street itself is drawn on the map as a line of light, brighter and wider in its busier hours.
 - **Linked charts.** Hovering a bar or point in a chart highlights that device on the map, and
@@ -132,6 +173,21 @@ are in `.env.example`: `CHATBOT_MODEL`, `CHATBOT_EFFORT` (default `medium`),
 `CHATBOT_WEB_SEARCH`, and for the twin's memory `CHATBOT_RECORD` (default on),
 `CHATBOT_COLLECT` (run the full collector in the chatbot, default off) and `COLLECTOR_DB`.
 
+The collectors have an admin page at `/admin`: what each job records and from where, how it is
+collected (from the code itself), and its controls. Changing anything there needs
+`CHATBOT_ADMIN_PASSWORD`; without it the page is read only.
+
+Open **Collection history** at `/admin?view=history` to browse past polling jobs and backfills
+that write to the database. Filter by collector or outcome, then open a run to see its API
+endpoints, request timing, retry outcomes, entries returned and rows added by table. Entries
+include repeated results from the API. Rows added count new records in the job's primary tables
+after deduplication. Older runs show the summaries already stored in the database.
+
+Open **Request details** on a call to see the source website, the public request URL and a
+copyable cURL command. Calls logged before URL capture use the saved arguments and the current
+feed settings. **Replay request** sends a single fresh GET to the public feed after you unlock
+the admin page. The response preview is for inspection, separate from collection and storage.
+
 To host it (Docker and Caddy on a free Oracle Cloud VM, with HTTPS and a shared password set by
 `CHATBOT_PASSWORD`), see [deploy/README.md](deploy/README.md).
 
@@ -144,6 +200,10 @@ To record the three minute showcase video of a running copy (captioned, on live 
   in parallel and loops until Claude answers. History is append-only. The system prompt and
   tool list are fixed, so prompt caching works. Refused requests retry on a fallback model
   (`fallbacks: "default"`).
+- [chatbot/voice/](chatbot/voice/) is talking: a provider seam with an ElevenLabs adapter and a
+  fake, the routes the page hears and speaks through, what it may spend (per request, person and
+  day) and the admin's settings. The page side is `chatbot/web/src/lib/voice/` (the conversation
+  as a tested state machine, the listeners, sentence cutting and gapless playback).
 - [chatbot/tools/](chatbot/tools/) defines 25 tools plus Claude's web search, one module per
   domain, in the order [registry.py](chatbot/tools/registry.py) sets. Every input is validated
   against its JSON schema.
@@ -578,6 +638,7 @@ uv run collector run --once      # one pass over the jobs that are due, then exi
 uv run collector status          # last runs, row counts, freshness, device health, errors
 uv run collector budget          # requests per day at the configured cadences
 uv run collector backfill        # gentle one-off history fetch (default: last 30 days)
+uv run collector weather-backfill --from 2021-04-01   # past weather from Open-Meteo, a month at a time
 uv run pytest
 ```
 
@@ -596,6 +657,7 @@ Data goes to `data/smart_nicosia.duckdb` and the log to `data/collector.log`. Co
 | `traffic_counts` | Daily counts per camera, counting line and object type; hourly city-wide counts |
 | `speeds` | City-wide average speed, 5-minute buckets |
 | `travel_times` | Cyprus NAP Bluetooth travel time and speed per road segment, every 5 minutes |
+| `weather_hours` | The modelled weather over the centre, hour by hour (Open-Meteo, ERA5 before April 2021), with Saharan dust |
 | `traffic_cameras` | 68 analytics feeds: 29 linked to Camera devices by exact name, the rest from `data/camera_locations.csv` |
 | `job_runs`, `api_errors` | What ran, how many requests, what failed |
 

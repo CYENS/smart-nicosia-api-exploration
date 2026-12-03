@@ -112,10 +112,11 @@ export function ClockTrack({ className }: { className?: string }) {
   const s = useClock()
   const [box, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
-  const ms = spanMs(s.span)
-  const end = s.windowEnd
-  const start = end - ms
-  const floor = earliest(s)
+  const range = s.range?.geometry ? s.range : null
+  const end = range?.end ?? s.windowEnd
+  const start = range?.start ?? end - spanMs(s.span)
+  const ms = end - start
+  const floor = range ? start : earliest(s)
   const x = (t: number) => ((t - start) / ms) * width
   const at = s.at ?? s.now
   const other = compareAt(s)
@@ -127,18 +128,24 @@ export function ClockTrack({ className }: { className?: string }) {
   const markSets = useTrackMarks((m) => m.sets)
   const flags = useMemo(() => allTrackMarks(markSets).filter((m) => m.t >= start && m.t <= end), [markSets, start, end])
 
-  // The slider's value: quarter hours from the start of the window.
-  const steps = Math.round(ms / STEP_MS)
-  const value = Math.max(0, Math.min(steps, Math.round((at - start) / STEP_MS)))
-  const toTime = (v: number) => start + v * STEP_MS
+  // Timed geometry uses its own step, with an exact final instant even for a partial step.
+  const step = range?.step ?? STEP_MS
+  const steps = range ? Math.ceil(ms / step) : Math.round(ms / step)
+  const value = at >= end ? steps : Math.max(0, Math.min(steps, Math.round((at - start) / step)))
+  const toTime = (v: number) => range ? Math.min(end, start + v * step) : start + v * step
 
   const onKey = (e: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void }) => {
     const k = e.key
     let handled = true
-    if (k === "ArrowLeft" || k === "ArrowDown") stepBy(-(e.shiftKey ? HOUR : STEP_MS))
-    else if (k === "ArrowRight" || k === "ArrowUp") stepBy(e.shiftKey ? HOUR : STEP_MS)
-    else if (k === "PageDown") stepBy(-DAY)
-    else if (k === "PageUp") stepBy(DAY)
+    if (range && k === "Home") setAt(start)
+    else if (range && k === "End") setAt(end)
+    else if (["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(k)) {
+      const dir = k === "ArrowLeft" || k === "ArrowDown" ? -1 : 1
+      if (range) setAt(toTime(Math.max(0, Math.min(steps, value + dir * (e.shiftKey ? 10 : 1)))))
+      else stepBy(dir * (e.shiftKey ? HOUR : step))
+    }
+    else if (k === "PageDown") stepBy(range ? -ms / 4 : -DAY)
+    else if (k === "PageUp") stepBy(range ? ms / 4 : DAY)
     else if (k === "Home" || k === "End" || k.toLowerCase() === "l") goLive()
     else if (k === " " || k.toLowerCase() === "k") togglePlay()
     else if (k === "[" || k === "]") jumpToMark(k === "]" ? 1 : -1)
@@ -258,7 +265,10 @@ export function ClockTrack({ className }: { className?: string }) {
           if (left < 14 || left > width - 30) return null
           return <span key={m.t} className={cn("absolute -translate-x-1/2", m.major && "text-foreground/80")} style={{ left }}>{m.label}</span>
         })}
-        <span className={cn("absolute right-0", end >= s.now - 60e3 ? "text-sodium" : "")}>{end >= s.now - 60e3 ? "now" : fmtTime(end)}</span>
+        {range && <span className="absolute left-0">{fmtTime(start)}</span>}
+        <span className={cn("absolute right-0", !range && end >= s.now - 60e3 ? "text-sodium" : "")}>
+          {!range && end >= s.now - 60e3 ? "now" : fmtTime(end)}
+        </span>
       </div>
     </div>
   )

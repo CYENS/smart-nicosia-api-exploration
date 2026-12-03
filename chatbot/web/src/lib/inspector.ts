@@ -8,7 +8,7 @@ import {
   EntityError, cachedEntity, fetchBand, fetchEntity, fetchSeries, kindOfId, placeholderEntity, type Band, type Entity,
   type EntityRef, type LocalThing, type Series,
 } from "@/lib/entities"
-import { flyToThing, onInspect, setSelection } from "@/lib/map/engine"
+import { flyToThing, onInspect, setSelection, useMapUi } from "@/lib/map/engine"
 import { routeFor } from "@/lib/registries/inspect-routes"
 import type { InspectTarget } from "@/lib/registries/map-clicks"
 
@@ -103,10 +103,16 @@ export function inspect(target: InspectTarget, opts: InspectOptions = {}) {
   }
   ctrl?.abort()
   const mine = (ctrl = new AbortController())
+  const flyToSelection = (center?: [number, number] | null, kind?: string) => {
+    if (!opts.fly || !center) return
+    // Let the inspector's layout commit so the flight can frame the visible map.
+    requestAnimationFrame(() => { if (!mine.signal.aborted) flyToThing(center, kind) })
+  }
   rememberOpener(opts.opener)
   if (opts.focus) set({ focusAt: Date.now() })
   if ("local" in target) {
-    showLocal(target.local, opts)
+    showLocal(target.local)
+    flyToSelection(target.local.center)
     return
   }
   const { id, at, fallback, note } = target
@@ -119,7 +125,7 @@ export function inspect(target: InspectTarget, opts: InspectOptions = {}) {
   })
   if (cached) selectEntity(cached)
   else if (at) setSelection({ center: at })
-  if (opts.fly && (cached?.center ?? at)) flyToThing((cached?.center ?? at)!, cached?.kind ?? kindOfId(id))
+  flyToSelection(cached?.center ?? at, cached?.kind ?? kindOfId(id))
   fetchEntity(id, at, mine.signal, moment)
     .then((entity) => {
       if (mine.signal.aborted) return
@@ -128,12 +134,12 @@ export function inspect(target: InspectTarget, opts: InspectOptions = {}) {
       remember(entity)
       // The clock moved while it loaded: read it again at the clock's moment.
       if (clockMoment() !== moment) followClock()
-      if (opts.fly && !cached && !at && entity.center) flyToThing(entity.center, entity.kind)
+      if (!cached && !at) flyToSelection(entity.center, entity.kind)
       if (entity.has_series) loadSeries(entity, at, mine)
     })
     .catch((e: Error) => {
       if (mine.signal.aborted || e.name === "AbortError") return
-      if (e instanceof EntityError && e.status === 404 && fallback) { showLocal(fallback, {}); return }
+      if (e instanceof EntityError && e.status === 404 && fallback) { showLocal(fallback); return }
       const pending = useInspector.getState().entity?.pending // a placeholder isn't a record to keep showing
       set({ status: e instanceof EntityError && e.status === 404 ? "missing" : "error", error: e.message, ...(pending ? { entity: null } : {}) })
     })
@@ -190,11 +196,15 @@ function followClock() {
   }, 300)
 }
 useClock.subscribe((s, prev) => { if (s.at !== prev.at) followClock() })
+useMapUi.subscribe((s, prev) => {
+  if (s.layers === prev.layers) return
+  const ref = useInspector.getState().local?.layerRef
+  if (ref && !s.layers.some((layer) => layer.ref === ref)) closeInspector({ returnFocus: false })
+})
 
-function showLocal(thing: LocalThing, opts: InspectOptions) {
+function showLocal(thing: LocalThing) {
   set({ open: true, target: null, local: thing, note: null, entity: null, status: "ready", error: null, series: null, seriesStatus: "idle" })
   setSelection({ center: thing.center, geometry: thing.geometry })
-  if (opts.fly) flyToThing(thing.center)
 }
 
 export function inspectId(id: string, opts: InspectOptions & { at?: [number, number] } = {}) {
@@ -222,9 +232,11 @@ export function closeInspector(opts: { returnFocus?: boolean } = {}) {
 
 // What the assistant hears about the open thing with each message.
 export function inspectingRef(): EntityRef | null {
-  const { open, entity } = useInspector.getState()
-  return open && entity ? { id: entity.id, kind: entity.kind, name: entity.name } : null
+  const { open, entity, target } = useInspector.getState()
+  if (!open) return null
+  if (entity) return { id: entity.id, kind: entity.kind, name: entity.name }
+  return target ? { id: target.id, kind: kindOfId(target.id) } : null
 }
 
 // A click on the map opens what is under it.
-onInspect((t) => inspect(t))
+onInspect((t, keyboard) => inspect(t, { focus: keyboard }))

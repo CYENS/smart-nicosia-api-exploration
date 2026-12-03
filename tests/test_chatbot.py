@@ -3,6 +3,7 @@ against a scripted fake of the Claude streaming API (no network, no API key)."""
 
 import asyncio
 import itertools
+import json
 import random
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -192,13 +193,32 @@ def test_traffic_sends_camera_ids_without_spaces(city, api, monkeypatch):
             {"name": "Ledras St. (from Lykourgou)", "analytics_id": 111},
             {"name": "Makarios Avenue cam03", "analytics_id": 90}]
     monkeypatch.setattr(city, "traffic_cameras", lambda: cams)
-    api.on("getTrafficReports", {"data": {"group_by": []}})
+    api.on("getTrafficReports", {"data": {"group_by": {}}})
 
-    res = context.traffic(city, "yesterday", "hour_of_day", "Ledras")
+    res = context.traffic(city, "yesterday", "day", "Ledras")
     assert res["cameras"] == ["Ledras Square", "Ledras St. (from Lykourgou)"]
-    context.traffic(city, "yesterday", "day", None)
-    sent = [p["va_ids"] for e, p in api.calls if e == "getTrafficReports"]
-    assert sent == ["[102,111]", "[]"]
+    context.traffic(city, "yesterday", "camera", None)
+    sent = [(p["group_by"], p["va_ids"]) for e, p in api.calls if e == "getTrafficReports"]
+    assert sent == [("stream", "[102,111]"), ("stream", "[]")]
+
+
+def one_line(name: str, types=(0, 1, 2, 3, 4, 5)) -> str:
+    """A camera's lines as the analytics list gives them: here a single line."""
+    return json.dumps([{"id": 0, "name": name, "direction": 0, "count_type": 1,
+                        "types": list(types)}])
+
+
+def per_line_hours(counts: dict) -> callable:
+    """A getTrafficReports handler for per-line hours: {"13:00": {va: {line: {type: n}}}}
+    answers the group_by=stream request whose window starts at that local hour."""
+    def answer(p):
+        start = datetime.fromtimestamp(int(p["start_date"]) / 1000, tz=context.TZ)
+        cams = counts.get(start.strftime("%H:%M"), {})
+        return {"data": {"group_by": {start.strftime("%d-%m-%Y"): {
+            str(va): {line: {str(t): {"1": n, "2": 0, "total": n} for t, n in types.items()}
+                      for line, types in lines.items()}
+            for va, lines in cams.items()}} if cams else {}}}
+    return answer
 
 
 def hourly(counts: dict) -> dict:
@@ -218,16 +238,21 @@ class StreetRouter:
 
 
 def test_get_traffic_by_hour_replays_the_cameras_and_draws_their_street(city, api, monkeypatch):
-    cams = [{"name": "Ledras Square", "analytics_id": 102, "lat": 35.1703, "lon": 33.36105},
-            {"name": "Ledras End Vehicles", "analytics_id": 98, "lat": 35.1742, "lon": 33.36142},
-            {"name": "Ledras (not placed)", "analytics_id": 97, "lat": None, "lon": None},
-            {"name": "Makariou cam03", "analytics_id": 49, "lat": 35.1686, "lon": 33.3592}]
+    cams = [{"name": "Ledras Square", "analytics_id": 102, "lat": 35.1703, "lon": 33.36105,
+             "lines": one_line("Ledras Square")},
+            {"name": "Ledras End Vehicles", "analytics_id": 98, "lat": 35.1742, "lon": 33.36142,
+             "lines": one_line("Ledras End (Hellenic Bank)", (1, 2, 3, 5))},
+            {"name": "Ledras (not placed)", "analytics_id": 97, "lat": None, "lon": None,
+             "lines": one_line("Ledras (Odofragma)", (0, 1))},
+            {"name": "Makariou cam03", "analytics_id": 49, "lat": 35.1686, "lon": 33.3592,
+             "lines": one_line("MK istorm P", (0,))}]
     monkeypatch.setattr(city, "traffic_cameras", lambda: cams)
-    per_camera = {"[102]": {"12:00": {0: 800}, "13:00": {0: 1000, 2: 5}},  # 0 people, 2 cars
-                  "[98]": {"13:00": {2: 40}},
-                  "[97]": {"12:00": {0: 30}}}
-    together = {"12:00": {0: 830}, "13:00": {0: 1000, 2: 45}}
-    api.on("getTrafficReports", lambda p: hourly(per_camera.get(p["va_ids"], together)))
+    # Per line and hour; 0 people, 2 cars. The city's answer is every camera's lines at once.
+    api.on("getTrafficReports", per_line_hours({
+        "12:00": {102: {"Ledras Square": {0: 800}}, 97: {"Ledras (Odofragma)": {0: 30}}},
+        "13:00": {102: {"Ledras Square": {0: 1000, 2: 5}},
+                  98: {"Ledras End (Hellenic Bank)": {2: 40}}},
+    }))
     day = context._period_bounds("yesterday", city.now())[2][0].isoformat()
     line = [[33.36105, 35.1703], [33.36142, 35.1742]]
     events = []
@@ -672,7 +697,7 @@ def test_system_prompt_has_no_per_turn_values():
     assert "{" not in agent_mod.SYSTEM_PROMPT and "2026" not in agent_mod.SYSTEM_PROMPT
 
 
-# -- shared password ----------------------------------------------------------------------------
+# -- auth gate ----------------------------------------------------------------------------------
 
 
 def _basic(user: str, password: str) -> str:
@@ -680,16 +705,17 @@ def _basic(user: str, password: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
-def test_password_ok_takes_any_username():
-    from chatbot.server import password_ok
-    assert password_ok(_basic("", "s3cret"), "s3cret")
-    assert password_ok(_basic("anyone", "s3cret"), "s3cret")
-    assert password_ok(_basic("x", "pa:ss"), "pa:ss")  # only the first colon splits
+def test_basic_user_takes_any_username_in_legacy_password_mode():
+    from chatbot.auth import basic_user
+    users = {"*": "s3cret"}
+    assert basic_user(_basic("", "s3cret"), users) == "guest"
+    assert basic_user(_basic("anyone", "s3cret"), users) == "anyone"
+    assert basic_user(_basic("x", "pa:ss"), {"*": "pa:ss"}) == "x"  # only the first colon splits
     for bad in (None, "", _basic("x", "wrong"), "Bearer s3cret", "Basic %%%", "Basic czNjcmV0"):
-        assert not password_ok(bad, "s3cret")
+        assert basic_user(bad, users) is None
 
 
-def _call(app, headers=()):
+def _call(app, path="/", headers=()):
     sent = []
 
     async def receive():
@@ -698,28 +724,35 @@ def _call(app, headers=()):
     async def send(message):
         sent.append(message)
 
-    scope = {"type": "http", "method": "GET", "path": "/", "headers": list(headers)}
+    scope = {"type": "http", "method": "GET", "path": path, "query_string": b"", "headers": list(headers)}
     asyncio.run(app(scope, receive, send))
     return sent
 
 
-def test_shared_password_guards_the_site_only_when_set(monkeypatch):
-    from chatbot.server import SharedPassword
+def test_auth_middleware_guards_the_site_only_when_set(monkeypatch):
+    from chatbot.auth import AuthMiddleware, hash_password
 
     async def inner(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
-    guarded = SharedPassword(inner)
-    monkeypatch.delenv("CHATBOT_PASSWORD", raising=False)
+    guarded = AuthMiddleware(inner)
+    for var in ("CHATBOT_USERS", "CHATBOT_USERNAME", "CHATBOT_PASSWORD"):
+        monkeypatch.delenv(var, raising=False)
     assert _call(guarded)[0]["status"] == 200
 
     monkeypatch.setenv("CHATBOT_PASSWORD", "s3cret")
-    denied = _call(guarded)[0]
-    assert denied["status"] == 401
-    assert any(k == b"www-authenticate" and v.startswith(b"Basic") for k, v in denied["headers"])
-    assert _call(guarded, [(b"authorization", _basic("x", "nope").encode())])[0]["status"] == 401
-    assert _call(guarded, [(b"authorization", _basic("x", "s3cret").encode())])[0]["status"] == 200
+    redirected = _call(guarded, path="/")[0]
+    assert redirected["status"] == 302
+    assert any(k == b"location" and v == b"/login?next=/" for k, v in redirected["headers"])
+    assert _call(guarded, path="/api/health")[0]["status"] == 401
+    assert _call(guarded, path="/", headers=[(b"authorization", _basic("x", "nope").encode())])[0]["status"] == 302
+    assert _call(guarded, path="/", headers=[(b"authorization", _basic("x", "s3cret").encode())])[0]["status"] == 200
+
+    monkeypatch.delenv("CHATBOT_PASSWORD", raising=False)
+    monkeypatch.setenv("CHATBOT_USERS", f"alice:{hash_password('topsecret')}")
+    assert _call(guarded, path="/api/health", headers=[(b"authorization", _basic("bob", "topsecret").encode())])[0]["status"] == 401
+    assert _call(guarded, path="/api/health", headers=[(b"authorization", _basic("alice", "topsecret").encode())])[0]["status"] == 200
 
 
 # -- the strip's cache --------------------------------------------------------------------------
@@ -753,3 +786,27 @@ def test_a_failed_read_is_tried_again_after_a_minute_not_its_whole_ttl(monkeypat
     assert overview.cached("short", 10, lambda: None) is None
     now[0] += 11
     assert overview.cached("short", 10, lambda: "back") == "back"
+
+
+def test_cameras_matching_supports_multiple_terms():
+    from types import SimpleNamespace
+    from chatbot import context
+    from chatbot.tools.city import camera_street
+
+    cams = [
+        {"name": "Ledras End", "stream_name": "Ledras End"},
+        {"name": "Makariou Avenue cam08", "stream_name": "Makariou Avenue cam08"},
+        {"name": "CYENS Centre", "stream_name": "CYENS Centre"},
+    ]
+    fake_city = SimpleNamespace(traffic_cameras=lambda: cams)
+    assert [c["name"] for c in context.cameras_matching(fake_city, "Ledras, CYENS")] == [
+        "Ledras End", "CYENS Centre",
+    ]
+    assert [c["name"] for c in context.cameras_matching(fake_city, "cyens | makariou")] == [
+        "Makariou Avenue cam08", "CYENS Centre",
+    ]
+    fake_ctx = SimpleNamespace(router=SimpleNamespace(street_through=lambda pts: [[33.36, 35.17]]))
+    assert camera_street(fake_ctx, "Ledras, CYENS", [(35.17, 33.36)]) is None
+    assert camera_street(fake_ctx, "Ledras", [(35.17, 33.36)]) == {
+        "name": "Ledras", "coordinates": [[33.36, 35.17]],
+    }

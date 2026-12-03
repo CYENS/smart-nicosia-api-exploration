@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import duckdb
 
-from collector import db, interpret, parse
+from collector import db, interpret, parse, weather
 from collector.config import Config
 from collector.http import ApiError, Client
 
@@ -30,6 +30,17 @@ KNOWN_COUNTS = {
     "InfoPoints": 15,
     "smartsense": 7,
     "ParkingLot": 5,
+}
+
+# What each device type is, in the words the admin page uses.
+DEVICE_WORDS = {
+    "Parking": "parking bay",
+    "Lighting": "street light",
+    "Wastebin": "bin",
+    "Camera": "camera",
+    "InfoPoints": "info screen",
+    "smartsense": "air station",
+    "ParkingLot": "car park",
 }
 
 
@@ -99,8 +110,16 @@ def fetch_each(
 
 
 class Job:
+    """A polling job. What it declares here is shown on the admin page ("How it's collected")
+    and checked by tests/test_collectors.py against what the job really does, so the page can't
+    drift from the code: `calls` are the API endpoints `fetch` requests, `writes` the tables
+    `store` fills, and `settings` the Config fields that shape it beyond its cadence."""
+
     name: str = ""
     nokia: bool = True  # counts against the Smart Nicosia request budget
+    calls: tuple[str, ...] = ()
+    writes: tuple[str, ...] = ()
+    settings: tuple[str, ...] = ()
 
     def prepare(self, con: duckdb.DuckDBPyConnection, ctx: Context) -> Any:
         return None
@@ -118,12 +137,26 @@ class Job:
     def requests_per_run(self, counts: dict[str, int], cfg: Config) -> float:
         return 1.0
 
+    def cost_note(self, counts: dict[str, int], cfg: Config) -> str:
+        """Why a run costs `requests_per_run`, in a sentence (override it beside that method)."""
+        return "One request a run."
+
+    def call_url(self, endpoint: str, cfg: Config) -> str:
+        """The address an endpoint in `calls` is fetched from, for "How it's collected"."""
+        return f"{cfg.base_url}/{endpoint}" if self.nokia else cfg.nap_url
+
 
 # -- inventory ---------------------------------------------------------------------------------
 
 
 class DevicesJob(Job):
+    """The inventory: every device registered to the tenant, with its type and position, in one
+    getTenantDevices request. Devices missing from it are kept but marked out of inventory."""
+
     name = "devices"
+    calls = ("getTenantDevices",)
+    writes = ("devices",)
+    settings = ("tenant",)
 
     def fetch(self, client, plan, ctx):
         return Fetched(
@@ -149,6 +182,7 @@ class DevicesJob(Job):
                     type = excluded.type, lat = excluded.lat, lon = excluded.lon,
                     label = excluded.label, in_inventory = true,
                     inventory_seen = excluded.inventory_seen""",
+            inserts_into="devices", upsert=True,
         )
         con.execute(
             "UPDATE devices SET in_inventory = coalesce(inventory_seen = make_timestamptz(?), false)",
@@ -162,7 +196,14 @@ class DevicesJob(Job):
 
 
 class AttributesJob(Job):
+    """Each device's attributes (street, postal code, metadata, inactivity timeout and last
+    activity), one getLatestAttribute request per device in the inventory; the device row gets
+    the fields the page and interpret.online_status need."""
+
     name = "attributes"
+    calls = ("getLatestAttribute",)
+    writes = ("attributes", "devices")
+    settings = ("concurrency",)
 
     def prepare(self, con, ctx):
         return [r[0] for r in con.execute(
@@ -195,6 +236,7 @@ class AttributesJob(Job):
             attr_rows,
             """INSERT OR REPLACE INTO attributes
                SELECT device, key, make_timestamptz(ms * 1000), value FROM __SRC__""",
+            inserts_into="attributes", upsert=True,
         )
         now_us = int(ctx.now.timestamp() * 1_000_000)
         db.bulk(
@@ -215,12 +257,22 @@ class AttributesJob(Job):
     def requests_per_run(self, counts, cfg):
         return float(sum(counts.values()))
 
+    def cost_note(self, counts, cfg):
+        return f"One request per device in the inventory: {sum(counts.values()):,}."
+
 
 # -- per-device latest telemetry ---------------------------------------------------------------
 
 
 class LatestJob(Job):
-    """getLatestTelemetry with a keys= filter for every device of one type."""
+    """The latest readings of every device of one type: one getLatestTelemetry request per
+    device, with a keys= filter asking only for the readings interpret.READING_KEYS lists for
+    that type. Readings already stored are skipped, and each run is a snapshot that marks the
+    whole type as covered at that moment."""
+
+    calls = ("getLatestTelemetry",)
+    writes = ("telemetry", "state_changes", "devices")
+    settings = ("concurrency",)
 
     def __init__(self, name: str, device_type: str, keys: tuple[str, ...] | None = None):
         self.name = name
@@ -253,6 +305,10 @@ class LatestJob(Job):
     def requests_per_run(self, counts, cfg):
         return float(counts.get(self.device_type, 0))
 
+    def cost_note(self, counts, cfg):
+        word = DEVICE_WORDS.get(self.device_type, f"{self.device_type} device")
+        return f"One request per {word}: {counts.get(self.device_type, 0):,}."
+
 
 # -- TENANT feeds ------------------------------------------------------------------------------
 
@@ -264,6 +320,10 @@ class StreamJob(Job):
     every parking, lamp and bin change for a few hundred requests a day."""
 
     name = "stream"
+    calls = ("getTelemetryRange",)
+    writes = ("telemetry", "state_changes", "devices")
+    settings = ("tenant", "stream_keys", "range_cap", "stream_max_pages",
+                "stream_max_lookback_hours")
     # Device types whose messages the TENANT series mirrors (status, level, state, connection).
     covered_types = ("Parking", "Lighting", "Wastebin", "InfoPoints", "Camera")
     overlap = timedelta(minutes=10)
@@ -321,11 +381,18 @@ class StreamJob(Job):
     def requests_per_run(self, counts, cfg):
         return 1.3  # one page usually; two when a poll window spans >1,000 records
 
+    def cost_note(self, counts, cfg):
+        return (f"One page of up to {cfg.range_cap:,} records, sometimes two when more arrived "
+                f"since the last run; at most {cfg.stream_max_pages} pages.")
+
 
 class EventsJob(Job):
     """The city's running alarm log: TENANT toastDesc ("YW1337: Fill level above ... 80 %")."""
 
     name = "events"
+    calls = ("getTelemetryRange",)
+    writes = ("events",)
+    settings = ("tenant", "range_cap", "events_max_pages")
     overlap = timedelta(minutes=30)
     first_lookback = timedelta(days=1)
 
@@ -358,11 +425,19 @@ def store_events(con, events: list[tuple[int, str | None, str]]) -> int:
         events,
         """INSERT OR IGNORE INTO events
            SELECT make_timestamptz(ms * 1000), device, message FROM __SRC__""",
+        inserts_into="events",
     )
 
 
 class AlarmsJob(Job):
+    """The tenant's alarms in each watched state (getAlarms), upserted so an alarm keeps the
+    time it was first seen and gains its clear time. The API has no paging: a state with
+    `alarm_limit` alarms or more is reported as capped."""
+
     name = "alarms"
+    calls = ("getAlarms",)
+    writes = ("alarms",)
+    settings = ("tenant", "alarm_states", "alarm_limit")
 
     def fetch(self, client, plan, ctx):
         cfg = ctx.cfg
@@ -398,6 +473,7 @@ class AlarmsJob(Job):
                     status = excluded.status, severity = excluded.severity,
                     end_ts = excluded.end_ts, ack_ts = excluded.ack_ts,
                     clear_ts = excluded.clear_ts, last_seen = excluded.last_seen""",
+            inserts_into="alarms", upsert=True,
         )
         capped = [s for s, p in fetched.data.items() if len(p) >= ctx.cfg.alarm_limit]
         msg = f"{len(alarms)} alarms seen"
@@ -408,16 +484,27 @@ class AlarmsJob(Job):
     def requests_per_run(self, counts, cfg):
         return float(len(cfg.alarm_states))
 
+    def cost_note(self, counts, cfg):
+        return f"One request per alarm state watched: {', '.join(cfg.alarm_states)}."
+
 
 # -- national Bluetooth travel times -----------------------------------------------------------
 
 
 class TravelTimesJob(Job):
+    """The national Bluetooth travel times (DATEX II XML from the Cyprus National Access Point):
+    one request returns every road segment's latest time and speed. The feed keeps no history,
+    so a reading not stored here is gone."""
+
     name = "travel_times"
     nokia = False
+    calls = ("PredefinedLocationDataPublication",)
+    writes = ("travel_times",)
+    settings = ("nap_url",)
 
     def fetch(self, client, plan, ctx):
-        return Fetched(client.get_text(ctx.cfg.nap_url, "PredefinedLocationDataPublication"))
+        return Fetched(client.get_text(ctx.cfg.nap_url, "PredefinedLocationDataPublication",
+                                       count_entries=parse.count_nap_entries))
 
     def store(self, con, fetched, ctx):
         rows = parse.parse_nap(fetched.data)
@@ -439,6 +526,7 @@ def store_travel_times(con, rows: list[parse.TravelTimeRow]) -> int:
                   travel_time_s, speed_kmh,
                   CASE WHEN published IS NULL THEN NULL ELSE make_timestamptz(published) END
            FROM __SRC__""",
+        inserts_into="travel_times",
     )
 
 
@@ -501,6 +589,7 @@ def store_traffic(con, rows: list[parse.TrafficRow], now: datetime) -> int:
             SELECT granularity, make_timestamptz(bucket), analytics_id, line_name, object_type,
                    dir1, dir2, total, make_timestamptz({now_us})
             FROM __SRC__""",
+        inserts_into="traffic_counts", upsert=True,
     )
 
 
@@ -508,6 +597,9 @@ class TrafficDailyJob(Job):
     """Per-camera, per-counting-line daily counts (group_by=stream) for finished local days."""
 
     name = "traffic_daily"
+    calls = ("getTrafficReports",)
+    writes = ("traffic_counts",)
+    settings = ("traffic_initial_days", "traffic_max_days_per_request")
 
     def prepare(self, con, ctx):
         wm = db.get_watermark(con, self.name)  # ordinal of the last stored local day
@@ -543,6 +635,8 @@ class TrafficHourlyJob(Job):
     """City-wide hourly counts for today (and yesterday, until it has been fetched complete)."""
 
     name = "traffic_hourly"
+    calls = ("getTrafficReports",)
+    writes = ("traffic_counts",)
 
     def prepare(self, con, ctx):
         return db.get_watermark(con, self.name)
@@ -573,6 +667,57 @@ class TrafficHourlyJob(Job):
     def requests_per_run(self, counts, cfg):
         return 1 + 1 / 24
 
+    def cost_note(self, counts, cfg):
+        return "One request for today, and once a day a second one to finish yesterday."
+
+
+class TrafficLinesJob(Job):
+    """Every camera's counts per counting line for each finished hour since the last run: one
+    getTrafficReports request per hour (group_by=stream over that hour) covers every line of
+    every camera. Kept so questions over several days can answer hour by hour without adding
+    lines that overlap (chatbot/traffic_lines.py). Catches up on missed hours, at most
+    `traffic_lines_max_hours` a run; the first run starts a day back."""
+
+    name = "traffic_lines"
+    calls = ("getTrafficReports",)
+    writes = ("traffic_counts",)
+    settings = ("traffic_lines_max_hours",)
+
+    def prepare(self, con, ctx):
+        return db.get_watermark(con, self.name)  # ms: the start of the next hour to fetch
+
+    def fetch(self, client, wm, ctx):
+        hour_ms = 3_600_000
+        last_full = ctx.now_ms // hour_ms * hour_ms  # the hour under way starts here
+        first = wm if wm else last_full - 24 * hour_ms
+        first = max(first, last_full - ctx.cfg.traffic_lines_max_hours * hour_ms)
+        done = []
+        for start in range(first, last_full, hour_ms):
+            try:
+                done.append((start, client.get_json(
+                    "getTrafficReports", va_ids="[]", group_by="stream", start_date=start,
+                    end_date=start + hour_ms - 1)))
+            except ApiError as e:
+                return Fetched(done, [e])  # keep the hours done; the rest next time
+        return Fetched(done)
+
+    def store(self, con, fetched, ctx):
+        rows = []
+        for start, payload in fetched.data:
+            hour = datetime.fromtimestamp(start / 1000, tz=ctx.tz)
+            rows.extend(parse.parse_traffic_stream_hour(payload, hour, ctx.tz))
+        written = store_traffic(con, rows, ctx.now)
+        if fetched.data:
+            db.set_watermark(con, self.name, fetched.data[-1][0] + 3_600_000)
+        return Stored(written, f"{len(fetched.data)} hour(s), {written} line rows")
+
+    def requests_per_run(self, counts, cfg):
+        return 1.0
+
+    def cost_note(self, counts, cfg):
+        return ("One request per finished hour, for every line of every camera at once; after "
+                f"a gap it catches up, at most {cfg.traffic_lines_max_hours} hours a run.")
+
 
 def store_speeds(con, rows: list[parse.SpeedRow], granularity: str, line_type: str,
                  now: datetime) -> int:
@@ -586,6 +731,7 @@ def store_speeds(con, rows: list[parse.SpeedRow], granularity: str, line_type: s
                    CASE WHEN sample IS NULL THEN NULL ELSE make_timestamptz(sample) END,
                    label, value, make_timestamptz({now_us})
             FROM __SRC__""",
+        inserts_into="speeds", upsert=True,
     )
 
 
@@ -593,6 +739,9 @@ class SpeedJob(Job):
     """City-wide average speed (generalReports), five-minute buckets."""
 
     name = "speed"
+    calls = ("generalReports",)
+    writes = ("speeds",)
+    settings = ("speed_group_by", "speed_line_type", "speed_max_catchup_days")
 
     def prepare(self, con, ctx):
         return db.get_watermark(con, self.name)
@@ -675,6 +824,9 @@ class CamerasMapJob(Job):
     """Traffic-analytics feeds -> Camera devices (exact name) or hand coordinates (CSV)."""
 
     name = "cameras_map"
+    calls = ("analytics", "object_types")
+    writes = ("traffic_cameras", "object_types")
+    settings = ("camera_csv",)
 
     def prepare(self, con, ctx):
         return {r[0]: (r[1], r[2]) for r in con.execute(
@@ -693,6 +845,7 @@ class CamerasMapJob(Job):
             con, {"id": "INTEGER", "label": "VARCHAR"},
             [(int(k), v) for k, v in (d["object_types"] or {}).items()],
             "INSERT OR REPLACE INTO object_types SELECT id, label FROM __SRC__",
+            inserts_into="object_types", upsert=True,
         )
         feeds = parse.parse_analytics(d["analytics"])
         csv_path = ctx.cfg.camera_csv
@@ -710,6 +863,7 @@ class CamerasMapJob(Job):
             [tuple(r[c] for c in cols) for r in rows],
             f"""INSERT OR REPLACE INTO traffic_cameras
                 SELECT *, make_timestamptz({now_us}) FROM __SRC__""",
+            inserts_into="traffic_cameras", upsert=True,
         )
         matched = sum(r["location_source"] == "device" for r in rows)
         manual = sum(r["location_source"] == "manual" for r in rows)
@@ -719,6 +873,69 @@ class CamerasMapJob(Job):
 
     def requests_per_run(self, counts, cfg):
         return 2.0
+
+    def cost_note(self, counts, cfg):
+        return "Two requests: the camera feeds, and the kinds of things they count."
+
+
+# -- the weather -------------------------------------------------------------------------------
+
+
+class WeatherJob(Job):
+    """The modelled weather of the hours just gone over central Nicosia (collector/weather.py):
+    one request to Open-Meteo's forecast API, whose past hours are each model run's first hours,
+    and one to its air quality API for Saharan dust and its haze. A run reads from the day before
+    the newest hour kept (after a gap, at most `weather_catchup_days` back) up to now, and writes
+    the hours again, so the model's later word on an hour wins. Not the city's API: it costs the
+    request budget nothing."""
+
+    name = "weather"
+    nokia = False
+    calls = ("forecast", "air-quality")
+    writes = ("weather_hours",)
+    settings = ("open_meteo_url", "open_meteo_air_url", "weather_catchup_days")
+
+    def prepare(self, con, ctx):
+        try:
+            newest = con.execute(
+                "SELECT max(ts) FROM weather_hours WHERE source = 'forecast'").fetchone()[0]
+        except duckdb.CatalogException:
+            newest = None
+        return newest
+
+    def fetch(self, client, newest, ctx):
+        cfg = ctx.cfg
+        today = ctx.now.astimezone(ZoneInfo("UTC")).date()
+        floor = today - timedelta(days=max(1, cfg.weather_catchup_days))
+        first = max(floor, newest.astimezone(ZoneInfo("UTC")).date() - timedelta(days=1)
+                    ) if newest else today - timedelta(days=1)
+        out: dict[str, Any] = {"first": first, "last": today}
+        out["weather"] = weather.fetch_weather(client, cfg, "forecast", first, today)
+        try:
+            out["air"] = weather.fetch_air(client, cfg, first, today)
+        except ApiError as e:  # the weather stands without the dust
+            return Fetched(out, [e])
+        return Fetched(out)
+
+    def store(self, con, fetched, ctx):
+        d = fetched.data
+        until = ctx.now_ms
+        rows = weather.parse(d["weather"], weather.HOURLY, until, need="temperature_2m")
+        hours = weather.store_hours(con, rows, "forecast", ctx.now)
+        air = weather.store_air(con, weather.parse(d["air"], weather.AIR_HOURLY, until),
+                                ctx.now) if d.get("air") else 0
+        return Stored(hours + air, f"{d['first']}..{d['last']} (UTC): {hours} hours of weather, "
+                                   f"{air} of dust")
+
+    def requests_per_run(self, counts, cfg):
+        return 2.0
+
+    def cost_note(self, counts, cfg):
+        return ("Two requests to Open-Meteo, never the city's platform: the weather model and the "
+                "air model.")
+
+    def call_url(self, endpoint, cfg):
+        return cfg.open_meteo_air_url if endpoint == "air-quality" else cfg.open_meteo_url
 
 
 # -- registry ----------------------------------------------------------------------------------
@@ -741,7 +958,9 @@ def build_jobs() -> dict[str, Job]:
         LatestJob("cameras", "Camera"),
         TrafficDailyJob(),
         TrafficHourlyJob(),
+        TrafficLinesJob(),
         SpeedJob(),
+        WeatherJob(),
     ]
     return {j.name: j for j in jobs}
 

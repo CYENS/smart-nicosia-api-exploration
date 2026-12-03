@@ -31,6 +31,11 @@ STATE_COLORS: dict[str, str] = {
     "viewpoint": "#22d3ee", "public lookout": "#c084fc", "high ground": "#a3e635",
     # Buildings as the 2019 flight found them against the 2014 survey (find_height_changes).
     "taller": "#34d399", "lower": "#fbbf24", "gone": "#f43f5e",
+    # Tonight in Nicosia (whats_on_tonight).
+    "on duty": "#10b981", "event": "#ec4899", "open now": "#f59e0b",
+    # Accommodation price tiers (search_accommodation).
+    "budget": "#22c55e", "midrange": "#38bdf8", "upscale": "#a855f7",
+    "luxury": "#ffae45", "directory": "#94a3b8",
 }
 
 
@@ -50,7 +55,8 @@ class SessionStore:
                   title: str, legend: dict[str, str] | None = None,
                   value_fields: list[str] | None = None, frames: dict | None = None,
                   count: int | None = None, street: dict | None = None,
-                  sources: list[str] | None = None) -> str:
+                  sources: list[str] | None = None, geometry_details: dict | None = None,
+                  playback: dict | None = None) -> str:
         """`frames` makes a time-lapse layer: per-frame states and values for each feature
         (and, optionally, `totals` per value field for the layer as a whole).
         `count` is what the legend counts, when that isn't one per feature (a building layer
@@ -60,7 +66,7 @@ class SessionStore:
         `sources` names where the data comes from (chatbot/sources.py); by default the sources
         of the tool that made the layer."""
         ref = self._ref("L", hint)
-        self.layers[ref] = {
+        layer = {
             "type": "FeatureCollection",
             "features": features,
             "meta": {"ref": ref, "title": title, "geometry": geometry,
@@ -70,9 +76,15 @@ class SessionStore:
                      "sources": data_sources.known(data_sources.current() if sources is None else sources)},
         }
         if frames:
-            self.layers[ref]["frames"] = frames
+            layer["frames"] = frames
         if street:
-            self.layers[ref]["street"] = street
+            layer["street"] = street
+        if geometry_details is not None:
+            layer["meta"]["geometry_details"] = geometry_details
+            layer["bbox"] = geometry_details["bbox"]
+        if playback is not None:
+            layer["playback"] = playback
+        self.layers[ref] = layer
         return ref
 
     def add_dataset(self, hint: str, rows: list[dict], *, title: str,

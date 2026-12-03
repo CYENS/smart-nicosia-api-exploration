@@ -361,6 +361,8 @@ def test_the_layer_endpoints(streets, monkeypatch):
 def test_sources_name_every_street_inventory(streets):
     from chatbot import sources
     from chatbot.routes.sources import PROBES
+    for key in F.FEEDS:
+        streets.feeds.get(key)
     for sid in set(street_kinds.SOURCE_IDS.values()):
         assert sid in sources.BY_ID and sid in PROBES
         st = PROBES[sid](SimpleNamespace(streets=streets))

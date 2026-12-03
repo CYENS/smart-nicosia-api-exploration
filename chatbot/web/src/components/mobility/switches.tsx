@@ -1,9 +1,9 @@
 /* The Buses and Road speeds switches, with what each is showing right now, in the Mobility
    workspace (the Layers sheet has its own rows for them, components/layers/system-rows.tsx). */
-import { RoadLegend } from "@/components/mobility/parts"
+import { RoadLegend, TrafficCountsLegend } from "@/components/mobility/parts"
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
-import { setBusesOn, setRoadsOn } from "@/lib/mobility/map"
+import { setBusesOn, setRoadsOn, setTrafficCountsOn } from "@/lib/mobility/map"
 import { stalledShort } from "@/lib/mobility/stalled"
 import { useMobility } from "@/lib/mobility/store"
 
@@ -30,9 +30,24 @@ function roadLine(r: ReturnType<typeof useMobility.getState>["roads"]) {
   }
 }
 
+function countsLine(c: ReturnType<typeof useMobility.getState>["counts"]) {
+  if (!c.on) return "Cameras counting vehicles and people across Nicosia"
+  switch (c.status) {
+    case "loading": case "idle": return "Reading the city's traffic cameras"
+    case "unavailable": return c.at ? "The twin's memory has no camera counts for that day" : "Smart Nicosia cameras aren't answering right now."
+    case "no_data": return c.at ? "No camera counts recorded for that day" : "No camera counts reported today yet"
+    default: {
+      const val = c[c.metric].toLocaleString("en-GB")
+      const speed = c.speedKmh !== null ? `, city speed ${Math.round(c.speedKmh)} km/h` : ""
+      return `${val} crossings across ${c.cameras} cameras${speed}`
+    }
+  }
+}
+
 export function MobilitySwitches({ idPrefix = "tg" }: { idPrefix?: string }) {
   const buses = useMobility((s) => s.buses)
   const roads = useMobility((s) => s.roads)
+  const counts = useMobility((s) => s.counts)
   const estimated = roads.freeFlow.some((f) => f !== "measured")
   return (
     <>
@@ -60,6 +75,14 @@ export function MobilitySwitches({ idPrefix = "tg" }: { idPrefix?: string }) {
           </p>
         </div>
       )}
+      <Field orientation="horizontal">
+        <FieldContent>
+          <FieldLabel htmlFor={`${idPrefix}-counts`}>Traffic counts</FieldLabel>
+          <FieldDescription aria-live="polite">{countsLine(counts)}</FieldDescription>
+        </FieldContent>
+        <Switch id={`${idPrefix}-counts`} checked={counts.on} onCheckedChange={(on) => setTrafficCountsOn(on)} />
+      </Field>
+      {counts.on && counts.cameras > 0 && <TrafficCountsLegend />}
     </>
   )
 }

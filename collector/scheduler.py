@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from collector import db, sun
+from collector import controls, db, history, sun
 from collector.config import Config
 from collector.http import ApiError, Client
 from collector.jobs import JOBS, KNOWN_COUNTS, Context, Fetched, Job
@@ -135,40 +135,49 @@ def run_job(cfg: Config, job: Job, client: Client, now: datetime) -> RunSummary:
     status = "error"
     rows = 0
     message = ""
-    try:
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            plan = job.prepare(con, ctx)
-        fetched = job.fetch(client, plan, ctx)
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            stored = job.store(con, fetched, ctx)
-            db.add_coverage(con, job.coverage(fetched, ctx))
-        rows, message = stored.rows, stored.message
-        status = "partial" if fetched.errors else "ok"
-        if fetched.errors:
-            message += f"; {len(fetched.errors)} request(s) failed: {fetched.errors[0]}"
-    except ApiError as e:
-        fetched.errors.append(e)
-        message = str(e)
-    except Exception as e:  # keep the pass going; the error is recorded and shown in status
-        log.exception("job %s failed", job.name)
-        message = f"{type(e).__name__}: {e}"
+    def record(con, additions):
+        history.record_run(
+            con, job=job.name, started=now, finished=db.utcnow(), status=status,
+            requests=client.stats.requests - before, rows=rows,
+            errors=max(len(fetched.errors), int(status == "error")),
+            message=message, calls=calls, additions=additions,
+        )
+        for e in fetched.errors[:50]:
+            db.record_error(con, job.name, e.endpoint, e.params, e.kind, e.message)
+        if status == "error" and not fetched.errors:
+            db.record_error(con, job.name, "", None, "internal", message)
+
+    with client.capture_calls() as calls:
+        try:
+            with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
+                plan = job.prepare(con, ctx)
+            fetched = job.fetch(client, plan, ctx)
+            with (
+                db.session(cfg.db_path, timezone_name=cfg.timezone) as con,
+                db.transaction(con),
+                db.track_additions() as additions,
+            ):
+                stored = job.store(con, fetched, ctx)
+                db.add_coverage(con, job.coverage(fetched, ctx))
+                rows, message = stored.rows, stored.message
+                status = "partial" if fetched.errors else "ok"
+                if fetched.errors:
+                    message += f"; {len(fetched.errors)} request(s) failed: {fetched.errors[0]}"
+                record(con, additions)
+        except ApiError as e:
+            fetched.errors.append(e)
+            status, rows, message = "error", 0, str(e)
+        except Exception as e:  # keep the pass going; the error is recorded and shown in status
+            log.exception("job %s failed", job.name)
+            status, rows, message = "error", 0, f"{type(e).__name__}: {e}"
+        if status == "error":
+            try:
+                with db.session(cfg.db_path, timezone_name=cfg.timezone) as con, db.transaction(con):
+                    record(con, {})
+            except Exception:
+                log.exception("could not record the run of %s", job.name)
     requests = client.stats.requests - before
     seconds = time.monotonic() - started
-    try:
-        with db.session(cfg.db_path, timezone_name=cfg.timezone) as con:
-            con.execute(
-                """INSERT INTO job_runs (job, started_at, finished_at, status, requests,
-                                         rows_written, errors, message)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                [job.name, now, db.utcnow(), status, requests, rows, len(fetched.errors),
-                 message[:2000]],
-            )
-            for e in fetched.errors[:50]:
-                db.record_error(con, job.name, e.endpoint, e.params, e.kind, e.message)
-            if status == "error" and not fetched.errors:
-                db.record_error(con, job.name, "", None, "internal", message)
-    except Exception:
-        log.exception("could not record the run of %s", job.name)
     level = logging.INFO if status == "ok" else logging.WARNING
     log.log(level, "%-14s %-7s %4d req %6d rows %5.1fs  %s", job.name, status, requests, rows,
             seconds, message)
@@ -182,11 +191,24 @@ def run_pass(
     force: bool = False,
     client: Client | None = None,
     now_fn: Callable[[], datetime] = db.utcnow,
+    on_job: Callable[[str | None], None] | None = None,
 ) -> list[RunSummary]:
-    """Run every due job once (or only `only`; `force` ignores cadence and night windows)."""
+    """Run every due job once (or only `only`; `force` ignores cadence and night windows).
+
+    The admin page's controls (collector/controls.py) apply on top of `cfg`: its job switches
+    and cadences, and its pause, which skips a scheduled pass but not one asked for by name. A
+    pause that comes during a scheduled pass stops it before its next job.
+    `on_job` hears each job's name as it starts, and None when the pass ends."""
     unknown = [j for j in only or [] if j not in JOBS]
     if unknown:
         raise ValueError(f"unknown job(s): {', '.join(unknown)}; known: {', '.join(JOBS)}")
+    controls_file = controls.controls_path(cfg)
+    scheduled = only is None and not force
+    page = controls.load(controls_file)
+    if page.collecting is False and scheduled:
+        log.info("collection is paused on the admin page; skipping this pass")
+        return []
+    cfg = controls.apply(cfg, page)
     lock = FileLock(lock_path(cfg, "run"))
     if not lock.acquire():
         log.warning("another `collector run` is still working; skipping this pass")
@@ -202,11 +224,27 @@ def run_pass(
         else:
             names = [n for n in due_jobs(cfg, runs, now) if only is None or n in only]
         summaries = []
-        for name in names:
+        for i, name in enumerate(names):
+            if scheduled and i and controls.load(controls_file).collecting is False:
+                log.info("collection was paused on the admin page; stopping before %s", name)
+                break
+            if on_job:
+                on_job(name)
             summaries.append(run_job(cfg, JOBS[name], client, now_fn()))
         return summaries
     finally:
+        if on_job:
+            on_job(None)
         lock.release()
+
+
+def lock_held_elsewhere(cfg: Config) -> bool:
+    """Whether another collector is in the middle of a pass on this database right now."""
+    lock = FileLock(lock_path(cfg, "run"))
+    if not lock.acquire():
+        return True
+    lock.release()
+    return False
 
 
 def run_forever(cfg: Config, *, tick_s: float = 30.0) -> None:

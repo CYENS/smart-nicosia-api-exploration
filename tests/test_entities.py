@@ -126,6 +126,7 @@ def test_parking_bays_screens_cameras_and_air_stations(city):
     cam = ents.get("Kyriakou Matsi cam08")
     assert cam["kind"] == "camera" and cam["state"]["value"] == "connected"
     assert {"label": "Make", "value": "Avigilon (ONVIF)"} in cam["attributes"]
+    assert {"label": "Coordinates", "value": f"{cam['center'][1]:.6f}, {cam['center'][0]:.6f}"} in cam["attributes"]
     air = ents.get("f60f85f2babb")
     assert air["kind"] == "air_station" and air["state"]["label"] in ("Very good", "Good")
     assert {r["unit"] for r in air["readings"] if r["label"].startswith("PM")} == {"µg/m³"}
@@ -138,25 +139,41 @@ def test_a_counting_camera_has_its_last_24_hours_of_people(city, api, monkeypatc
     # request each, in a 24-hour window ending this hour; a quiet hour reads 0.
     monkeypatch.setattr(city, "traffic_cameras", lambda: [
         {"name": "Ledras Square", "analytics_id": 102, "lat": 35.1703, "lon": 33.36105,
-         "device_name": None, "status": "started", "location_source": "manual"}])
+         "device_name": None, "status": "started", "location_source": "manual",
+         "lines": json.dumps([{"id": 0, "name": "Ledras Start", "direction": 0, "count_type": 1, "types": [0],
+                               "color": "#586CF5", "x1": 0.82, "y1": 0.24, "x2": 0.54, "y2": 0.12,
+                               "w": 3200, "h": 1800}])}])
     days = {"2026-10-18": {"20:00": 300, "08:00": 999}, "2026-10-19": {"12:00": 450}}
 
-    def reports(p):
-        day = datetime.fromtimestamp(int(p["start_date"]) / 1000, tz=TZ).strftime("%Y-%m-%d")
-        return {"data": {"group_by": [{"key": h, "data": {"0": {"1": n, "2": 0, "total": n}}}
-                                      for h, n in days.get(day, {}).items()]}}
+    def reports(p):  # per line, one hour per request (group_by=stream over the hour)
+        start = datetime.fromtimestamp(int(p["start_date"]) / 1000, tz=TZ)
+        n = days.get(start.strftime("%Y-%m-%d"), {}).get(start.strftime("%H:%M"))
+        if not n:
+            return {"data": {"group_by": {}}}
+        return {"data": {"group_by": {start.strftime("%d-%m-%Y"): {
+            "102": {"Ledras Start": {"0": {"1": n, "2": 0, "total": n}}}}}}}
 
     api.on("getTrafficReports", reports)
     ents = Entities(city)
     e = ents.get("Ledras Square")
     assert e["kind"] == "camera" and e["state"]["label"] == "Counting" and e["has_series"]
+    assert {"label": "Coordinates", "value": "35.170300, 33.361050"} in e["attributes"]
+    assert e["counting_lines"] == [{
+        "analytics_id": 102, "feed": "Ledras Square", "name": "Ledras Start",
+        "direction": 0, "direction_label": "Two-way", "types": ["people"],
+        "color": "#586CF5", "x1": 0.82, "y1": 0.24, "x2": 0.54, "y2": 0.12, "w": 3200, "h": 1800,
+    }]
     s = ents.series("Ledras Square")
     assert s["draw"] == "bars" and s["metric"] == "people" and len(s["points"]) == 24
     assert s["from"] == "2026-10-18T14:00" and s["to"] == "2026-10-19T13:00"
     values = {p["t"]: p["v"] for p in s["points"]}
     assert values["2026-10-18T20:00"] == 300 and values["2026-10-19T12:00"] == 450
     assert values["2026-10-19T03:00"] == 0 and "2026-10-18T08:00" not in values  # outside
-    assert s["totals_24h"]["people"] == 750 and api.count("getTrafficReports") == 2
+    # One request per hour that has begun (the clock is on the hour, so 23), each serving
+    # every camera; finished hours are kept, so asking again sends nothing.
+    assert s["totals_24h"]["people"] == 750 and api.count("getTrafficReports") == 23
+    ents.series("Ledras Square")
+    assert api.count("getTrafficReports") == 23
 
 
 # -- buildings and places -------------------------------------------------------------------------
@@ -352,7 +369,12 @@ def test_the_tool_list_keeps_its_order():
         "get_road_reports",
         "find_parking", "find_chargers", "find_bikes",
         "get_grid",
-        "get_hazards"]
+        "get_hazards",
+        "whats_on_tonight",
+        "get_sky", "get_its_infrastructure",
+        "heat_exposure", "accessibility_15min", "population_reach",
+        "draw_geometry", "fetch_geodata", "geodesic_buffer",
+        "search_accommodation", "get_accommodation_details", "get_accommodation_price_trends"]
 
 
 def test_the_context_names_what_the_user_has_open():

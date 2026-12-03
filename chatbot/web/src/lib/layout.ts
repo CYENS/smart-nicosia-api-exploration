@@ -24,9 +24,12 @@ export const WIDE_PX = 1180
 export const PHONE_ROW = 44
 export const PHONE_GAP = 8
 
+export type ChatSheet = "peek" | "half" | "full"
+
 // Which floating panels are open. The map's camera padding and its controls follow these.
 type Layout = {
   chatOpen: boolean
+  chatSheet: ChatSheet // mobile bottom-sheet detent (peek, half, or full screen)
   layersOpen: boolean // the Layers sheet
   questionsOpen: boolean // the search menu (Ctrl K)
   searchSeed: string // what the search menu opens with
@@ -40,6 +43,7 @@ export const useLayout = create<Layout>(() => ({
   // The twin is chat-central: on a desktop the conversation is open from the start. A phone
   // starts on the map with the ask bar on top, and the conversation opens as a sheet on asking.
   chatOpen: desktopNow(),
+  chatSheet: "half",
   layersOpen: false,
   questionsOpen: false,
   searchSeed: "",
@@ -65,6 +69,13 @@ export function openSearch(seed = "") {
   useLayout.setState({ questionsOpen: true, searchSeed: seed })
 }
 
+export function setChatSheet(chatSheet: ChatSheet) {
+  useLayout.setState({ chatSheet })
+}
+
 export function setChatOpen(chatOpen: boolean) {
-  useLayout.setState({ chatOpen })
+  useLayout.setState((s) => ({
+    chatOpen,
+    chatSheet: chatOpen && s.chatSheet === "peek" ? "half" : s.chatSheet,
+  }))
 }

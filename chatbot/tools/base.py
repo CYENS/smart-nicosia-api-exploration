@@ -19,24 +19,27 @@ from chatbot.overture import OV_ID
 from chatbot.routing import Router
 from chatbot.settings import TIMEZONE, Settings
 from chatbot.store import SessionStore
+from chatbot.tool_error import ToolError as ToolError
 
 if TYPE_CHECKING:
+    from chatbot.accommodation import AccommodationService
     from chatbot.entities import Entities
     from chatbot.environment.service import Environment
+    from chatbot.fabric import Fabric
     from chatbot.lidar import Flight
     from chatbot.mobility import Mobility
     from chatbot.moments import Moments
     from chatbot.scenarios.lab import Lab
+    from chatbot.sky.iss import ISSTracker
+    from chatbot.sky.service import SkyService
     from chatbot.streets import Streets
     from chatbot.terrain import Terrain
+    from chatbot.tonight.service import Tonight
     from chatbot.watch import Watcher
+    from chatbot.weather_memory import WeatherMemory
     from chatbot.webplaces import WebPlaces
 
 TZ = ZoneInfo(TIMEZONE)
-
-
-class ToolError(Exception):
-    """A problem the model can fix (bad name, nothing found). Sent back with is_error."""
 
 
 class LocationNotShared(ToolError):
@@ -80,6 +83,13 @@ class ToolContext:
     scenarios: Lab | None = None  # the scenario lab: runs and saved runs (chatbot/scenarios)
     lidar: Flight | None = None  # buildings as the 2019 LiDAR flight measured them (chatbot/lidar.py)
     streets: Streets | None = None  # the street rules: limits, zones, crossings (chatbot/streets)
+    tonight: Tonight | None = None  # duty pharmacies, city events, open-now places (chatbot/tonight)
+    sky: SkyService | None = None  # aircraft, ISS passes, CyNAP ITS sites, bus archive (chatbot/sky)
+    iss: ISSTracker | None = None
+    fabric: Fabric | None = None  # heat, Kontur population, 15-min access & gradients (chatbot/fabric)
+    # The weather the memory holds, hour by hour (chatbot/weather_memory.py).
+    weather_memory: WeatherMemory | None = None
+    accommodation: AccommodationService | None = None  # accommodation MCP search (chatbot/accommodation)
 
 
 # -- schema helpers -----------------------------------------------------------------------------
@@ -153,6 +163,17 @@ def resolve_place(ctx: ToolContext, text: str) -> dict:
     web = ctx.web_places.named(text) if ctx.web_places is not None else None
     if web:
         return {"name": web["name"], "lat": web["lat"], "lon": web["lon"], "id": web["id"]}
+    acc = getattr(ctx, "accommodation", None)
+    if acc is not None:
+        stay = acc.get_stay(text)
+        if stay and stay.get("lat") is not None and stay.get("lon") is not None:
+            return {"name": stay["name"], "lat": stay["lat"], "lon": stay["lon"], "id": stay["id"]}
+    mob = getattr(ctx, "mobility", None)
+    fac = getattr(mob, "facilities", None) if mob is not None else None
+    if fac is not None and fac.kind_of(text) is not None:
+        hit = fac.get(text)
+        if hit is not None:
+            return {"name": hit.name, "lat": hit.lat, "lon": hit.lon, "id": hit.id}
     loc = ctx.user_location
     near = (loc["lat"], loc["lon"]) if loc else None
     # An Overture place by its id (ov-d5564327fe43); by its name only after OSM's places.

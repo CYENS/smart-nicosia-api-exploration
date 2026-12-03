@@ -1,4 +1,4 @@
-import { CheckIcon, CrosshairIcon, HistoryIcon, LinkIcon, MessageSquarePlusIcon, RotateCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { CheckIcon, CrosshairIcon, HistoryIcon, LinkIcon, Maximize2Icon, MessageSquarePlusIcon, Minimize2Icon, RotateCwIcon, SearchIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import "@/components/inspector/sections"
@@ -15,7 +15,7 @@ import { ago, kindMeta, type Entity, type LocalThing } from "@/lib/entities"
 import { useGeometry } from "@/lib/geometry"
 import { typing, useNow } from "@/lib/hooks"
 import { closeInspector, retryInspector, useInspector } from "@/lib/inspector"
-import { GAP, STRIP_H, openSearch } from "@/lib/layout"
+import { PHONE_GAP, openSearch } from "@/lib/layout"
 import { flyToThing } from "@/lib/map/engine"
 import { sectionsFor } from "@/lib/registries/inspector-sections"
 import { cn } from "@/lib/utils"
@@ -28,9 +28,9 @@ const TONE: Record<string, string> = {
   live: "border-sodium/40 text-sodium", ok: "border-line text-foreground", muted: "border-line text-muted-foreground",
 }
 
-function Header({ icon: Icon, color, title, subtitle, titleRef }: {
+function Header({ icon: Icon, color, title, subtitle, titleRef, expandControl }: {
   icon: React.ComponentType<{ className?: string }>; color?: string; title: string; subtitle?: string | null
-  titleRef: React.RefObject<HTMLHeadingElement | null>
+  titleRef: React.RefObject<HTMLHeadingElement | null>; expandControl?: React.ReactNode
 }) {
   return (
     <div className="flex items-start gap-3 pt-3.5 pr-2 pl-4">
@@ -53,12 +53,15 @@ function Header({ icon: Icon, color, title, subtitle, titleRef }: {
         </h2>
         {subtitle && <p className="truncate text-[13px] text-muted-foreground" lang={/[Ͱ-Ͽ]/.test(subtitle) ? "el" : undefined}>{subtitle}</p>}
       </div>
-      <Tooltip>
-        <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close the inspector" onClick={close} />}>
-          <XIcon />
-        </TooltipTrigger>
-        <TooltipContent>Close <Kbd>Esc</Kbd></TooltipContent>
-      </Tooltip>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {expandControl}
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close the inspector" onClick={close} />}>
+            <XIcon />
+          </TooltipTrigger>
+          <TooltipContent>Close <Kbd>Esc</Kbd></TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   )
 }
@@ -123,7 +126,7 @@ function Actions({ entity }: { entity: Entity }) {
     }
   }
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 border-t border-line p-3">
+    <div className="flex shrink-0 flex-col gap-1 border-t border-line p-2.5 sm:p-3">
       <div className="flex gap-2">
         <Button className="flex-1" onClick={() => askAbout({ id: entity.id, kind: entity.kind, name: entity.name })}>
           <MessageSquarePlusIcon data-icon="inline-start" />
@@ -142,7 +145,7 @@ function Actions({ entity }: { entity: Entity }) {
           <TooltipContent>Copy a link to it</TooltipContent>
         </Tooltip>
       </div>
-      <p className="min-h-[1lh] px-0.5 text-[12px] text-muted-foreground" aria-live="polite">
+      <p className={copied ? "px-0.5 text-[12px] text-muted-foreground" : "sr-only"} aria-live="polite">
         {copied === "ok" ? `Link copied. It opens this view with the inspector on it${entity.moment ? `, at ${entity.moment.label}` : ""}.` : copied === "fail" ? "Couldn't copy here. The address bar has the link." : ""}
       </p>
     </div>
@@ -183,13 +186,16 @@ function LocalBody({ thing }: { thing: LocalThing }) {
   )
 }
 
-// The inspector: whatever was clicked, searched or named, in one panel. It takes the map panel's
-// place on the right (the map panel comes back when it closes) and is a sheet on a phone.
+// The inspector overlays the map on the right, or takes the bottom sheet on a phone.
 export function Inspector() {
   const { open, entity, local, note, status, error, target, series, seriesStatus, band, focusAt } = useInspector()
   const g = useGeometry()
   const titleRef = useRef<HTMLHeadingElement>(null)
   const panelRef = useRef<HTMLElement>(null)
+  const [expandedState, setExpandedState] = useState<{ key: string; on: boolean }>({ key: "", on: false })
+  const expandKey = open ? (entity?.id ?? local?.title ?? "open") : ""
+  const expanded = expandedState.key === expandKey && expandedState.on
+  const toggleExpanded = () => setExpandedState({ key: expandKey, on: !expanded })
 
   useEffect(() => {
     if (!open) return
@@ -217,17 +223,30 @@ export function Inspector() {
 
   if (!open) return null
 
+  const mobileH = expanded ? Math.round(g.vh * 0.82) : g.sheetH
   const style = g.desktop
-    ? { top: STRIP_H + GAP, right: GAP, width: g.inspectorW, maxHeight: `calc(100% - ${STRIP_H + 2 * GAP + g.layersBottom}px)` }
-    : { left: 8, right: 8, bottom: 8, height: g.sheetH }
+    ? { top: g.sidePanelTop, right: g.sidePanelRight, width: g.sideW, maxHeight: `calc(100% - ${g.sidePanelTop + g.sidePanelBottom}px)` }
+    : { left: PHONE_GAP, right: PHONE_GAP, bottom: PHONE_GAP, height: mobileH }
+
+  const expandControl = !g.desktop ? (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={expanded ? "Restore panel size" : "Expand panel"}
+      aria-pressed={expanded}
+      onClick={toggleExpanded}
+    >
+      {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+    </Button>
+  ) : undefined
 
   let body: React.ReactNode
   if (local) {
     const meta = kindMeta(local.kind)
     body = (
       <>
-        <Header icon={meta.icon} color={local.color} title={local.title} subtitle={meta.label} titleRef={titleRef} />
-        <div className="min-h-0 overflow-y-auto pt-3">
+        <Header icon={meta.icon} color={local.color} title={local.title} subtitle={meta.label} titleRef={titleRef} expandControl={expandControl} />
+        <div className="min-h-0 flex-1 overflow-y-auto pt-3">
           <LocalBody thing={local} />
         </div>
       </>
@@ -267,17 +286,17 @@ export function Inspector() {
     const meta = kindMeta(entity.kind)
     body = (
       <>
-        <Header icon={meta.icon} color={entity.state?.color} title={entity.name} subtitle={[entity.kind_label, entity.subtitle !== entity.kind_label ? entity.subtitle : null].filter(Boolean).join(", ")} titleRef={titleRef} />
+        <Header icon={meta.icon} color={entity.state?.color} title={entity.name} subtitle={[entity.kind_label, entity.subtitle !== entity.kind_label ? entity.subtitle : null].filter(Boolean).join(", ")} titleRef={titleRef} expandControl={expandControl} />
         <div className="pt-2.5"><Status entity={entity} /></div>
-        {note && (
-          <section aria-label="On the map" className="mx-4 mt-3 rounded-lg border border-line bg-night/50 px-3 py-2">
-            <h3 className="text-[12px] text-muted-foreground">On the map, as the answer drew it</h3>
-            <ul className="mt-1 flex flex-col gap-0.5 text-[13px] leading-snug">
-              {note.lines.map((l, i) => <li key={i}>{l}</li>)}
-            </ul>
-          </section>
-        )}
-        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-4 pt-4 pb-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-3 pb-4">
+          {note && entity.kind !== "stay" && (
+            <section aria-label="On the map" className="rounded-lg border border-line bg-night/50 px-3 py-2">
+              <h3 className="text-[12px] text-muted-foreground">On the map, as the answer drew it</h3>
+              <ul className="mt-1 flex flex-col gap-0.5 text-[13px] leading-snug">
+                {note.lines.map((l, i) => <li key={i}>{l}</li>)}
+              </ul>
+            </section>
+          )}
           {sectionsFor(entity).map(({ id, Component }) => (
             <Component key={id} entity={entity} series={series} seriesStatus={seriesStatus} band={band} />
           ))}
@@ -294,7 +313,7 @@ export function Inspector() {
       data-inspector
       aria-labelledby={entity || local ? "inspector-title" : undefined}
       aria-label={entity || local ? undefined : "Inspector"}
-      className={cn("panel-float absolute flex flex-col overflow-hidden rounded-xl outline-none", g.desktop ? "z-10" : "z-20")}
+      className="panel-float absolute z-30 flex flex-col overflow-hidden rounded-xl outline-none"
       style={style}
     >
       {body}

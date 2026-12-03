@@ -1,7 +1,7 @@
 /* The twin's entities on the page: their shape (as /api/entities sends it), what each kind looks
    like, how to recognise an id in an answer, and cached fetches. */
 import {
-  Building2Icon, CctvIcon, GlobeIcon, HexagonIcon, LightbulbIcon, LocateFixedIcon, MapPinIcon,
+  BedDoubleIcon, Building2Icon, CctvIcon, GlobeIcon, HexagonIcon, LightbulbIcon, LocateFixedIcon, MapPinIcon,
   MonitorIcon, RouteIcon, SignpostIcon, SirenIcon, SquareParkingIcon, Trash2Icon, TriangleAlertIcon, WindIcon,
   type LucideIcon,
 } from "lucide-react"
@@ -9,8 +9,10 @@ import {
 export type EntityKind =
   | "street_light" | "parking_sensor" | "waste_bin" | "air_station" | "info_screen" | "camera"
   | "register_building" | "building_3d" | "place" | "web_place" | "overture_place"
+  | "duty_pharmacy" | "city_event" | "stay"
   | "bus" | "bus_stop" | "bus_line" | "road_segment" | "road_report" | "incident"
-  | "spot"
+  | "aircraft" | "its_cctv" | "its_detector"
+  | "spot" | "fabric_hex"
   // The street rules (lib/streets).
   | "speed_limit" | "slow_zone" | "slow_zone_entrance" | "traffic_signal" | "pedestrian_crossing"
   | "enforcement_camera" | "cycleway" | "bus_lane" | "school"
@@ -46,11 +48,38 @@ export type Series = {
   error?: string
 }
 
+export type CountingLine = {
+  analytics_id?: number | null
+  feed?: string | null
+  name: string
+  direction: number
+  direction_label: string
+  types: string[]
+  color?: string | null
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+  w?: number
+  h?: number
+  total?: number
+  dir1?: number
+  dir2?: number
+  vehicles?: number
+  people?: number
+  bike?: number
+}
+
+export type CameraPhoto = { id: string; url: string; caption?: string; uploaded_at?: string }
+
 export type Entity = {
   id: string; kind: EntityKind; kind_label: string; name: string; subtitle: string | null
   geometry: GeoJSON.Geometry | null; center: [number, number] | null; footprints: Footprint[]
   state: EntityState | null; readings: Reading[]; attributes: Attribute[]; relations: Relation[]
   sources: Source[]; as_of: string | null; has_series: boolean
+  counting_lines?: CountingLine[]; counting_lines_day?: string | null
+  location_edit?: { analytics_ids: number[]; source: string; note?: string | null }
+  photos?: CameraPhoto[]
   // Set when the entity is read at a past moment of the city clock.
   moment?: { at: string; label: string; known: boolean; applies: boolean; note?: string }
   pending?: boolean // a placeholder shown while the record loads (see placeholderEntity)
@@ -63,11 +92,16 @@ export type Band = { points: { t: string; mid: number | null; lo: number | null;
 // What a chip, a search result or the composer knows about a thing before it is fetched.
 export type EntityRef = { id: string; kind?: EntityKind | string; name?: string }
 
+// A rendered map item may have a label and position without a record in the twin.
+export type MapItemRef = { id?: string; kind?: string; name: string; at: [number, number]; layer?: string }
+export type ChatSubject = EntityRef | MapItemRef
+
 // Something on the map the twin has no record for (a route, a stop, a reachable area, "you"):
 // the inspector shows what the layer says about it.
 export type LocalThing = {
   title: string; kind: string; color?: string; lines: string[]; center: [number, number]
   geometry?: GeoJSON.Geometry
+  layerRef?: string
 }
 
 type KindMeta = { label: string; icon: LucideIcon; chip: string }
@@ -85,10 +119,12 @@ export const KINDS: Record<string, KindMeta> = {
   place: { label: "Place", icon: MapPinIcon, chip: "place" },
   web_place: { label: "From the web", icon: GlobeIcon, chip: "place" },
   overture_place: { label: "Place", icon: MapPinIcon, chip: "place" },
+  stay: { label: "Accommodation", icon: BedDoubleIcon, chip: "place" },
   street: { label: "Street", icon: SignpostIcon, chip: "place" },
   route: { label: "Route", icon: RouteIcon, chip: "place" },
   stop: { label: "Stop", icon: MapPinIcon, chip: "place" },
   area: { label: "Area", icon: HexagonIcon, chip: "place" },
+  fabric_hex: { label: "City hexagon", icon: HexagonIcon, chip: "place" },
   you: { label: "Your position", icon: LocateFixedIcon, chip: "place" },
 }
 
@@ -112,7 +148,12 @@ const ID_KINDS: [RegExp, EntityKind][] = [
   [/^report-(waze-[0-9a-f]{8}|jam-[0-9a-f]{8}|works-\d{1,20})$/, "road_report"],
   [/^web-[0-9a-f]{8}$/, "web_place"],
   [/^ov-[0-9a-f]{12}$/, "overture_place"],
+  [/^duty-(?:\d{4}-\d{2}-\d{2}-)?[a-z0-9]+$/i, "duty_pharmacy"],
+  [/^event-[a-z0-9]+$/i, "city_event"],
   [/^INC-\d{1,7}$/, "incident"],
+  [/^ac-~?[0-9a-f]{6,12}$/i, "aircraft"],
+  [/^cctv-\d{1,6}$/i, "its_cctv"],
+  [/^det-\d{1,6}$/i, "its_detector"],
   [/^spot-\d{1,2}\.\d{1,6}-\d{1,2}\.\d{1,6}$/, "spot"],
   // The street rules (lib/streets).
   [/^limit(way)?-\d{1,12}$/, "speed_limit"], [/^zone-\d{1,4}$/, "slow_zone"], [/^zentry-\d{1,5}$/, "slow_zone_entrance"],
@@ -127,13 +168,16 @@ const ID_KINDS: [RegExp, EntityKind][] = [
   [/^eq-\d{8}_\d{7}$/, "earthquake"],
   [/^wx-[a-z0-9-]{3,64}$/, "warning"],
   [/^fire-(\d{4}-\d{2}-\d{2}|nicosia)$/, "fire_danger"],
+  [/^hex-[0-9a-f]{10,16}$/i, "fabric_hex"],
+  [/^stay-[0-9a-f]{10}$/i, "stay"],
   // An OpenStreetMap place (node, way or relation), as find_places names it.
   [/^[nwr]\d{4,12}$/, "place"],
 ]
 // Ids in an answer's prose: every kind above as one pattern, built from ID_KINDS, so a kind
-// listed there is a chip at once. (Only m[0] is used: the groups inside don't matter.)
+// listed there is a chip at once. It ignores case; kindOfId then holds each id to its kind's
+// own pattern. (Only m[0] is used: the groups inside don't matter.)
 export const ID_IN_TEXT = new RegExp(
-  `\\b(?:${ID_KINDS.map(([re]) => `(?:${re.source.replace(/\^|\$/g, "")})`).join("|")})\\b`, "g")
+  `\\b(?:${ID_KINDS.map(([re]) => `(?:${re.source.replace(/\^|\$/g, "")})`).join("|")})\\b`, "gi")
 
 export function kindOfId(id: string): EntityKind | undefined {
   return ID_KINDS.find(([re]) => re.test(id))?.[1]
@@ -196,6 +240,13 @@ async function getJson(url: string, signal?: AbortSignal) {
 export function cachedEntity(id: string, moment?: string | null) {
   const hit = cache.get(`${id.toLowerCase()}@${moment ?? ""}`)
   return hit && Date.now() - hit.at < TTL_MS * (moment ? 10 : 1) ? hit.entity : null
+}
+
+export function evictEntity(id: string) {
+  const prefix = `${id.toLowerCase()}@`
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(prefix)) cache.delete(key)
+  }
 }
 
 export async function fetchEntity(id: string, at?: [number, number] | null, signal?: AbortSignal, moment?: string | null): Promise<Entity> {

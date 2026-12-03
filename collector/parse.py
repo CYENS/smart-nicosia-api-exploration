@@ -16,6 +16,34 @@ from collector.interpret import to_number
 ALL_CAMERAS = 0  # analytics_id used for city-wide traffic totals
 
 
+def count_json_entries(endpoint: str, payload: object) -> int | None:
+    """Count feed records before filtering or deduplication. Unknown shapes have no count."""
+    if isinstance(payload, list):
+        return len(payload)
+    if not isinstance(payload, dict):
+        return None
+    if endpoint == "object_types":
+        return len(payload)
+    if endpoint == "analytics":
+        feeds = payload.get("analytics")
+        return len(feeds) if isinstance(feeds, list) else None
+    if endpoint != "getTrafficReports" or not isinstance(payload.get("data"), dict):
+        return None
+    groups = payload["data"].get("group_by")
+    if isinstance(groups, list):
+        buckets = [group.get("data") if isinstance(group, dict) else None for group in groups]
+    elif isinstance(groups, dict):
+        buckets = [groups]
+        # Daily and per-hour stream reports group counts by day, camera and line.
+        for _ in range(3):
+            if not all(isinstance(bucket, dict) for bucket in buckets):
+                return None
+            buckets = [value for bucket in buckets for value in bucket.values()]
+    else:
+        return None
+    return sum(map(len, buckets)) if all(isinstance(bucket, dict) for bucket in buckets) else None
+
+
 def _float(value) -> float | None:
     return to_number(value)
 
@@ -159,7 +187,10 @@ def local_midnight(day: date, tz: ZoneInfo) -> datetime:
 def parse_traffic_stream(payload: Mapping, tz: ZoneInfo) -> list[TrafficRow]:
     """group_by=stream: {data: {group_by: {"DD-MM-YYYY": {analytics_id: {line: {type: counts}}}}}}."""
     rows = []
-    for day_key, cams in (payload.get("data", {}).get("group_by") or {}).items():
+    groups = payload.get("data", {}).get("group_by") or {}
+    if not isinstance(groups, Mapping):  # an hour or day grouping: not per line
+        return rows
+    for day_key, cams in groups.items():
         day = datetime.strptime(day_key, "%d-%m-%Y").date()
         start = local_midnight(day, tz)
         for va_id, lines in cams.items():
@@ -169,6 +200,14 @@ def parse_traffic_stream(payload: Mapping, tz: ZoneInfo) -> list[TrafficRow]:
                         TrafficRow("day", start, int(va_id), line_name, int(obj_type), *_counts(counts))
                     )
     return rows
+
+
+def parse_traffic_stream_hour(payload: Mapping, hour_start: datetime, tz: ZoneInfo
+                              ) -> list[TrafficRow]:
+    """group_by=stream asked for one hour: the same per-line answer, keyed by its day, as rows
+    of that hour (granularity "hour", bucket_start the hour's start)."""
+    return [TrafficRow("hour", hour_start, r.analytics_id, r.line_name, r.object_type, r.dir1,
+                       r.dir2, r.total) for r in parse_traffic_stream(payload, tz)]
 
 
 def parse_traffic_buckets(
@@ -257,6 +296,14 @@ def _parse_iso(text: str | None) -> datetime | None:
     return datetime.fromisoformat(text)
 
 
+def count_nap_entries(xml_text: str) -> int | None:
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    return sum(el.tag.rsplit("}", 1)[-1] == "predefinedLocationReference" for el in root.iter())
+
+
 def parse_nap(xml_text: str) -> list[TravelTimeRow]:
     """PredefinedLocationDataPublication: one record per segment, -1 meaning no measurement."""
     root = ET.fromstring(xml_text)
@@ -317,9 +364,15 @@ def parse_analytics(payload: Mapping) -> list[CameraFeed]:
     feeds = []
     for a in payload.get("analytics") or []:
         stream = a.get("stream") or {}
+        res = stream.get("resolution") or {}
+        w, h = res.get("width"), res.get("height")
+        dim = {"w": int(w), "h": int(h)} if w and h else {}
         lines = (a.get("module") or {}).get("lines") or []
         slim_lines = [
-            {k: line.get(k) for k in ("id", "name", "direction", "count_type", "types")}
+            {**{k: line.get(k) for k in ("id", "name", "direction", "count_type", "types",
+                                         "x1", "y1", "x2", "y2")},  # ends: fractions of the picture
+             **({"color": line["color"]} if line.get("color") else {}),
+             **dim}
             for line in lines
         ]
         feeds.append(

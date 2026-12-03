@@ -21,6 +21,27 @@ export type RoadsBody = GeoJSON.FeatureCollection<GeoJSON.LineString, {
 }> & { meta: { status: string; error: string | null; measured: number; total: number; at: string | null; free_flow: string[]
                last_measured_at?: string | null; usual?: number } }
 
+export type TrafficMetric = "total" | "vehicles" | "people"
+export type TrafficCountsFeatureProps = {
+  id: string; camera: string; people: number; car: number; bus: number
+  bike: number; motorcycle: number; truck: number; vehicles: number; total: number
+}
+export type TrafficCountsBody = GeoJSON.FeatureCollection<GeoJSON.Point, TrafficCountsFeatureProps> & {
+  meta: {
+    status: "live" | "recorded" | "no_data" | "unavailable"
+    error: string | null
+    day: string | null
+    at: string | null
+    cameras: number
+    total: number
+    people: number
+    vehicles: number
+    speed_kmh: number | null
+    max: { total: number; vehicles: number; people: number }
+    busiest: { camera: string; total: number; people: number; vehicles: number } | null
+  }
+}
+
 export type LineRow = { id: string; line: string; name: string | null; operator: string | null; color: string; buses: number; late: number; mean_delay_min: number | null }
 export type RoadRow = {
   id: string; name: string; road: string | null; speed_kmh: number | null; free_flow_kmh: number | null
@@ -48,6 +69,21 @@ type Mobility = {
     error: string | null; measured: number; total: number; at: string | null; freeFlow: string[]
     lastMeasuredAt: string | null; usual: number // stalled: the detectors' last time, roads at their usual
   }
+  counts: {
+    on: boolean
+    metric: TrafficMetric
+    status: "idle" | "loading" | "live" | "recorded" | "no_data" | "unavailable"
+    error: string | null
+    cameras: number
+    total: number
+    people: number
+    vehicles: number
+    speedKmh: number | null
+    day: string | null
+    at: string | null
+    busiest: { camera: string; total: number; people: number; vehicles: number } | null
+    max: { total: number; vehicles: number; people: number }
+  }
   summary: Summary | null
   summaryStatus: "idle" | "loading" | "ready" | "error"
 }
@@ -55,6 +91,11 @@ type Mobility = {
 export const useMobility = create<Mobility>(() => ({
   buses: { on: false, status: "idle", error: null, count: 0, fetchedAt: 0, filter: null, paused: false },
   roads: { on: false, status: "idle", error: null, measured: 0, total: 0, at: null, freeFlow: [], lastMeasuredAt: null, usual: 0 },
+  counts: {
+    on: false, metric: "total", status: "idle", error: null,
+    cameras: 0, total: 0, people: 0, vehicles: 0, speedKmh: null, day: null, at: null,
+    busiest: null, max: { total: 1, vehicles: 1, people: 1 },
+  },
   summary: null,
   summaryStatus: "idle",
 }))
@@ -65,6 +106,10 @@ export function setBusState(patch: Partial<Mobility["buses"]>) {
 
 export function setRoadState(patch: Partial<Mobility["roads"]>) {
   useMobility.setState((s) => ({ roads: { ...s.roads, ...patch } }))
+}
+
+export function setCountsState(patch: Partial<Mobility["counts"]>) {
+  useMobility.setState((s) => ({ counts: { ...s.counts, ...patch } }))
 }
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -79,6 +124,8 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 export const fetchBuses = (signal?: AbortSignal) => getJson<BusesBody>("/api/buses", signal)
 export const fetchRoads = (at: string | null, signal?: AbortSignal) =>
   getJson<RoadsBody>(`/api/roads${at ? `?${new URLSearchParams({ at })}` : ""}`, signal)
+export const fetchTrafficCounts = (at: string | null, signal?: AbortSignal) =>
+  getJson<TrafficCountsBody>(`/api/traffic-counts${at ? `?${new URLSearchParams({ at })}` : ""}`, signal)
 export const fetchShape = (id: string) => getJson<{ id: string; coordinates: [number, number][] }>(`/api/transit/shapes/${encodeURIComponent(id)}`)
 export const fetchStops = () => getJson<GeoJSON.FeatureCollection<GeoJSON.Point>>("/api/transit/stops")
 

@@ -289,17 +289,35 @@ class DLS:
         self._mem_lock = threading.Lock()
         self._tile_locks: dict[tuple[int, int], threading.Lock] = {}
         self._by_id: dict[int, dict | None] = {}  # buildings looked up by id, outside a tile
+        self._health_lock = threading.Lock()
+        self._fail_streak = 0
+        self._down_until = 0.0
+        self._cooldown_s = 60.0
 
     # -- requests ------------------------------------------------------------------------------
 
     def query(self, layer_url: str, params: dict) -> dict:
         """POST a query (polygons and long WHERE clauses exceed URL limits)."""
+        with self._health_lock:
+            if time.monotonic() < self._down_until:
+                raise WebError("Cyprus DLS service is temporarily unavailable")
         self._throttle.wait()
+        timeout = 15.0 if layer_url == BUILDINGS_URL else 20.0
         body = urllib.parse.urlencode({**params, "f": params.get("f", "geojson")}).encode()
-        data = get_json(f"{layer_url}/query", user_agent=self.s.user_agent, data=body, timeout=60)
-        if isinstance(data, dict) and "error" in data:
-            err = data["error"]
-            raise WebError(f"DLS query failed: {err.get('code')} {err.get('message')}")
+        try:
+            data = get_json(f"{layer_url}/query", user_agent=self.s.user_agent, data=body, timeout=timeout)
+            if isinstance(data, dict) and "error" in data:
+                err = data["error"]
+                raise WebError(f"DLS query failed: {err.get('code')} {err.get('message')}")
+        except WebError:
+            with self._health_lock:
+                self._fail_streak += 1
+                if self._fail_streak >= 2:
+                    self._down_until = time.monotonic() + self._cooldown_s
+            raise
+        with self._health_lock:
+            self._fail_streak = 0
+            self._down_until = 0.0
         return data
 
     def _paged(self, layer_url: str, params: dict) -> list[dict]:
@@ -366,11 +384,19 @@ class DLS:
                     return self._mem[key]
             feats = self._read_tile(x, y)
             if feats is None:
-                feats = self._fetch_tile(x, y)
-                path = self._tile_path(x, y)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps({"fetched_at": time.time(), "features": feats},
-                                           separators=(",", ":")), encoding="utf-8")
+                try:
+                    feats = self._fetch_tile(x, y)
+                except WebError:
+                    stale = self.stored_tile(x, y)
+                    if stale is not None:
+                        feats = stale
+                    else:
+                        raise
+                else:
+                    path = self._tile_path(x, y)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps({"fetched_at": time.time(), "features": feats},
+                                               separators=(",", ":")), encoding="utf-8")
             with self._mem_lock:
                 self._mem[key] = feats
                 while len(self._mem) > MEMORY_TILES:

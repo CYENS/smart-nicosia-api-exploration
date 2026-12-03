@@ -10,17 +10,23 @@ from __future__ import annotations
 import json
 import logging
 import socket
+import ssl
 import threading
 import time
 import urllib.error
+import urllib.request
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 import smart_nicosia_api as sn
 from smart_nicosia_api import IncoresoftError
 
 from collector.config import Config
+from collector.parse import count_json_entries
+from collector.request_details import LOG_PARAMS, RequestDetails, public_url
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +48,17 @@ class RequestStats:
     requests: int = 0  # every HTTP attempt, including retries
     nokia_requests: int = 0
     errors: list[ApiError] = field(default_factory=list)
+
+
+@dataclass
+class ApiCall:
+    endpoint: str
+    params: dict[str, str]
+    started: str
+    duration_ms: int = 0
+    outcomes: list[str] = field(default_factory=list)
+    entries: int | None = None
+    request: RequestDetails | None = None
 
 
 class Client:
@@ -66,9 +83,51 @@ class Client:
         self._lock = threading.Lock()
         self._next_slot = 0.0
         self.stats = RequestStats()
+        self._calls: list[ApiCall] | None = None
+
+    @contextmanager
+    def capture_calls(self) -> Iterator[list[ApiCall]]:
+        """Collect calls for one run, including requests from its worker threads."""
+        calls: list[ApiCall] = []
+        self._calls = calls
+        try:
+            yield calls
+        finally:
+            self._calls = None
+
+    @contextmanager
+    def _capture_call(self, url: str, endpoint: str, params: dict,
+                      accept: str) -> Iterator[ApiCall | None]:
+        calls = self._calls
+        if calls is None:
+            yield None
+            return
+        safe_url = public_url(endpoint, url)
+        args = {k: v for k, v in params.items() if k in LOG_PARAMS and k != "entityName"}
+        if "entityName" in params and (safe_url or params.get("entityType") == "DEVICE"):
+            args["entityName"] = params["entityName"]
+        call = ApiCall(endpoint, sn.normalize_params(args),
+                       datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                       request=RequestDetails(safe_url, accept, self.timeout_s,
+                                              self.cfg.insecure, bool(self.cfg.cafile)))
+        start = self._clock()
+        with self._lock:
+            calls.append(call)
+        try:
+            yield call
+        finally:
+            call.duration_ms = round((self._clock() - start) * 1000)
 
     def _default_fetch(self, url: str, accept: str, timeout: float) -> str:
-        return sn.fetch(url, accept, timeout, self.cfg.insecure, self.cfg.cafile)
+        if url.startswith(self.cfg.base_url):
+            return sn.fetch(url, accept, timeout, self.cfg.insecure, self.cfg.cafile)
+        # Any other public service is told who is asking (Open-Meteo, the national feeds).
+        context = (ssl._create_unverified_context() if self.cfg.insecure
+                   else ssl.create_default_context(cafile=self.cfg.cafile))
+        req = urllib.request.Request(url, method="GET", headers={
+            "accept": accept, "user-agent": self.cfg.user_agent})
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+            return resp.read().decode("utf-8")
 
     def _wait_turn(self) -> None:
         """Space request starts at least request_delay_s apart, across threads."""
@@ -79,7 +138,8 @@ class Client:
         if start > now:
             self._sleep(start - now)
 
-    def _get(self, url: str, endpoint: str, params: dict, accept: str, nokia: bool) -> str:
+    def _get(self, url: str, endpoint: str, params: dict, accept: str, nokia: bool,
+             call: ApiCall | None) -> str:
         attempt = 0
         while True:
             self._wait_turn()
@@ -88,13 +148,25 @@ class Client:
                 if nokia:
                     self.stats.nokia_requests += 1
             try:
-                return self._fetch(url, accept, self.timeout_s)
+                body = self._fetch(url, accept, self.timeout_s)
             except urllib.error.HTTPError as e:
                 retryable = e.code >= 500 or e.code == 429
-                message = f"HTTP {e.code} {e.reason}"
+                message = f"HTTP {e.code} {e.reason}" + _said(e)
+                outcome = f"HTTP {e.code}"
             except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
                 retryable = True
                 message = f"{type(e).__name__}: {getattr(e, 'reason', e)}"
+                outcome = "Network error"
+            except Exception:
+                if call is not None:
+                    call.outcomes.append("Request error")
+                raise
+            else:
+                if call is not None:
+                    call.outcomes.append("OK")
+                return body
+            if call is not None:
+                call.outcomes.append(outcome)
             if not retryable or attempt >= self.cfg.max_retries:
                 raise ApiError(endpoint, params, message)
             attempt += 1
@@ -105,19 +177,53 @@ class Client:
     def get_json(self, endpoint: str, **params: Any) -> Any:
         """GET a Smart Nicosia endpoint and return parsed JSON. Raises ApiError."""
         url = sn.build_url(f"{self.cfg.base_url}/{endpoint}", sn.normalize_params(params))
-        body = self._get(url, endpoint, params, "application/json", nokia=True)
-        try:
-            data = json.loads(body)
-        except ValueError as e:
-            raise ApiError(endpoint, params, f"invalid JSON: {e}; body starts {body[:120]!r}")
-        try:
-            return sn.raise_for_incoresoft_error(data)
-        except IncoresoftError as e:
-            raise ApiError(endpoint, params, str(e), kind="incoresoft") from e
+        with self._capture_call(url, endpoint, params, "application/json") as call:
+            body = self._get(url, endpoint, params, "application/json", True, call)
+            try:
+                data = json.loads(body)
+            except ValueError as e:
+                if call is not None:
+                    call.outcomes[-1] = "Invalid JSON"
+                raise ApiError(endpoint, params, f"invalid JSON: {e}", kind="parse") from e
+            try:
+                sn.raise_for_incoresoft_error(data)
+            except IncoresoftError as e:
+                if call is not None:
+                    call.outcomes[-1] = "API error"
+                raise ApiError(endpoint, params, str(e), kind="incoresoft") from e
+            if call is not None:
+                call.entries = count_json_entries(endpoint, data)
+            return data
 
-    def get_text(self, url: str, name: str, accept: str = "application/xml") -> str:
+    def get_text(self, url: str, name: str, accept: str = "application/xml", *,
+                 count_entries: Callable[[str], int | None] | None = None) -> str:
         """GET a non-Nicosia URL (the national traffic feed). Raises ApiError."""
-        return self._get(url, name, {}, accept, nokia=False)
+        with self._capture_call(url, name, {}, accept) as call:
+            body = self._get(url, name, {}, accept, False, call)
+            if call is not None and count_entries is not None:
+                call.entries = count_entries(body)
+                if call.entries is None:
+                    call.outcomes[-1] = "Invalid XML"
+            return body
+
+    def get_public_json(self, url: str, name: str, **params: Any) -> Any:
+        """GET a public JSON API that isn't the city's (Open-Meteo), with query parameters.
+        Raises ApiError, with the service's own reason when it gives one."""
+        full = sn.build_url(url, sn.normalize_params(params))
+        with self._capture_call(full, name, params, "application/json") as call:
+            body = self._get(full, name, params, "application/json", False, call)
+            try:
+                data = json.loads(body)
+            except ValueError as e:
+                if call is not None:
+                    call.outcomes[-1] = "Invalid JSON"
+                raise ApiError(name, params,
+                               f"invalid JSON: {e}; body starts {body[:120]!r}") from None
+            if isinstance(data, dict) and data.get("error"):
+                if call is not None:
+                    call.outcomes[-1] = "API error"
+                raise ApiError(name, params, str(data.get("reason") or "the service refused"))
+            return data
 
     # -- endpoint helpers ----------------------------------------------------------------------
 
@@ -164,6 +270,20 @@ class Client:
             max_pages=max_pages,
             stop=stop,
         )
+
+
+def _said(e: urllib.error.HTTPError) -> str:
+    """What a refusal's body says, briefly (Open-Meteo explains a 400 or 429 in JSON)."""
+    try:
+        body = e.read(400).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - the status line is enough
+        return ""
+    try:
+        reason = json.loads(body).get("reason")
+    except (ValueError, AttributeError):
+        reason = None
+    text = (reason or body).strip().splitlines()[0][:200] if (reason or body).strip() else ""
+    return f": {text}" if text else ""
 
 
 def page_backwards(

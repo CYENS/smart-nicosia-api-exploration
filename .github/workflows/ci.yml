@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
-      - run: uv run pytest -q
+      - run: uv run pytest -n auto --dist loadscope -q
 
   web:
     name: Page (types, lint, build)

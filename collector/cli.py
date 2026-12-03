@@ -1,4 +1,4 @@
-"""Command line: collector run | status | backfill | budget."""
+"""Command line: collector run | status | backfill | weather-backfill | budget."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import json
 import logging
 import logging.handlers
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 from collector import db
 from collector.config import Config, load_config
@@ -77,12 +78,34 @@ def build_parser() -> argparse.ArgumentParser:
                     help="minimum seconds between request starts (default 0.5)")
     bf.add_argument("--reset", action="store_true",
                     help="ignore saved progress and re-page from --until")
+    bf.add_argument("--archive", help="where traffic_lines keeps its archive "
+                                      "(default: data/archive beside the database)")
+    bf.add_argument("--archive-only", action="store_true",
+                    help="traffic_lines: keep the archive, leave the database alone")
+    bf.add_argument("--from-archive", action="store_true",
+                    help="traffic_lines: load the archive into the database, no requests")
+
+    wb = sub.add_parser("weather-backfill",
+                        help="fill the memory with past weather from Open-Meteo, a month at a time")
+    wb.add_argument("--from", dest="first", required=True,
+                    help="the oldest day (UTC), 1940-01-01 at the earliest")
+    wb.add_argument("--to", dest="last", help="the newest day (default: today)")
+    wb.add_argument("--no-air", action="store_true", help="leave out dust and haze")
+    wb.add_argument("--redo", action="store_true", help="fetch months already held again")
+    wb.add_argument("--max-calls", type=int, default=3000,
+                    help="Open-Meteo calls to spend at most, as it counts them (default 3000 of "
+                         "its free 10,000 a day; rerun to continue)")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config, db_path=args.db)
+
+    if args.command in ("budget", "status"):
+        from collector.controls import effective
+
+        cfg = effective(cfg)  # the cadences and switches the admin page set, as a pass uses them
 
     if args.command == "budget":
         from collector.scheduler import estimate_budget, render_budget
@@ -138,8 +161,13 @@ def main(argv: list[str] | None = None) -> int:
             concurrency=args.concurrency,
             delay_s=args.delay,
             reset=args.reset,
+            archive_dir=Path(args.archive) if args.archive else None,
+            archive_only=args.archive_only,
+            from_archive=args.from_archive,
         )
-        bad = set(opts.what) - {"events", "speed", "traffic", "telemetry"}
+        from collector.backfill import KNOWN_WHAT
+
+        bad = set(opts.what) - set(KNOWN_WHAT)
         if bad:
             print(f"unknown --what: {', '.join(sorted(bad))}", file=sys.stderr)
             return 2
@@ -149,6 +177,25 @@ def main(argv: list[str] | None = None) -> int:
               f"{report.devices_done}, pending {report.devices_pending}"
               + ("; stopped at --max-requests (rerun to continue)" if report.stopped_by_budget
                  else ""))
+        for e in report.errors[:20]:
+            print(f"  error: {e}")
+        return 1 if report.errors else 0
+
+    if args.command == "weather-backfill":
+        from collector.scheduler import FileLock, lock_path
+        from collector.weather import WeatherBackfillOptions, run_weather_backfill
+
+        opts = WeatherBackfillOptions(
+            first=date.fromisoformat(args.first),
+            last=date.fromisoformat(args.last) if args.last else db.utcnow().date(),
+            air=not args.no_air, redo=args.redo, max_calls=float(args.max_calls))
+        with FileLock(lock_path(cfg, "weather-backfill")):
+            report = run_weather_backfill(cfg, opts)
+        months = f"{report.months_done} month{'' if report.months_done == 1 else 's'}"
+        print(f"weather backfill: {months} fetched, {report.months_held} already held, "
+              f"{report.hours} hours, {report.air_hours} air hours, "
+              f"{report.calls:.1f} Open-Meteo calls"
+              + ("; stopped at --max-calls (rerun to continue)" if report.stopped_by_cap else ""))
         for e in report.errors[:20]:
             print(f"  error: {e}")
         return 1 if report.errors else 0

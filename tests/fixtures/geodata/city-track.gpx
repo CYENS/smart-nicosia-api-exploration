@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Nicosia twin test fixture" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="35.17042" lon="33.36082">
+    <name>City track start</name>
+    <desc>Meet at the square</desc>
+  </wpt>
+  <trk>
+    <name>Old town walk</name>
+    <desc>Fixture track through Nicosia</desc>
+    <trkseg>
+      <trkpt lat="35.1704" lon="33.3608"><ele>151</ele><time>2026-11-28T09:00:00Z</time></trkpt>
+      <trkpt lat="35.1712" lon="33.3609"><ele>152</ele><time>2026-11-28T09:01:00Z</time></trkpt>
+      <trkpt lat="35.1723" lon="33.3611"><ele>152</ele><time>2026-11-28T09:02:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="35.1726" lon="33.3612"/>
+      <trkpt lat="35.1734" lon="33.3614"/>
+    </trkseg>
+  </trk>
+</gpx>

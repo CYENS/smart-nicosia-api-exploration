@@ -13,7 +13,7 @@ import {
 } from "@/lib/facilities/store"
 import { openLayers } from "@/lib/layers-sheet"
 import { fmtCount } from "@/lib/readouts"
-import { registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerLayerGroup, registerSystemLayer } from "@/lib/registries/layers"
 import { registerTopicSection } from "@/lib/registries/topics"
 
 export const HIRE_GROUP = "hire"
@@ -73,7 +73,7 @@ registerLayerGroup({ id: HIRE_GROUP, label: "Park, charge and hire", order: 3 })
 FAC_KINDS.forEach((kind, i) => {
   registerSystemLayer({
     id: `facility_${kind}`, group: HIRE_GROUP, order: i * 10, label: FAC_LABELS[kind],
-    useOn: () => useFacilities((s) => s.kinds[kind].on),
+    ...layerToggle(useFacilities, (s) => s.kinds[kind].on),
     setOn: (on) => setFacilityOn(kind, on),
     Summary: function Summary() {
       const st = useFacilities((s) => s.kinds[kind])

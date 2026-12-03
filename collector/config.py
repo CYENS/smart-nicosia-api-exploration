@@ -45,7 +45,12 @@ DEFAULT_JOBS: dict[str, JobConfig] = {
     "cameras": JobConfig(60),
     "traffic_daily": JobConfig(24 * 60),
     "traffic_hourly": JobConfig(60),
+    # Every camera's counting lines, per finished hour: what the counting-lines register adds up.
+    "traffic_lines": JobConfig(60),
     "speed": JobConfig(60),
+    # The modelled weather of the hours just gone (Open-Meteo, not the city API): what the city
+    # clock draws at a past moment. The model's hours settle within the hour.
+    "weather": JobConfig(60),
 }
 
 
@@ -58,6 +63,21 @@ class Config:
     base_url: str = "https://nokia.smartnicosia.eu/backend/openapi"
     nap_url: str = (
         "https://www.traffic4cyprus.org.cy/swarco3/api/Data/PredefinedLocationDataPublication"
+    )
+    # Open-Meteo (free, no key): the weather now and just gone, its archive of past forecasts
+    # (every hour since April 2021), the ERA5 reanalysis (since 1940) and the air quality model.
+    open_meteo_url: str = "https://api.open-meteo.com/v1/forecast"
+    open_meteo_history_url: str = "https://historical-forecast-api.open-meteo.com/v1/forecast"
+    open_meteo_archive_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    open_meteo_air_url: str = "https://air-quality-api.open-meteo.com/v1/air-quality"
+    # The point the weather is read at: the twin's centre (chatbot.settings.NICOSIA_CENTER), the
+    # same point the page's live weather reads, so the past and now agree.
+    weather_latitude: float = 35.1725
+    weather_longitude: float = 33.3615
+    weather_catchup_days: int = 30  # after a gap, the weather job catches up this far at most
+    # Sent with every request to a public service that isn't the city's platform.
+    user_agent: str = (
+        "smart-nicosia-chatbot/0.1 (+https://github.com/CYENS/smart-nicosia-api-exploration)"
     )
     tenant: str = "CYTA"
     timezone: str = "Asia/Nicosia"
@@ -82,6 +102,7 @@ class Config:
     alarm_limit: int = 20
     traffic_max_days_per_request: int = 30
     traffic_initial_days: int = 7  # first traffic_daily run fetches this many past days
+    traffic_lines_max_hours: int = 48  # hours traffic_lines catches up on in one run
     speed_group_by: str = "FIVE_MIN"
     speed_line_type: str = "AVERAGE_SPEED"
     speed_max_catchup_days: float = 7.0

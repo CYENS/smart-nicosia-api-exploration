@@ -1,0 +1,10 @@
+{
+  "language_code": "ell",
+  "language_probability": 0.98,
+  "text": "Πόσο κόσμο έχει το κέντρο τώρα;",
+  "words": [
+    {"text": "Πόσο", "start": 0.12, "end": 0.41, "type": "word", "logprob": -0.05},
+    {"text": " ", "start": 0.41, "end": 0.43, "type": "spacing", "logprob": 0.0}
+  ],
+  "transcription_id": "fixture"
+}

@@ -397,6 +397,7 @@ class Environment:
             "open_cells": res["open_cells"],
             "hours": _hours_summary(open_hours, times["daylight_h"]),
             "tiles_missing": area.tiles_missing,
+            "tiles_total": area.tiles_total,
         }
 
     def shade_grid(self, lat: float, lon: float, radius_m: float, at: datetime) -> dict:
@@ -419,7 +420,8 @@ class Environment:
                 "sun": {"altitude_deg": round(sun.altitude, 1), "bearing_deg": round(sun.bearing),
                         "from": compass(sun.bearing)},
                 "shade_pct": round(100 * shaded / open_n, 1) if open_n else None,
-                "tiles_missing": area.tiles_missing}
+                "tiles_missing": area.tiles_missing,
+                "tiles_total": area.tiles_total}
 
     # -- what it is like at a point ----------------------------------------------------------
 

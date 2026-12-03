@@ -226,6 +226,36 @@ class Memory:
                    GROUP BY ALL ORDER BY bucket_start""",
                 [granularity, ids, start, end]).fetchall()
 
+    def traffic_lines(self, granularity: str, start: dt.datetime, end: dt.datetime
+                      ) -> list[TrafficRow]:
+        """Per counting line and bucket, as stored (camera rows with a line name), for the
+        counting-lines register to add up (chatbot/traffic_lines.py). Never summed here."""
+        with self.reading() as con:
+            rows = con.execute(
+                """SELECT granularity, bucket_start, analytics_id, line_name, object_type, dir1,
+                          dir2, total
+                   FROM traffic_counts
+                   WHERE granularity = ? AND analytics_id <> 0 AND line_name <> ''
+                     AND bucket_start >= ? AND bucket_start < ?
+                   ORDER BY bucket_start""", [granularity, start, end]).fetchall()
+        return [TrafficRow(g, b.astimezone(self.tz), a, ln, o, d1, d2, tot)
+                for g, b, a, ln, o, d1, d2, tot in rows]
+
+    def traffic_by_line(self, start: dt.datetime, end: dt.datetime,
+                        analytics_ids: list[int]) -> list[tuple]:
+        """(analytics_id, line_name, object_type, dir1, dir2, total) summed over [start, end)."""
+        if not analytics_ids:
+            return []
+        with self.reading() as con:
+            return con.execute(
+                """SELECT analytics_id, line_name, object_type,
+                          sum(coalesce(dir1, 0)), sum(coalesce(dir2, 0)), sum(coalesce(total, 0))
+                   FROM traffic_counts
+                   WHERE granularity = 'day' AND list_contains(?, analytics_id)
+                     AND bucket_start >= ? AND bucket_start < ?
+                   GROUP BY 1, 2, 3""",
+                [list(analytics_ids), start, end]).fetchall()
+
     def speeds(self, start: dt.datetime, end: dt.datetime) -> list[tuple]:
         """City-wide average speed per hour: the mean of the 5-minute buckets where the
         collector stored them, else the hourly ones the chatbot recorded."""
@@ -425,6 +455,8 @@ def _never_raises(fn):
     slow down or break an answer."""
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
+        if self.paused:  # paused on the admin page: what pages fetch is not kept
+            return
         try:
             with self._lock:
                 fn(self, *args, **kwargs)
@@ -457,6 +489,7 @@ class Recorder:
         self.dropped_rows = 0
         self.last_flush: dt.datetime | None = None
         self.last_error: str | None = None
+        self.paused = False  # set from the admin page (chatbot/collectors.py)
 
     # -- what the chatbot hands over ---------------------------------------------------------
 
@@ -685,7 +718,8 @@ class Recorder:
         self.flush(timeout)
 
     def status(self) -> dict:
-        return {"on": True, "pending_rows": self.pending(), "flushes": self.flushes,
+        return {"on": True, "paused": self.paused, "pending_rows": self.pending(),
+                "flushes": self.flushes,
                 "rows_written": self.rows_written, "busy_retries": self.busy_retries,
                 "dropped_rows": self.dropped_rows,
                 "last_flush": self.last_flush.astimezone(self.memory.tz).strftime(

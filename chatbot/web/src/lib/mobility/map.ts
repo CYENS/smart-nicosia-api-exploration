@@ -17,15 +17,17 @@
    are, so colour never carries it alone. */
 import type { GeoJSONSource, Map as MlMap } from "maplibre-gl"
 
+import { clearHoverCameraOnMap, hoverCameraOnMap } from "@/lib/camera-projection"
 import { useClock } from "@/lib/clock"
 import { useInspector } from "@/lib/inspector"
 import {
-  firstLabelLayer, flyToBounds, getMap, onStyleReady, registerLayerRenderer, setSelection, themedPaint,
+  firstLabelLayer, flyToBounds, getMap, onStyleReady, registerLayerRenderer, setSelection, themedPaint, useMapUi,
   type LayerData,
 } from "@/lib/map/engine"
 import {
-  fetchBuses, fetchRoads, fetchShape, fetchStops, setBusState, setRoadState, useMobility, type BusFilter,
-  type BusesBody, type LiveBus, type RoadsBody,
+  fetchBuses, fetchRoads, fetchShape, fetchStops, fetchTrafficCounts, setBusState, setCountsState,
+  setRoadState, useMobility, type BusFilter, type BusesBody, type LiveBus, type RoadsBody,
+  type TrafficCountsBody, type TrafficMetric,
 } from "@/lib/mobility/store"
 import { registerClickHandler } from "@/lib/registries/map-clicks"
 
@@ -34,8 +36,10 @@ import { registerClickHandler } from "@/lib/registries/map-clicks"
 const BUS_SRC = "mob::buses"
 const STOP_SRC = "mob::stops"
 const ROAD_SRC = "mob::roads"
+const COUNTS_SRC = "mob::traffic-counts"
 const POLL_MS = 15_000 // the server fetches the feed every 30 s; this catches each new one soon
 const ROAD_POLL_MS = 120_000
+const COUNTS_POLL_MS = 300_000
 const FRAME_MS = 66
 const MAX_AHEAD_S = 120
 const EASE_S = 1.2
@@ -57,6 +61,11 @@ export const ROAD_BANDS = [
   { state: "slow", label: "Slow", hint: "35% to 55%" },
   { state: "very_slow", label: "Very slow", hint: "under 35%" },
 ] as const
+
+export const COUNT_COLORS: Record<"night" | "day", Record<TrafficMetric, string>> = {
+  night: { total: "#ffae45", vehicles: "#f5a524", people: "#38bdf8" },
+  day: { total: "#d97706", vehicles: "#c2410c", people: "#0284c7" },
+}
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
@@ -369,12 +378,35 @@ function arrow(color: string) {
   return g.getImageData(0, 0, c.width, c.height)
 }
 
+function countPill(border: string, fill: string, outer: string) {
+  const [c, g] = canvas(52, 34)
+  g.beginPath()
+  g.roundRect(2, 2, 48, 30, 10)
+  g.fillStyle = fill
+  g.fill()
+  g.lineWidth = 5
+  g.strokeStyle = outer
+  g.stroke()
+  g.lineWidth = 2.5
+  g.strokeStyle = border
+  g.stroke()
+  return g.getImageData(0, 0, c.width, c.height)
+}
+
 function onMissingImage(map: MlMap, id: string) {
   if (map.hasImage(id)) return
   if (id.startsWith("mob-pill-")) {
     map.addImage(id, pill(id.slice(9)), { pixelRatio: 2, stretchX: [[14, 30]], stretchY: [[13, 23]], content: [10, 7, 34, 29] })
   } else if (id.startsWith("mob-arrow-")) {
     map.addImage(id, arrow(id.slice(10)), { pixelRatio: 2 })
+  } else if (id.startsWith("mob-count-pill-")) {
+    const [base, metric, tier] = id.slice("mob-count-pill-".length).split("-") as ["night" | "day", TrafficMetric, "high" | "std"]
+    const accent = COUNT_COLORS[base]?.[metric] ?? COUNT_COLORS.night.total
+    const casing = base === "day" ? "#ffffff" : NIGHT
+    const fill = tier === "high" ? accent : (base === "day" ? "#ffffff" : "#101d32")
+    map.addImage(id, countPill(accent, fill, casing), {
+      pixelRatio: 2, stretchX: [[14, 38]], stretchY: [[12, 22]], content: [10, 6, 42, 28],
+    })
   }
 }
 
@@ -393,6 +425,26 @@ function bindOnce(map: MlMap, id: string) {
 }
 
 const DOT_RADIUS: any = ["interpolate", ["linear"], ["zoom"], 10, 2.5, 13, 4.5, 15, 6]
+
+const boundCountHover = new Set<string>()
+function bindCountHover(map: MlMap, id: string) {
+  if (boundCountHover.has(id)) return
+  boundCountHover.add(id)
+  map.on("mousemove", id, (e) => {
+    const f = e.features?.[0]
+    const p = f?.properties as Record<string, any> | undefined
+    const key = p?.id ?? p?.camera
+    if (key === undefined || key === null || key === "") {
+      clearHoverCameraOnMap()
+      return
+    }
+    const center = f?.geometry?.type === "Point"
+      ? (f.geometry.coordinates as [number, number])
+      : undefined
+    hoverCameraOnMap(String(key), center)
+  })
+  map.on("mouseleave", id, () => clearHoverCameraOnMap())
+}
 
 function addBusLayers(map: MlMap) {
   if (map.getSource(BUS_SRC)) { wantBusModel(map); return }
@@ -602,6 +654,198 @@ export function setRoadMoment(at: string | null) {
   if (roadDemand()) void pollRoads()
 }
 
+// -- traffic counts (Smart Nicosia cameras) -----------------------------------------------------
+
+let countsTimer: number | undefined
+let countsCtrl: AbortController | null = null
+let countsMoment: string | null = null
+
+function countRadius(metric: TrafficMetric, maxVal: number): any {
+  const top = Math.max(1, maxVal)
+  const share: any = ["sqrt", ["min", 1, ["/", ["coalesce", ["get", metric], 0], top]]]
+  // Wide and clear at city overview; compacts to an anchor dot beneath the count pill at street zoom.
+  return [
+    "interpolate", ["linear"], ["zoom"],
+    11, ["+", 7, ["*", 14, share]],
+    13.5, ["+", 5.5, ["*", 5.5, share]],
+  ]
+}
+
+function countsPaint(metric: TrafficMetric) {
+  return themedPaint("mob::counts-circle", {
+    "circle-color": { night: COUNT_COLORS.night[metric], day: COUNT_COLORS.day[metric] },
+    "circle-stroke-color": { night: NIGHT, day: "#ffffff" },
+  })
+}
+
+function countBadgeImageExpr(base: "night" | "day", metric: TrafficMetric, maxVal: number): any {
+  const cutoff = Math.max(1, maxVal * 0.4)
+  return [
+    "case",
+    [">=", ["coalesce", ["get", metric], 0], cutoff],
+    `mob-count-pill-${base}-${metric}-high`,
+    `mob-count-pill-${base}-${metric}-std`,
+  ]
+}
+
+function countBadgeTextColor(base: "night" | "day", metric: TrafficMetric, maxVal: number): any {
+  const cutoff = Math.max(1, maxVal * 0.4)
+  return [
+    "case",
+    [">=", ["coalesce", ["get", metric], 0], cutoff],
+    base === "night" ? "#0e1828" : "#ffffff",
+    base === "night" ? "#f1f5f9" : "#0f172a",
+  ]
+}
+
+function addCountLayers(map: MlMap) {
+  if (map.getSource(COUNTS_SRC)) return
+  const { metric, max } = useMobility.getState().counts
+  const base = useMapUi.getState().basemap === "day" ? "day" : "night"
+  const beforeSel = map.getLayer("sel::halo") ? "sel::halo" : undefined
+  map.addSource(COUNTS_SRC, { type: "geojson", data: { type: "FeatureCollection", features: [] } as any })
+  // Placed above 3D buildings, roads, and street labels so camera markers are never buried.
+  map.addLayer({
+    id: "mob::counts-circle",
+    type: "circle",
+    source: COUNTS_SRC,
+    filter: [">", ["get", metric], 0],
+    layout: {
+      "circle-sort-key": ["coalesce", ["get", metric], 0],
+    },
+    paint: {
+      ...countsPaint(metric),
+      "circle-radius": countRadius(metric, max[metric]),
+      "circle-opacity": 0.94,
+      "circle-stroke-width": 2.4,
+    },
+  }, beforeSel)
+  map.addLayer({
+    id: "mob::counts-badge",
+    type: "symbol",
+    source: COUNTS_SRC,
+    minzoom: 12.8,
+    filter: [">", ["get", metric], 0],
+    layout: {
+      "text-field": ["number-format", ["get", metric], {}],
+      "text-font": FONT_BOLD,
+      "text-size": 12,
+      "text-anchor": "bottom",
+      "text-offset": [0, -0.75],
+      "icon-image": countBadgeImageExpr(base, metric, max[metric]),
+      "icon-text-fit": "both",
+      "icon-text-fit-padding": [2, 6, 2, 6],
+      "icon-padding": 3,
+      "text-padding": 3,
+      "text-allow-overlap": false,
+      "icon-allow-overlap": false,
+      "symbol-sort-key": ["-", ["coalesce", ["get", metric], 0]],
+    },
+    paint: {
+      "text-color": countBadgeTextColor(base, metric, max[metric]),
+    },
+  }, beforeSel)
+  for (const id of ["mob::counts-circle", "mob::counts-badge"]) {
+    bindOnce(map, id)
+    bindCountHover(map, id)
+  }
+}
+
+function applyCountMetric(map: MlMap) {
+  if (!map.getLayer("mob::counts-circle")) return
+  const { metric, max } = useMobility.getState().counts
+  const base = useMapUi.getState().basemap === "day" ? "day" : "night"
+  const filter: any = [">", ["get", metric], 0]
+  map.setFilter("mob::counts-circle", filter)
+  map.setLayoutProperty("mob::counts-circle", "circle-sort-key", ["coalesce", ["get", metric], 0])
+  map.setPaintProperty("mob::counts-circle", "circle-radius", countRadius(metric, max[metric]))
+  const p = countsPaint(metric)
+  map.setPaintProperty("mob::counts-circle", "circle-color", p["circle-color"])
+  map.setPaintProperty("mob::counts-circle", "circle-stroke-color", p["circle-stroke-color"])
+  if (map.getLayer("mob::counts-badge")) {
+    map.setFilter("mob::counts-badge", filter)
+    map.setLayoutProperty("mob::counts-badge", "text-field", ["number-format", ["get", metric], {}])
+    map.setLayoutProperty("mob::counts-badge", "icon-image", countBadgeImageExpr(base, metric, max[metric]))
+    map.setLayoutProperty("mob::counts-badge", "symbol-sort-key", ["-", ["coalesce", ["get", metric], 0]])
+    map.setPaintProperty("mob::counts-badge", "text-color", countBadgeTextColor(base, metric, max[metric]))
+  }
+}
+
+async function pollTrafficCounts() {
+  window.clearTimeout(countsTimer)
+  if (!useMobility.getState().counts.on) return
+  const map = getMap()
+  if (!document.hidden && map) {
+    countsCtrl?.abort()
+    const mine = (countsCtrl = new AbortController())
+    if (useMobility.getState().counts.status === "idle") setCountsState({ status: "loading" })
+    try {
+      const fc: TrafficCountsBody = await fetchTrafficCounts(countsMoment, mine.signal)
+      const src = map.getSource(COUNTS_SRC) as GeoJSONSource | undefined
+      src?.setData(fc as any)
+      setCountsState({
+        status: fc.meta.status,
+        error: fc.meta.error,
+        cameras: fc.meta.cameras,
+        total: fc.meta.total,
+        people: fc.meta.people,
+        vehicles: fc.meta.vehicles,
+        speedKmh: fc.meta.speed_kmh,
+        day: fc.meta.day,
+        at: fc.meta.at,
+        busiest: fc.meta.busiest,
+        max: fc.meta.max,
+      })
+      applyCountMetric(map)
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        setCountsState({ status: "unavailable", error: (e as Error).message })
+      }
+    }
+  }
+  if (!countsMoment) countsTimer = window.setTimeout(pollTrafficCounts, COUNTS_POLL_MS)
+}
+
+function syncTrafficCounts() {
+  const map = getMap()
+  if (!map) return
+  onStyleReady(() => {
+    if (useMobility.getState().counts.on) {
+      addCountLayers(map)
+      void pollTrafficCounts()
+    } else {
+      for (const id of ["mob::counts-badge", "mob::counts-circle"]) {
+        if (map.getLayer(id)) map.removeLayer(id)
+      }
+      if (map.getSource(COUNTS_SRC)) map.removeSource(COUNTS_SRC)
+      window.clearTimeout(countsTimer)
+      countsCtrl?.abort()
+      setCountsState({ status: "idle" })
+    }
+  })
+}
+
+export function setTrafficCountsOn(on: boolean) {
+  setCountsState({ on })
+  syncTrafficCounts()
+}
+
+export function setTrafficCountsMetric(metric: TrafficMetric) {
+  setCountsState({ metric })
+  const map = getMap()
+  if (map) onStyleReady(() => applyCountMetric(map))
+}
+
+export function setTrafficCountsMoment(at: string | null) {
+  if (at === countsMoment) return
+  countsMoment = at
+  if (useMobility.getState().counts.on) void pollTrafficCounts()
+}
+
+export function refreshTrafficCounts() {
+  if (useMobility.getState().counts.on) void pollTrafficCounts()
+}
+
 // -- answers --------------------------------------------------------------------------------------
 
 registerLayerRenderer({
@@ -654,13 +898,14 @@ registerClickHandler({
 
 // -- the Mobility workspace's view ------------------------------------------------------------------
 
-let before: { buses: boolean; roads: boolean } | null = null
+let before: { buses: boolean; roads: boolean; counts: boolean } | null = null
 
 export function enterMobilityView() {
   const s = useMobility.getState()
-  before = { buses: s.buses.on, roads: s.roads.on }
+  before = { buses: s.buses.on, roads: s.roads.on, counts: s.counts.on }
   setBusesOn(true)
   setRoadsOn(true)
+  setTrafficCountsOn(true)
   if (getMap()) flyToBounds([33.318, 35.125, 33.395, 35.178]) // the measured avenues and the centre
 }
 
@@ -668,6 +913,7 @@ export function leaveMobilityView() {
   if (!before) return
   setBusesOn(before.buses)
   setRoadsOn(before.roads)
+  setTrafficCountsOn(before.counts)
   before = null
 }
 
@@ -688,14 +934,19 @@ export function startMobilityMap() {
     if (document.hidden) return
     if (busDemand()) void pollBuses()
     if (roadDemand()) void pollRoads()
+    if (useMobility.getState().counts.on) void pollTrafficCounts()
   })
-  // Road speeds follow the city clock (read from the twin's memory at its moment); the buses
-  // hide while it is in the past. A moment that keeps moving (a replay) is read once it rests.
+  // Road speeds and camera counts follow the city clock (read from the twin's memory at its moment);
+  // the buses hide while it is in the past. A moment that keeps moving (a replay) is read once it rests.
   let clockTimer: number | undefined
   useClock.subscribe((st, prev) => {
     if (st.at === prev.at) return
     window.clearTimeout(clockTimer)
-    clockTimer = window.setTimeout(() => setRoadMoment(st.at === null ? null : String(st.at)), st.playing ? 600 : 150)
+    clockTimer = window.setTimeout(() => {
+      const m = st.at === null ? null : String(st.at)
+      setRoadMoment(m)
+      setTrafficCountsMoment(m)
+    }, st.playing ? 600 : 150)
     setBusState({ paused: st.at !== null })
   })
   // Opening a bus or a road brings its live layer with it, and closing it lets it go again.
@@ -707,5 +958,12 @@ export function startMobilityMap() {
     kind = k
     if (k === "bus" || was === "bus") syncBuses()
     if (k === "road_segment" || was === "road_segment") syncRoads()
+  })
+  let basemap = useMapUi.getState().basemap
+  useMapUi.subscribe((st) => {
+    if (st.basemap === basemap) return
+    basemap = st.basemap
+    const map = getMap()
+    if (map && useMobility.getState().counts.on) onStyleReady(() => applyCountMetric(map))
   })
 }

@@ -40,8 +40,9 @@ class Source:
         return asdict(self)
 
 
-GROUPS = ("City sensors", "Mobility", "Weather", "Hazards", "Map, places and routes", "Buildings",
-          "Energy", "This twin", "Figures the scenarios assume")
+GROUPS = ("City sensors", "Mobility", "Sky", "Weather", "Hazards", "Urban fabric",
+          "Map, places and routes", "Buildings", "Energy", "Tonight in Nicosia",
+          "Accommodation", "This twin", "Figures the scenarios assume")
 
 SOURCES: tuple[Source, ...] = (
     Source(
@@ -200,6 +201,17 @@ SOURCES: tuple[Source, ...] = (
         refresh="Every 15 minutes",
         credit="Weather: Open-Meteo"),
     Source(
+        "weather_history", "Past weather (Open-Meteo and ERA5)", "the weather archive",
+        "Open-Meteo, with the ECMWF ERA5 reanalysis from the Copernicus Climate Change Service",
+        "The weather over central Nicosia hour by hour, kept in the twin's memory for the city "
+        "clock: Open-Meteo's archive of past forecasts from April 2021, with every field the map "
+        "draws, and the ERA5 reanalysis back to 1940, coarser and without visibility. Saharan "
+        "dust from 2019 (CAMS). Filled by the weather job and the admin page's weather backfill",
+        "Weather", url="https://open-meteo.com/en/docs/historical-forecast-api",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Every hour while collecting; older years when a backfill runs",
+        credit="Past weather: Open-Meteo, ERA5 (Copernicus)"),
+    Source(
         "rainviewer", "RainViewer rain radar", "RainViewer", "RainViewer",
         "Where it rains: the radar of the last two hours, ten minutes apart",
         "Weather", url="https://www.rainviewer.com/api.html",
@@ -289,6 +301,32 @@ SOURCES: tuple[Source, ...] = (
         refresh="Fetched once per area, then kept",
         credit="Buildings: DLS Cyprus"),
     Source(
+        "duty_pharmacies", "Nicosia pharmacies on duty", "the Ministry of Health roster",
+        "Ministry of Health, Pharmaceutical Services, through data.gov.cy",
+        "The six Nicosia pharmacies on overnight duty each night until 08:00 next morning, "
+        "discovered from the quarterly Nicosia schedule with street directions and pharmacy phone",
+        "Tonight in Nicosia", url="https://www.data.gov.cy/el/resource/leykosia",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Read at most once every 12 hours and stored in the twin's memory",
+        credit="Duty pharmacies: data.gov.cy"),
+    Source(
+        "dls_addresses", "Official DLS street addresses (INSPIRE AD_Addresses)", "DLS official addresses",
+        "Department of Lands and Surveys, Republic of Cyprus",
+        "Official Greater Nicosia street addresses used alongside OpenStreetMap and Overture to "
+        "locate duty pharmacies and venues with clear precision",
+        "Tonight in Nicosia",
+        url="https://eservices.dls.moi.gov.cy/inspire/rest/services/INSPIRE/AD_Addresses/MapServer",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Queried per street on demand and cached for 30 days",
+        credit="Addresses: DLS INSPIRE AD_Addresses"),
+    Source(
+        "visit_cyprus", "Visit Cyprus events calendar", "Visit Cyprus",
+        "Deputy Ministry of Tourism, Republic of Cyprus",
+        "Festivals, concerts, theatre and exhibitions across Nicosia, with times and venues",
+        "Tonight in Nicosia", url="https://www.visitcyprus.com/events/",
+        refresh="Read at most once every 6 hours and stored in the twin's memory",
+        credit="Events: Visit Cyprus"),
+    Source(
         "dls_lidar", "LiDAR flight of 2019 (DLS surface model)", "the 2019 LiDAR flight",
         "Department of Lands and Surveys: the surface model (half a metre a cell) and the terrain "
         "model of its 2019 flight, published as open files",
@@ -305,6 +343,12 @@ SOURCES: tuple[Source, ...] = (
         "Buildings", url="https://ndlgo.org.cy/en/hazardousbldslist/",
         refresh="Read again once a day, with a saved copy when a register can't be read",
         credit="Registers: ΕΟΑ"),
+    Source(
+        "nasa_eclipses", "NASA solar eclipse predictions", "NASA GSFC",
+        "Fred Espenak, NASA's Goddard Space Flight Center",
+        "Published Besselian elements underlying the sampled solar eclipse paths and shadows in the geodata catalog",
+        "Weather", url="https://eclipse.gsfc.nasa.gov/SEcat5/beselm.html",
+        credit="Eclipse predictions: Fred Espenak, NASA GSFC"),
     Source(
         "twin_memory", "The twin's memory", "the twin's memory", "This twin",
         "History, the usual for each hour, and the city clock: what the sources above reported, "
@@ -390,6 +434,130 @@ SOURCES: tuple[Source, ...] = (
         "Hazards", url="https://www.geoboundaries.org/",
         licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
         refresh="A copy kept with the twin"),
+    Source(
+        "flightradar24", "Live flights (Flightradar24)", "Flightradar24",
+        "Flightradar24 AB",
+        "Flights over Cyprus and its approaches, and every flight to or from Larnaca and Paphos "
+        "wherever it is: callsign, flight number, airline, origin and "
+        "destination, aircraft type and registration, altitude, speed, vertical rate and squawk, "
+        "and a flight's whole trail when it is opened. Read from the feed behind Flightradar24's "
+        "own web map, which is not an open data service: the twin uses it without permission, "
+        "against Flightradar24's terms, and it may stop answering at any time",
+        "Sky",
+        url="https://www.flightradar24.com/",
+        licence="Proprietary, no reuse licence (unofficial use, against its terms)",
+        licence_url="https://www.flightradar24.com/terms-and-conditions",
+        refresh="One request for the whole island every 12 seconds and one for Larnaca and "
+                "Paphos flights every 30 seconds at most while open; a "
+                "flight's details only when it is opened, kept 5 minutes; recorded for 24 hours",
+        credit="Flights: Flightradar24 (unofficial)"),
+    Source(
+        "adsb_lol", "Live aircraft (adsb.lol)", "adsb.lol",
+        "adsb.lol community ADS-B network",
+        "Aircraft over Cyprus when the Flightradar24 feed fails or is switched off (altitude, "
+        "speed, track and type; community receiver coverage around Cyprus is partial, "
+        "especially on quiet evenings)",
+        "Sky",
+        url="https://api.adsb.lol/docs",
+        licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
+        refresh="Every 30 seconds at most while it stands in; recorded for 24 hours",
+        credit="Aircraft: adsb.lol, ODbL"),
+    Source(
+        "celestrak_iss", "International Space Station orbit (CelesTrak)", "CelesTrak",
+        "CelesTrak, from US Space Force Two-Line Elements",
+        "ISS orbital elements used to compute visible twilight passes over Nicosia and forecast ground tracks",
+        "Sky",
+        url="https://celestrak.org/NORAD/elements/",
+        refresh="Orbital elements cached for 12 hours. Predictions computed locally.",
+        credit="ISS orbit: CelesTrak"),
+    Source(
+        "cynap_its", "PWD CCTV & traffic detector sites (CyNAP)", "CyNAP ITS sites",
+        f"Public Works Department, {MINISTRY}",
+        "Locations of 13 highway and arterial CCTV sites and 39 urban loop and cycle detectors "
+        "in Nicosia (static site inventory; no live video is published)",
+        "Mobility",
+        url="https://traffic4cyprus.org.cy/dataset/cctv",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Cached once a day",
+        credit="ITS sites: PWD / CyNAP, CC BY 4.0"),
+    Source(
+        "swarco_traffic", "Swarco traffic loop measurements (CyNAP)", "Swarco loop measurements",
+        f"Public Works Department, {MINISTRY}",
+        "MeasuredDataPublication feed for urban traffic counters (currently returns 92 site "
+        "references with no live measured values)",
+        "Mobility",
+        url="https://traffic4cyprus.org.cy/dataset/trafficsensors",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Checked non-intrusively every 15 minutes while active",
+        credit="Swarco feed: PWD / CyNAP, CC BY 4.0"),
+    Source(
+        "cynap_gradients", "Road network gradients (CyNAP)", "the road gradients feed", MINISTRY,
+        "Road gradient percentages every 100 m across Cyprus, flagging moderate (>5%) and steep "
+        "(>8%) stretches for step-free accessibility and cycling",
+        "Urban fabric",
+        url="https://traffic4cyprus.org.cy/dataset/road_network_gradients",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Read again once a day, keeping a saved copy if it cannot be read",
+        credit="Slopes: traffic4cyprus, CC BY 4.0"),
+    Source(
+        "kontur_population", "Population hexagons (Kontur)", "Kontur 2022 population",
+        "Kontur (via HDX)",
+        "Modelled 2022 population in H3 resolution-8 hexagons (~0.7 km²), covering both sides of "
+        "the buffer zone; produced for visualisation",
+        "Urban fabric",
+        url="https://data.humdata.org/dataset/kontur-population-cyprus",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Static 2022 release, clipped offline to Greater Nicosia",
+        credit="Population: Kontur 2022, CC BY 4.0"),
+    Source(
+        "landsat_lst", "Summer morning ground surface temperature (Landsat 8/9)",
+        "Landsat ground heat",
+        "USGS, via Microsoft Planetary Computer",
+        "Summer morning (~10:30 local) land surface temperature composited from clear Landsat "
+        "Collection 2 Level-2 thermal scenes (100 m band, ground skin temperature, not air temperature)",
+        "Urban fabric",
+        url="https://planetarycomputer.microsoft.com/dataset/landsat-c2-l2",
+        licence="USGS Public Domain",
+        licence_url="https://www.usgs.gov/information-policies-and-copyrights",
+        refresh="Seasonal summer composite, built offline",
+        credit="Surface heat: USGS Landsat"),
+    Source(
+        "overture_base", "Overture Maps base infrastructure and land use", "Overture base layers",
+        "Overture Maps Foundation",
+        "Parks, green land use, schools, pedestrian crossings, benches, recycling points and kerbs "
+        "across Greater Nicosia",
+        "Urban fabric",
+        url="https://docs.overturemaps.org/attribution/",
+        licence="CDLA-Permissive-2.0 (some rows ODbL)",
+        licence_url="https://cdla.dev/permissive-2-0/",
+        refresh="Clipped from Overture monthly release during build",
+        credit="Base layers: Overture Maps"),
+    Source(
+        "trivago_mcp", "Trivago accommodation search (MCP)", "Trivago MCP",
+        "trivago N.V.",
+        "Live accommodation rates, ratings, amenities and monthly price trends aggregated across "
+        "Booking.com, Airbnb, Agoda, Trip.com and hotel sites in Nicosia and worldwide",
+        "Accommodation",
+        url="https://mcp.trivago.com/mcp",
+        refresh="Queried live per search and cached for 15 minutes",
+        credit="Stays: Trivago MCP"),
+    Source(
+        "stayker_mcp", "1Stay direct hotel rates (MCP)", "1Stay MCP",
+        "1Stay",
+        "Direct hotel rates, room bed types, nightly breakdowns and cancellation policies",
+        "Accommodation",
+        url="https://mcp.stayker.com/mcp",
+        refresh="Queried live per search and property detail request",
+        credit="Direct rates: 1Stay MCP"),
+    Source(
+        "booking_mcp", "Booking.com Demand API (MCP)", "Booking.com MCP",
+        "Booking.com B.V.",
+        "Optional official Booking.com partner inventory and rates when affiliate credentials "
+        "are configured",
+        "Accommodation",
+        url="https://demandapi-mcp.booking.com/v1/sp/mcp/",
+        refresh="Queried live per search when affiliate credentials are set",
+        credit="Stays: Booking.com MCP"),
 )
 
 BY_ID: dict[str, Source] = {s.id: s for s in SOURCES}
@@ -404,6 +572,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_traffic": ("smart_nicosia", "valhalla"),
     "get_speed": ("smart_nicosia",),
     "get_weather": ("open_meteo",),
+    "set_city_time": ("twin_memory", "weather_history"),
     "geocode": ("geocoding",),
     "find_places": ("openstreetmap", "overture"),
     "locate_web_places": ("web_search", "geocoding", "openstreetmap", "overture"),
@@ -424,7 +593,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "find_chargers": ("nap_chargers",),
     "find_bikes": ("nap_nextbike", "nextbike_live", "nap_bolt", "nap_public_works"),
     "list_incidents": ("twin_memory", "smart_nicosia"),
-    "explain_incident": ("twin_memory", "smart_nicosia", "open_meteo"),
+    "explain_incident": ("twin_memory", "smart_nicosia", "open_meteo", "weather_history"),
     "create_watch": ("smart_nicosia",),
     "sun_and_shade": ("dls",),
     "environment_surface": ("smart_nicosia", "open_meteo"),
@@ -444,6 +613,16 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "compare_with_reference": ("smart_nicosia", "eea_air", "met_stations", "twin_memory"),
     "get_grid": ("tso_grid", "oil_co2", "twin_memory", "openstreetmap"),
     "get_hazards": ("emsc", "meteoalarm", "effis", "geoboundaries", "twin_memory"),
+    "whats_on_tonight": ("duty_pharmacies", "dls_addresses", "visit_cyprus", "openstreetmap"),
+    "get_sky": ("flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"),
+    "get_its_infrastructure": ("cynap_its", "swarco_traffic"),
+    "heat_exposure": ("landsat_lst", "kontur_population", "overture_base", "dls"),
+    "accessibility_15min": ("openstreetmap", "overture", "overture_base", "bus_timetable", "cynap_gradients", "kontur_population"),
+    "population_reach": ("kontur_population", "overture_base"),
+    "geodesic_buffer": ("geocoding", "openstreetmap", "overture"),
+    "search_accommodation": ("trivago_mcp", "stayker_mcp", "booking_mcp", "openstreetmap", "overture"),
+    "get_accommodation_details": ("stayker_mcp", "trivago_mcp"),
+    "get_accommodation_price_trends": ("trivago_mcp",),
 }
 
 _tool: ContextVar[str | None] = ContextVar("source_tool", default=None)

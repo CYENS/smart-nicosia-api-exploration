@@ -9,7 +9,8 @@ import { apply, invert } from "@/lib/weather/mat4"
 import { program, type Camera } from "@/lib/weather/ground"
 import type { Rain } from "@/lib/weather/look"
 
-const MAX_DROPS = 7000
+const DOWNPOUR_DROPS = 7000 // a downpour's drops (a share of 1)
+const MAX_DROPS = DOWNPOUR_DROPS * 2 // with the rain turned up to twice as many
 
 const VERT = `
 attribute vec4 a_drop;    // id, a random number, another, the phase of its life
@@ -54,7 +55,7 @@ void main() {
   float len = length(d);
   vec2 along = len > 0.001 ? d / len : vec2(0.0, -1.0);
   vec2 across = vec2(-along.y, along.x);
-  float w = u_width * mix(1.7, 0.6, s);
+  float w = u_width * mix(1.7, 0.9, s); // the farthest still a pixel wide, or they flicker out
   vec2 p = mix(pt, ph, a_corner.x) + across * a_corner.y * w * 0.5 + along * (a_corner.x * 2.0 - 1.0) * w * 0.5;
   gl_Position = vec4(p / (0.5 * u_px), 0.0, 1.0);
 }
@@ -208,7 +209,7 @@ export class RainOverlay {
     gl.uniform3f(L.u_color!, ...rain.color)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    const drops = Math.round(MAX_DROPS * rain.share * this.quality * this.quiet)
+    const drops = Math.min(MAX_DROPS, Math.round(DOWNPOUR_DROPS * rain.share * this.quality * this.quiet))
     gl.drawArrays(gl.TRIANGLES, 0, drops * 6)
   }
 }

@@ -25,6 +25,7 @@ import base64
 import logging
 import math
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -131,6 +132,7 @@ class Area:
     lon: float
     cell: float  # metres per cell
     tiles_missing: int = 0
+    tiles_total: int = 0
     _cache: dict = field(default_factory=dict)
 
     @property
@@ -280,7 +282,8 @@ class Shade:
                 self._tiles.popitem(last=False)
         return cells
 
-    def grid(self, x0: int, y0: int, x1: int, y1: int, fetch: bool = True) -> tuple[np.ndarray, int]:
+    def grid(self, x0: int, y0: int, x1: int, y1: int, fetch: bool = True,
+             deadline_s: float = 20.0) -> tuple[np.ndarray, int]:
         """The height grid over global pixels [x0, x1) by [y0, y1), and how many of the DLS
         tiles it needs could not be read."""
         h = np.zeros((y1 - y0, x1 - x0), dtype=np.float32)
@@ -288,10 +291,12 @@ class Shade:
         tx0, tx1 = (x0 - 64) // TILE_PX, (x1 + 64) // TILE_PX
         ty0, ty1 = (y0 - 64) // TILE_PX, (y1 + 64) // TILE_PX
         missing = 0
+        t0 = time.monotonic()
         for tx in range(tx0, tx1 + 1):
             for ty in range(ty0, ty1 + 1):
+                use_fetch = fetch and (time.monotonic() - t0 <= deadline_s)
                 try:
-                    cells = self._tile_cells(tx, ty, fetch)
+                    cells = self._tile_cells(tx, ty, use_fetch)
                 except Exception as e:  # noqa: BLE001 - a tile the DLS won't give: open ground
                     log.info("DLS tile %s,%s for shade failed: %s", tx, ty, e)
                     cells = None
@@ -321,14 +326,18 @@ class Shade:
                 return self._areas[key]
         x0, y0 = cx - half - margin, cy - half - margin
         x1, y1 = cx + half + margin, cy + half + margin
+        tx0, tx1 = (x0 - 64) // TILE_PX, (x1 + 64) // TILE_PX
+        ty0, ty1 = (y0 - 64) // TILE_PX, (y1 + 64) // TILE_PX
+        tiles_total = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
         heights, missing = self.grid(x0, y0, x1, y1, fetch)
         n = 2 * half
         area = Area(heights, (y0, x0), (margin, margin + n, margin, margin + n), lat, lon, cm,
-                    missing)
-        with self._lock:
-            self._areas[key] = area
-            while len(self._areas) > AREA_CACHE:
-                self._areas.popitem(last=False)
+                    missing, tiles_total)
+        if missing == 0:
+            with self._lock:
+                self._areas[key] = area
+                while len(self._areas) > AREA_CACHE:
+                    self._areas.popitem(last=False)
         return area
 
     def along(self, path: list[list[float]], start: datetime, speed_mps: float = 1.3,

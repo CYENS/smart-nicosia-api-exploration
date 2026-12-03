@@ -5,6 +5,7 @@ fetched; this route never asks a source anything."""
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -142,6 +143,24 @@ def _memory(agent) -> dict:
     return status("live", note=None, holds_from=earliest)
 
 
+def _weather_history(agent) -> dict:
+    """How far back the memory holds the weather, and how fresh its newest hour is."""
+    from chatbot.weather_memory import weather_of
+
+    if agent.memory is None:
+        return status("unavailable", note="the twin's memory is off")
+    span = weather_of(agent).span()
+    if span["to"] is None:
+        return status("waiting", note="nothing kept yet: start collecting, or backfill the "
+                                      "weather on the admin page")
+    newest = span["to"].timestamp()
+    old = time.time() - newest > 3 * 3600
+    return status("stalled" if old else "live", newest,
+                  f"hours from {span['from']:%d %b %Y}" + ("; nothing new while collection is "
+                                                          "off" if old else ""),
+                  holds_from=_iso(span["from"].timestamp()))
+
+
 def _overture(agent) -> dict:
     """The release the twin's copy was cut from, and whether the last look for a newer one
     worked."""
@@ -275,17 +294,168 @@ def _hazards(feed: str) -> Callable:
     return probe
 
 
+def _duty_pharmacies(agent) -> dict:
+    t = getattr(agent, "tonight", None)
+    if t is None:
+        return status(None)
+    r = t.roster
+    if not r.rows:
+        return status("unavailable" if r.error else "waiting",
+                      note=r.error or "loading Nicosia quarterly duty roster")
+    note = f"{len(r.rows)} duty shifts" + (f"; refresh failed ({r.error})" if r.error else "")
+    return status("stale" if r.error else "live", r.fetched_at or None, note)
+
+
+def _dls_addresses(agent) -> dict:
+    t = getattr(agent, "tonight", None)
+    if t is None:
+        return status(None)
+    c = t.dls_addr
+    if not c._streets and not c.last_read_at:
+        return status("waiting", note="queried per street when matching duty addresses")
+    note = f"{len(c._streets)} street lookups cached"
+    if c.last_error:
+        return status("stale", c.last_read_at or None, f"{note}; {c.last_error}")
+    return status("live", c.last_read_at or None, note)
+
+
+def _visit_cyprus(agent) -> dict:
+    t = getattr(agent, "tonight", None)
+    if t is None:
+        return status(None)
+    cal = t.calendar
+    if not cal.fetched_at and not cal.error and not cal.events:
+        return status("waiting", note="loading Visit Cyprus Nicosia events calendar")
+    if cal.error and not cal.events:
+        return status("unavailable", note=cal.error)
+    note = f"{len(cal.events)} upcoming Nicosia events"
+    if cal.error:
+        return status("stale", cal.fetched_at or None, f"{note}; {cal.error}")
+    return status("live", cal.fetched_at or None, note)
+
+
+def _flightradar24(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    fr = getattr(sky, "flightradar", None) if sky is not None else None
+    hit = fr.health() if fr is not None else None
+    if hit is not None and not hit.get("enabled"):
+        return status("unavailable", note="switched off in the settings (CHATBOT_FLIGHTRADAR24); adsb.lol stands in")
+    if hit is None:
+        return status("waiting", note="read while the aircraft layer is on the map")
+    if hit.get("error"):
+        at = hit.get("read_ok_at") or hit.get("read_at")
+        return status("stale" if hit.get("read_ok_at") else "unavailable", at,
+                      f"{hit['error']}; adsb.lol stands in")
+    return status("live", hit.get("read_ok_at"), f"{hit['count']} flights over Cyprus (unofficial feed)")
+
+
+def _adsb(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    hit = sky.aircraft.health() if sky is not None else None
+    if hit is None:
+        fr = getattr(sky, "flightradar", None) if sky is not None else None
+        if fr is not None and fr.enabled and fr.read_ok_at is not None:
+            return status("waiting", note="standing by while Flightradar24 answers")
+        return status("waiting", note="read while the aircraft layer is on the map")
+    if hit.get("error"):
+        at = hit.get("read_ok_at") or hit.get("read_at")
+        return status("stale" if hit.get("read_ok_at") else "unavailable", at, hit["error"])
+    note = f"{hit['count']} aircraft over Cyprus (partial community coverage)"
+    if hit.get("live_feed") == "flightradar24":
+        note = "standing by while Flightradar24 answers"
+    return status("live", hit.get("read_ok_at"), note)
+
+
+def _iss(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    tracker = sky.iss if sky is not None else getattr(agent, "iss", None)
+    hit = tracker.health() if tracker is not None else None
+    if hit is None:
+        return status("waiting", note="read for the Outside card and City Clock ISS marks")
+    if hit.get("error"):
+        at = hit.get("read_ok_at") or hit.get("read_at")
+        return status("stale" if hit.get("read_ok_at") else "unavailable", at, hit["error"])
+    epoch = hit.get("tle_epoch")
+    return status("live", hit.get("read_ok_at"), f"TLE epoch {epoch}" if epoch else None)
+
+
+def _cynap_its(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    hit = sky.its.health() if sky is not None else None
+    if hit is None:
+        return status("waiting", note="read when PWD traffic detectors and CCTV are on the map")
+    if hit.get("error"):
+        has_sites = bool(hit.get("cctv") or hit.get("detectors"))
+        at = hit.get("read_ok_at") if has_sites else hit.get("read_at")
+        return status("stale" if has_sites else "unavailable", at, hit["error"])
+    return status("live", hit.get("read_ok_at"),
+                  f"{hit['cctv']} CCTV and {hit['detectors']} detector sites in Nicosia")
+
+
+def _swarco(agent) -> dict:
+    sky = getattr(agent, "sky", None)
+    hit = sky.its.swarco_health() if sky is not None else None
+    if hit is None:
+        return status("waiting", note="checked when the PWD ITS inventory is read")
+    if hit.get("error"):
+        return status("unavailable", hit.get("read_at"), hit["error"])
+    if hit.get("has_values"):
+        return status("live", hit.get("read_at"), f"{hit['measured_count']} live flow values arriving")
+    return status("stalled", hit.get("read_at"),
+                  f"{hit.get('site_refs', 0)} site references published, no measured values yet")
+
+
+def _cynap_gradients(agent) -> dict:
+    fab = getattr(agent, "fabric", None)
+    if fab is None:
+        return status(None)
+    h = fab.gradients.health()
+    return status(h.get("state"), h.get("as_of"), h.get("note"))
+
+
+def _accommodation(provider_id: str) -> Callable:
+    def probe(agent) -> dict:
+        acc = getattr(agent, "accommodation", None)
+        if acc is None:
+            return status(None)
+        h = acc.provider_health(provider_id)
+        return status(h.get("state"), h.get("as_of"), h.get("note"))
+    return probe
+
+
+def _fabric_bundle(agent, part: str) -> dict:
+    fab = getattr(agent, "fabric", None)
+    if fab is None or not fab.ready:
+        return status("waiting", note="run python -m chatbot.fabric build to generate the Greater Nicosia bundle")
+    s = fab.summary()
+    built_at = fab._bundle.get("built_at")
+    if part == "kontur":
+        return status("live", built_at, f"{s['hex_count']} H3 hexagons, {s['population_total_2022']:,} modelled 2022 residents")
+    if part == "landsat":
+        h = s["heat"]
+        if not h.get("scenes_used"):
+            return status("waiting", note="no Landsat composite built yet")
+        return status("live", built_at, f"{h['scenes_used']} clear scenes ({h.get('date_from')} to {h.get('date_to')}), median {h.get('median_c')} °C ground (~10:30)")
+    return status("live", built_at, f"release {s.get('overture_release') or 'local'}")
+
+
 PROBES: dict[str, Callable] = {
     "met_stations": lambda a: _station_feed(a, "met"),
     "eea_air": lambda a: _station_feed(a, "eea"),
     "smart_nicosia": lambda a: _cached("city"),
     "open_meteo": lambda a: _cached("weather"),
+    "weather_history": _weather_history,
     "bus_live": _bus_live,
     "bus_timetable": _timetable,
     "road_speeds": _roads,
     "waze_alerts": _road_reports("waze_alerts"),
     "traffic_events": _road_reports("traffic_events"),
     "waze_traffic": _road_reports("waze_traffic"),
+    "cynap_its": _cynap_its,
+    "swarco_traffic": _swarco,
+    "flightradar24": _flightradar24,
+    "adsb_lol": _adsb,
+    "celestrak_iss": _iss,
     "registers": _registers,
     "twin_memory": _memory,
     "overture": _overture,
@@ -307,6 +477,16 @@ PROBES: dict[str, Callable] = {
     "emsc": _hazards("earthquakes"),
     "meteoalarm": _hazards("warnings"),
     "effis": _hazards("fire"),
+    "duty_pharmacies": _duty_pharmacies,
+    "dls_addresses": _dls_addresses,
+    "visit_cyprus": _visit_cyprus,
+    "cynap_gradients": _cynap_gradients,
+    "kontur_population": lambda a: _fabric_bundle(a, "kontur"),
+    "landsat_lst": lambda a: _fabric_bundle(a, "landsat"),
+    "overture_base": lambda a: _fabric_bundle(a, "overture"),
+    "trivago_mcp": _accommodation("trivago_mcp"),
+    "stayker_mcp": _accommodation("stayker_mcp"),
+    "booking_mcp": _accommodation("booking_mcp"),
 }
 
 

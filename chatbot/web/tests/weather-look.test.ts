@@ -5,8 +5,8 @@ import { test } from "node:test"
 
 import { lightFor, skyAt, skyFor } from "../src/lib/map/sky.ts"
 import {
-  CLEAR, clearSkyFor, conditionsOf, fogAmount, groundFor, isClear, lampsFor, mixConditions, rainAmount, rainFor,
-  sunlightFor, weatherLight, weatherSky, weatherWord, type Weather,
+  CLEAR, RAIN_TUNING, clearSkyFor, conditionsOf, fogAmount, groundFor, isClear, lampsFor, mixConditions, rainAmount, rainFor,
+  rainTuningOf, sunlightFor, weatherLight, weatherSky, weatherWord, type Weather,
 } from "../src/lib/weather/look.ts"
 
 const NOON = skyAt(new Date("2026-11-17T10:00:00Z")) // 12:00 in Nicosia, a clear day
@@ -65,6 +65,34 @@ test("rain: drops, wet streets, halo on the lamps", () => {
   const after = conditionsOf({ ...overcast, rain_mm: 0, wet_mm: 1.5 })
   assert.equal(rainFor(after, NOON), null)
   assert.ok(after.wet > 0.5 && lampsFor(after).streets > 1)
+})
+
+test("light rain is fewer drops, each still seen", () => {
+  // 0.1 mm an hour under a full overcast, as on 30 Nov: the now line says "Light rain", so the
+  // map shows it. On the day map the streaks were once drawn too faint to see at all.
+  const drizzle: Weather = { ...overcast, cloud_pct: 100, rain_mm: 0.1, wet_mm: 0.2 }
+  assert.equal(weatherWord(drizzle), "Light rain")
+  const light = rainFor(conditionsOf(drizzle), NOON)!
+  const heavy = rainFor(conditionsOf(shower), NOON)!
+  assert.ok(light.share >= 0.2 && light.share < heavy.share / 2, "fewer drops")
+  assert.ok(light.alpha >= 0.45 && light.alpha > heavy.alpha * 0.7, "each nearly as clear as in a shower")
+  const night = rainFor(conditionsOf(drizzle), NIGHT)!
+  assert.ok(night.alpha > 0.2 && night.alpha < light.alpha, "fainter on the dark night map, where it stands out more")
+})
+
+test("the rain's settings scale its look, within their ranges", () => {
+  const c = conditionsOf(shower)
+  const base = rainFor(c, NOON)!
+  assert.deepEqual(rainFor(c, NOON, RAIN_TUNING), base, "the default changes nothing")
+  const turned = rainFor(c, NOON, { clarity: 0.5, amount: 2, length: 1.5 })!
+  assert.ok(Math.abs(turned.alpha - base.alpha / 2) < 1e-9)
+  assert.ok(Math.abs(turned.share - base.share * 2) < 1e-9 && turned.share > 1, "past a downpour's drops")
+  assert.ok(Math.abs(turned.streak - base.streak * 1.5) < 1e-9)
+  assert.equal(rainFor(c, NOON, { ...RAIN_TUNING, clarity: 2 })!.alpha, 1, "never more than opaque")
+  assert.equal(rainFor(conditionsOf(overcast), NOON, { clarity: 2, amount: 2, length: 2 }), null, "no rain stays no rain")
+  // Read back from storage: kept inside the ranges, anything else the default.
+  assert.deepEqual(rainTuningOf({ clarity: 9, amount: 0, length: "long" }), { clarity: 2, amount: 0.25, length: 1 })
+  assert.deepEqual(rainTuningOf(null), RAIN_TUNING)
 })
 
 test("fog and dust make haze; dust is warm", () => {

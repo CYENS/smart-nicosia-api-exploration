@@ -23,6 +23,7 @@ class Settings:
     max_tokens: int = 32000
     max_steps: int = 14  # model calls per user message
     web_search: bool = True
+    cache_ttl: str = "5m"  # static prefix cache TTL: "5m" (default) or "1h" (opt-in)
 
     host: str = "127.0.0.1"
     port: int = 8000
@@ -46,12 +47,61 @@ class Settings:
     collect: bool = False  # also run the full collector in this process (CHATBOT_COLLECT)
     # Read greater Nicosia's 3D buildings in the background, for the map (CHATBOT_CITY_FILL).
     city_fill: bool = True
+    # Read live flights from Flightradar24's web feed (unofficial, against its terms; adsb.lol
+    # takes over when it fails). CHATBOT_FLIGHTRADAR24=0 switches it off.
+    flightradar24: bool = True
+    # Airports whose every flight is read wherever it is (CHATBOT_FLIGHTRADAR24_AIRPORTS, comma
+    # separated IATA codes; empty for the island's box only).
+    flightradar24_airports: tuple[str, ...] = ("LCA", "PFO")
+
+    # Talking with the twin (chatbot/voice, docs/voice-conversation.md): "elevenlabs", "fake"
+    # (tests and browser checks, no key, no cost) or "off". CHATBOT_VOICE; when it is unset,
+    # ElevenLabs if ELEVENLABS_API_KEY is set, else off. The key itself stays in the environment.
+    voice: str = "off"
+    # ELEVENLABS_VOICE_ID: the voice answers start in, a premade voice every account has ("Alice",
+    # clear and engaging; chosen from the account's list, 1 December 2026). Admins change it on /admin.
+    voice_id: str = "Xb7hH8MSUJpSbSDYk0k2"
+    voice_tts_model: str = "eleven_flash_v2_5"  # ELEVENLABS_TTS_MODEL
+    voice_stt_model: str = "scribe_v3"  # ELEVENLABS_STT_MODEL
+    # How the twin listens (CHATBOT_VOICE_LISTENING): "realtime" streams the microphone to Scribe
+    # v3 Live while a conversation is on; "clips" endpoints on the device and sends each question.
+    voice_listening: str = "realtime"
+    # Effort for spoken turns (CHATBOT_SPOKEN_EFFORT: low, medium, high; unset: the same as
+    # every turn). Set per turn with a per-message effort message, which keeps the prompt cache.
+    # An experiment: off until the chat check shows quality holds (docs/voice-conversation.md).
+    spoken_effort: str = ""
+
+    # Accommodation MCP search (Nicosia-first, worldwide-capable).
+    accommodation: bool = True
+    accommodation_trivago_url: str = "https://mcp.trivago.com/mcp"
+    accommodation_stayker_url: str = "https://mcp.stayker.com/mcp"
+    booking_mcp_url: str = "https://demandapi-mcp.booking.com/v1/sp/mcp/"
+    booking_mcp_affiliate_id: str = ""
+    booking_mcp_api_key: str = ""
+    airbnb_mcp_enabled: bool = False
+    airbnb_mcp_command: str = "npx -y @openbnb/mcp-server-airbnb"
+    airbnb_mcp_ignore_robots: bool = False
 
 
 def _flag(value: str | None, default: bool) -> bool:
     if value is None or value.strip() == "":
         return default
     return value.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _cache_ttl(value: str | None, default: str = "5m") -> str:
+    chosen = (value or "").strip().lower()
+    return chosen if chosen in ("1h", "5m") else default
+
+
+def voice_provider(env) -> str:
+    """Which speech provider: CHATBOT_VOICE, else ElevenLabs when its key is set, else off."""
+    chosen = (env.get("CHATBOT_VOICE") or "").strip().lower()
+    if chosen in ("elevenlabs", "fake", "off"):
+        return chosen
+    if chosen in ("0", "false", "no"):
+        return "off"
+    return "elevenlabs" if (env.get("ELEVENLABS_API_KEY") or "").strip() else "off"
 
 
 def memory_path() -> Path:
@@ -71,8 +121,29 @@ def load_settings() -> Settings:
         host=env.get("CHATBOT_HOST", Settings.host),
         port=int(env.get("CHATBOT_PORT") or env.get("PORT") or Settings.port),
         web_search=_flag(env.get("CHATBOT_WEB_SEARCH"), True),
+        cache_ttl=_cache_ttl(env.get("CHATBOT_CACHE_TTL"), Settings.cache_ttl),
         memory_path=memory_path(),
         record=_flag(env.get("CHATBOT_RECORD"), True),
         collect=_flag(env.get("CHATBOT_COLLECT"), False),
         city_fill=_flag(env.get("CHATBOT_CITY_FILL"), True),
+        flightradar24=_flag(env.get("CHATBOT_FLIGHTRADAR24"), True),
+        voice=voice_provider(env),
+        voice_id=env.get("ELEVENLABS_VOICE_ID") or Settings.voice_id,
+        voice_tts_model=env.get("ELEVENLABS_TTS_MODEL") or Settings.voice_tts_model,
+        voice_stt_model=env.get("ELEVENLABS_STT_MODEL") or Settings.voice_stt_model,
+        voice_listening=env.get("CHATBOT_VOICE_LISTENING") or Settings.voice_listening,
+        spoken_effort=(env.get("CHATBOT_SPOKEN_EFFORT") or "").strip().lower()
+        if (env.get("CHATBOT_SPOKEN_EFFORT") or "").strip().lower() in ("low", "medium", "high") else "",
+        flightradar24_airports=tuple(
+            c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
+        ),
+        accommodation=_flag(env.get("CHATBOT_ACCOMMODATION"), True),
+        accommodation_trivago_url=env.get("ACCOMMODATION_TRIVAGO_URL", Settings.accommodation_trivago_url),
+        accommodation_stayker_url=env.get("ACCOMMODATION_STAYKER_URL", Settings.accommodation_stayker_url),
+        booking_mcp_url=env.get("BOOKING_MCP_URL", Settings.booking_mcp_url),
+        booking_mcp_affiliate_id=env.get("BOOKING_MCP_AFFILIATE_ID", ""),
+        booking_mcp_api_key=env.get("BOOKING_MCP_API_KEY", ""),
+        airbnb_mcp_enabled=_flag(env.get("AIRBNB_MCP_ENABLED"), False),
+        airbnb_mcp_command=env.get("AIRBNB_MCP_COMMAND", Settings.airbnb_mcp_command),
+        airbnb_mcp_ignore_robots=_flag(env.get("AIRBNB_MCP_IGNORE_ROBOTS"), False),
     )

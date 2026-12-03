@@ -26,6 +26,7 @@ import threading
 import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -183,6 +184,13 @@ CREATE TABLE IF NOT EXISTS job_runs (
     errors INTEGER,
     message VARCHAR
 );
+CREATE TABLE IF NOT EXISTS job_run_details (
+    run_id BIGINT PRIMARY KEY,
+    entries_retrieved BIGINT,
+    rows_added BIGINT NOT NULL,
+    additions JSON NOT NULL,         -- newly inserted data rows by table
+    calls JSON NOT NULL              -- requests in this run and their attempt outcomes
+);
 CREATE TABLE IF NOT EXISTS api_errors (
     ts TIMESTAMPTZ,
     job VARCHAR,
@@ -204,6 +212,34 @@ CREATE TABLE IF NOT EXISTS backfill_progress (
     done BOOLEAN,
     updated_at TIMESTAMPTZ,
     PRIMARY KEY (device, keys)
+);
+-- The modelled weather over central Nicosia, hour by hour (collector/weather.py): what the city
+-- clock draws at a past moment. Open-Meteo's values at the hour; rain and snow are the hour's
+-- sums up to it. The air columns are filled separately, from Open-Meteo's air quality API.
+CREATE TABLE IF NOT EXISTS weather_hours (
+    ts TIMESTAMPTZ PRIMARY KEY,
+    temperature_c DOUBLE,
+    humidity_pct DOUBLE,
+    is_day BOOLEAN,
+    cloud_pct DOUBLE,
+    cloud_low_pct DOUBLE,
+    cloud_mid_pct DOUBLE,
+    cloud_high_pct DOUBLE,
+    visibility_m DOUBLE,             -- NULL before April 2021 (ERA5 has none)
+    precipitation_mm DOUBLE,
+    rain_mm DOUBLE,
+    showers_mm DOUBLE,
+    snowfall_cm DOUBLE,
+    wind_kmh DOUBLE,
+    wind_gusts_kmh DOUBLE,
+    wind_from_deg DOUBLE,
+    weather_code INTEGER,
+    source VARCHAR,                  -- forecast | history | era5 (collector/weather.py SOURCES)
+    fetched_at TIMESTAMPTZ,
+    dust_ugm3 DOUBLE,
+    aod DOUBLE,                      -- aerosol optical depth: the haze dust makes
+    air_source VARCHAR,              -- cams, once the air quality API was asked for this hour
+    air_fetched_at TIMESTAMPTZ
 );
 """
 
@@ -311,6 +347,18 @@ def session(
             con.close()
 
 
+@contextmanager
+def transaction(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
+    con.begin()
+    try:
+        yield
+    except BaseException:
+        con.rollback()
+        raise
+    else:
+        con.commit()
+
+
 # -- coverage ----------------------------------------------------------------------------------
 
 # Two observations of a device type at most this far apart count as one unbroken stretch, and a
@@ -392,11 +440,28 @@ def _json_default(o):
     raise TypeError(type(o))
 
 
+_ADDITIONS: ContextVar[dict[str, int] | None] = ContextVar("collector_additions", default=None)
+
+
+@contextmanager
+def track_additions() -> Iterator[dict[str, int]]:
+    """Count new rows in the run's primary data tables, including upserts."""
+    additions: dict[str, int] = {}
+    token = _ADDITIONS.set(additions)
+    try:
+        yield additions
+    finally:
+        _ADDITIONS.reset(token)
+
+
 def bulk(
     con: duckdb.DuckDBPyConnection,
     columns: dict[str, str],
     rows: Sequence[Sequence],
     sql: str,
+    *,
+    inserts_into: str | None = None,
+    upsert: bool = False,
 ) -> int:
     """Run `sql` against the rows exposed as relation `__SRC__` with the given column types.
 
@@ -406,6 +471,13 @@ def bulk(
     """
     if not rows:
         return 0
+    additions = _ADDITIONS.get() if inserts_into else None
+    before = None
+    if additions is not None and upsert:
+        # The writer owns the database for this statement, so the change in
+        # cardinality comes only from this upsert and excludes replaced rows.
+        count_sql = f'SELECT count(*) FROM "{inserts_into}"'
+        before = con.execute(count_sql).fetchone()[0]
     names = list(columns)
     fd, tmp = tempfile.mkstemp(suffix=".ndjson", prefix="collector-")
     try:
@@ -420,7 +492,11 @@ def bulk(
             result = cursor.fetchone()
         except duckdb.InvalidInputException:  # statement without a result set
             return 0
-        return int(result[0]) if result and isinstance(result[0], int) else 0
+        written = int(result[0]) if result and isinstance(result[0], int) else 0
+        if additions is not None:
+            added = written if before is None else con.execute(count_sql).fetchone()[0] - before
+            additions[inserts_into] = additions.get(inserts_into, 0) + added
+        return written
     finally:
         os.remove(tmp)
 
@@ -447,6 +523,7 @@ def insert_telemetry(
         f"""INSERT OR IGNORE INTO telemetry (device, key, ts, value, value_num, source)
             SELECT device, key, make_timestamptz(ms * 1000), value, value_num, '{source}'
             FROM __SRC__""",
+        inserts_into="telemetry",
     )
 
 

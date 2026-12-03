@@ -10,7 +10,7 @@ tool = TOOLS.tool
 
 POINT_STYLES = ["points", "pulse", "heatmap", "columns_3d"]
 STYLES_FOR = {"point": POINT_STYLES, "route": ["route"], "area": ["area"],
-              "buildings": [*POINT_STYLES, "buildings_3d", "area"]}
+              "buildings": [*POINT_STYLES, "buildings_3d", "area"], "geometry": ["geometry"]}
 
 
 @tool("show_on_map",
@@ -18,13 +18,14 @@ STYLES_FOR = {"point": POINT_STYLES, "route": ["route"], "area": ["area"],
       "layers: 'points' (coloured by state), 'pulse' (animated halo, to highlight a few "
       "important features), 'heatmap' (density weighted by value_field) and 'columns_3d' (3D "
       "bars whose height is value_field; tilts the map). Route layers use 'route', area "
-      "layers use 'area'. Building layers (find_dangerous_buildings, get_buildings_3d) also "
+      "layers use 'area'. Generic geometry layers use 'geometry', including timed forecasts. "
+      "Building layers (find_dangerous_buildings, get_buildings_3d) also "
       "take 'buildings_3d': the real footprints extruded at their DLS heights, with plot "
       "outlines; it tilts the map. Use fit to zoom the map to the layer. Show a layer "
       "whenever something has a location; the map is half of the answer.",
       obj({
           "layer_ref": {"type": "string"},
-          "style": {"type": "string", "enum": POINT_STYLES + ["buildings_3d", "route", "area"]},
+          "style": {"type": "string", "enum": POINT_STYLES + ["buildings_3d", "route", "area", "geometry"]},
           "value_field": {"type": "string",
                           "description": "Numeric property for heatmap/columns_3d, e.g. "
                                          "level_pct, noise_db, caqi, power_w, people, total."},
@@ -50,7 +51,7 @@ def h_show_on_map(ctx: ToolContext, a: dict) -> dict:
     ctx.emit({"type": "ui", "action": "show_layer", "layer": {
         "ref": ref, "url": f"/api/layers/{ctx.conversation_id}/{ref}", "style": style,
         "value_field": vf, "title": a.get("title") or meta["title"],
-        "fit": a.get("fit", True), "labels": a.get("labels", meta["count"] <= 20),
+        "fit": a.get("fit", True), "labels": a.get("labels", style == "geometry" or meta["count"] <= 20),
         "legend": meta["legend"], "count": meta["count"], "timeseries": bool(meta["frames"]),
         "sources": meta.get("sources", []),
     }})
@@ -58,6 +59,8 @@ def h_show_on_map(ctx: ToolContext, a: dict) -> dict:
     if meta["frames"]:
         res["timelapse"] = (f"{meta['frames']} frames, playing as a range on the city clock; "
                             "the lamps, the strip and the charts follow it")
+    if layer.get("playback"):
+        res["playback"] = layer["playback"]
     return res
 
 

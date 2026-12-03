@@ -9,6 +9,9 @@ data/*.duckdb
 data/*.duckdb.wal
 data/*.lock
 data/*.log*
+data/collector_controls.json
+data/voice_settings.json
+data/archive/
 collector.toml
 
 # Chatbot: secrets and caches
@@ -24,6 +27,9 @@ data/tour/
 
 # The DLS LiDAR sheets (chatbot/lidar.py fetches them; 1.2 GB for greater Nicosia)
 data/dls_lidar/
+
+# Editor swap files
+*.sw[op]
 
 # Chat check runs (tools/chat_check)
 data/chat_check/

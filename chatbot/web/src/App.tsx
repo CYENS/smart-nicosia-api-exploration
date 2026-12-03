@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, type CSSProperties } from "react"
+import { createElement, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react"
 
 import { BaseMapNotice } from "@/components/base-map-notice"
 import { ChatPanel } from "@/components/chat/chat-panel"
@@ -14,12 +14,15 @@ import { MapControls } from "@/components/shell/map-controls"
 import { NowLine } from "@/components/shell/now-line"
 import { TopicCard } from "@/components/shell/topic-card"
 import { TopicChips } from "@/components/shell/topic-chips"
+import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { Shortcuts } from "@/components/shortcuts"
 import { SourcesPanel } from "@/components/sources/sources-panel"
 import { Stage } from "@/components/stage"
 import { CityClock } from "@/components/clock/city-clock"
 import { CompareSwipe } from "@/components/clock/compare-swipe"
 import { ViewCard } from "@/components/view-card"
+import { VoiceDock } from "@/components/voice/voice-dock"
+import { VoiceKeys } from "@/components/voice/voice-keys"
 import "@/components/view-section" // "View from here" in the inspector
 import "@/components/topics/builtin" // Buses, Parking, Traffic and Outside
 import { Toaster } from "@/components/ui/sonner"
@@ -29,7 +32,7 @@ import { parseHash, startDeepLinks } from "@/lib/deeplink"
 import { useGeometry } from "@/lib/geometry"
 import { useLayout } from "@/lib/layout"
 import { startCredits } from "@/lib/map/credits"
-import { initMap, setInsets } from "@/lib/map/engine"
+import { initMap, setInsets, setOverlayInsets } from "@/lib/map/engine"
 import "@/lib/mobility" // buses, stops and road speeds: their workspace, kinds, layers and commands
 import "@/lib/reports" // road reports: closures, jams, accidents and roadworks on the map, the Traffic card and Layers
 import "@/lib/facilities" // car parks, chargers, bike stations, scooter zones and racks: kinds, layers, Parking card
@@ -37,12 +40,17 @@ import "@/lib/watch" // the incident inbox, its Layers row, marks on the clock, 
 import "@/lib/hazards" // earthquakes, weather warnings and fire danger: Layers row, Outside line, incident extents
 import "@/lib/environment" // sun, shade, terrain, air, noise and weather: workspace, spot, layers
 import "@/lib/streets" // speed limits, slow zones, signals, crossings, cycleways, bus lanes, cameras
+import "@/lib/sky" // aircraft over Nicosia, visible ISS passes, and PWD CCTV & loop detectors
 import "@/lib/scenarios" // the Scenario lab: its workspace, split map, sections and saved runs
 import "@/lib/weather" // the weather of the clock's moment on the map: light, sky, cloud, rain, haze
 // After the environment: "What's here?" is the spot's menu item and icon, and its card holds the
 // environment's "What's it like here?" too.
 import "@/lib/here" // "What's here?": any point of the map, its card, the click, press and Ctrl K
 import "@/components/power/sections" // the island's grid: the Outside card's section, the inspector, the peak on the clock
+import "@/lib/tonight" // Tonight in Nicosia: duty pharmacies, Visit Cyprus events, and open-now places
+import "@/lib/accommodation" // Accommodation search cards and stay inspector section
+import "@/lib/fabric" // urban fabric: summer ground heat, modelled 2022 population, 15-min walkability & street slopes
+import "@/lib/review" // the counting cameras walkthrough: its workspace, Ctrl K command and /#review link
 import { useWorkspace, useWorkspaceSide } from "@/lib/registries/workspaces"
 import { useView } from "@/lib/view"
 
@@ -66,6 +74,7 @@ export function App() {
   const g = useGeometry()
   const chatOpen = useLayout((s) => s.chatOpen)
   const { top, right, bottom, left } = g.insets
+  const { overlayRight, overlayBottom } = g
 
   useEffect(() => {
     // A link brings back its camera and the thing it had open.
@@ -81,11 +90,15 @@ export function App() {
     setInsets({ top, right, bottom, left })
   }, [top, right, bottom, left])
 
+  useLayoutEffect(() => {
+    setOverlayInsets({ right: overlayRight, bottom: overlayBottom })
+  }, [overlayRight, overlayBottom])
+
   // MapLibre's own controls (the scale and the credits) sit just inside the panels.
   const vars = {
     "--inset-left": `${g.left}px`,
     "--inset-right": `${g.controlsRight}px`,
-    "--inset-bottom": `${bottom}px`,
+    "--inset-bottom": `${Math.max(bottom, overlayBottom)}px`,
   } as CSSProperties
 
   return (
@@ -100,6 +113,7 @@ export function App() {
         <TopicChips />
         {chatOpen && <ChatPanel />}
         <AskBar />
+        <VoiceDock />
         <NowLine />
         <CityClock />
         <MapControls />
@@ -114,8 +128,10 @@ export function App() {
         <SearchMenu />
         <MapMenu />
         <Shortcuts />
+        <SettingsDialog />
         <SourcesPanel />
         <GlobalKeys />
+        <VoiceKeys />
         {/* Toasts from the twin's watch: announced politely, Alt T puts the keyboard on them. */}
         <Toaster
           position="top-center"

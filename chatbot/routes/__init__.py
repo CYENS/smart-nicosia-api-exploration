@@ -17,14 +17,21 @@ def agent_of(request: Request) -> Agent:
 
 
 def routers() -> list:
-    from chatbot.routes import (buildings, chat, clock, devices, entities, environment, here,
-                                live, memory, mobility, reports, scenarios, sources, views, watch)
+    from chatbot.routes import (buildings, chat, clock, collectors, devices, entities, environment,
+                                fabric, here, live, memory, mobility, reports, scenarios, sources,
+                                traffic_lines, views, watch)
     from chatbot.routes import streets
     from chatbot.routes import facilities
     from chatbot.routes import energy
     from chatbot.routes import hazards
+    from chatbot.routes import tonight
+    from chatbot.routes import sky
+    from chatbot.routes import voice
+    from chatbot.routes import accommodation
 
     return [live.router, memory.router, chat.router, buildings.router, entities.router,
             clock.router, mobility.router, sources.router, devices.router, watch.router,
             environment.router, here.router, views.router, scenarios.router,
-            streets.router, reports.router, facilities.router, energy.router, hazards.router]
+            streets.router, reports.router, facilities.router, energy.router, hazards.router,
+            tonight.router, sky.router, fabric.router, collectors.router, traffic_lines.router,
+            voice.router, accommodation.router]

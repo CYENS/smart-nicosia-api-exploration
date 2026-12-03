@@ -4,7 +4,7 @@
    under Sensors, the incident inbox under Alerts), or a group of its own with
    registerLayerGroup. */
 import type { ComponentType } from "react"
-import { create } from "zustand"
+import { create, useStore, type StoreApi } from "zustand"
 
 export type LayerGroup = { id: string; label: string; order: number }
 
@@ -13,7 +13,8 @@ export type SystemLayer = {
   group: string
   order: number
   label: string
-  useOn: () => boolean // whether it is on the map (a hook: the sheet calls it while it shows)
+  useOn: () => boolean // reactive in the Layers sheet
+  getOn: () => boolean // read when a chat message is sent
   setOn: (on: boolean) => void
   Summary: ComponentType // the live summary, one muted line
   Legend?: ComponentType // shown under the row while it is on
@@ -22,6 +23,17 @@ export type SystemLayer = {
 type Registry = { groups: LayerGroup[]; layers: SystemLayer[] }
 
 export const useLayerRegistry = create<Registry>(() => ({ groups: [], layers: [] }))
+
+export function layerToggle<T>(store: StoreApi<T>, select: (state: T) => boolean) {
+  function useOn() {
+    return useStore(store, select)
+  }
+  return { useOn, getOn: () => select(store.getState()) }
+}
+
+export function enabledSystemLayers() {
+  return useLayerRegistry.getState().layers.filter((layer) => layer.getOn()).map((layer) => layer.label)
+}
 
 export function registerLayerGroup(g: LayerGroup) {
   useLayerRegistry.setState((s) => ({

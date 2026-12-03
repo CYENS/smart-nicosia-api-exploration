@@ -8,7 +8,7 @@ import { create } from "zustand"
 import { DotLegend } from "@/components/topics/builtin"
 import { removeLayer, showLayer, useMapUi, type FC } from "@/lib/map/engine"
 import { fmtCount } from "@/lib/readouts"
-import { registerSystemLayer } from "@/lib/registries/layers"
+import { layerToggle, registerSystemLayer } from "@/lib/registries/layers"
 
 const REF = "height_changes"
 const WORDS: Record<string, string> = { taller: "Taller", lower: "Lower", gone: "Gone" }
@@ -37,7 +37,7 @@ async function showChanges(on: boolean) {
 
 registerSystemLayer({
   id: "height_changes", group: "buildings", order: 20, label: "Changed since 2014",
-  useOn: () => useMapUi((s) => s.layers.some((l) => l.ref === REF)),
+  ...layerToggle(useMapUi, (s) => s.layers.some((l) => l.ref === REF)),
   setOn: (on) => { void showChanges(on) },
   Summary: function Summary() {
     const on = useMapUi((s) => s.layers.some((l) => l.ref === REF))

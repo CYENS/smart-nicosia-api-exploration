@@ -1,8 +1,10 @@
 import urllib.error
+from dataclasses import replace
 
 import pytest
 
 from collector.http import ApiError, Client, page_backwards
+from collector.request_details import public_url
 from conftest import load
 
 
@@ -80,6 +82,26 @@ def test_text_requests_are_not_counted_as_nokia(client, api):
     api.on("PredefinedLocationDataPublication", "<payload/>")
     client.get_text("https://example.test/PredefinedLocationDataPublication", "nap")
     assert client.stats.requests == 1 and client.stats.nokia_requests == 0
+
+
+def test_capture_keeps_public_request_settings_and_omits_private_arguments(cfg, api):
+    api.on("getLatestTelemetry", [])
+    client = Client(cfg, fetch=api.fetch, timeout_s=17.5)
+    with client.capture_calls() as calls:
+        client.latest_telemetry("bay 1", ("status", "level"))
+        client.get_json("getLatestTelemetry", token="private-value", entityType="DEVICE")
+    safe, hidden = calls
+    assert safe.request.url == (f"{cfg.base_url}/getLatestTelemetry?"
+                                "entityType=DEVICE&entityName=bay+1&keys=status%2Clevel")
+    assert safe.request.accept == "application/json" and safe.request.timeout_s == 17.5
+    assert hidden.request.url is None and "token" not in hidden.params
+    url = f"{cfg.base_url}/getLatestTelemetry"
+    assert public_url("getLatestTelemetry", url + "?%74oken=private-value") is None
+    assert public_url("getLatestTelemetry", url.replace("https://", "https://secret@")) is None
+    custom = Client(replace(cfg, base_url="http://127.0.0.1/private"), fetch=api.fetch)
+    with custom.capture_calls() as calls:
+        custom.latest_telemetry("bay 1")
+    assert calls[0].request.url is None
 
 
 # -- paging ------------------------------------------------------------------------------------
