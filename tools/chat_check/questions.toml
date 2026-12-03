@@ -108,7 +108,7 @@ id = "places-pharmacy"
 feature = "places"
 ask = "Find a pharmacy that is open now near me."
 location = [35.1705, 33.3607]
-tools = ["find_places"]
+tools = ["find_places|whats_on_tonight"]  # at night the open ones are the duty pharmacies
 visual = ["layer"]
 
 [[question]]
@@ -347,7 +347,7 @@ ask = "Which roads are slow right now?"
 tools = ["get_road_speeds"]
 visual = ["layer:route"]
 ids = true
-unless_say = ["usual speeds? (aren't|are not|isn't|is not) (stored|known|kept)", "no usual"]
+unless_say = ["usual speeds? (aren't|are not|isn't|is not) (stored|known|kept)", "no usual", "no earlier weeks"]
 
 [[question]]
 id = "roads-last-week"
@@ -504,6 +504,7 @@ feature = "road-reports"
 ask = "What is closed in the centre right now?"
 tools = ["get_road_reports"]
 visual = ["layer"]
+unless_say = ['no (road )?closures', 'nothing (is )?(closed|reported)']
 
 [[question]]
 id = "rr-works-on-way"

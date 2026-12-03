@@ -508,3 +508,22 @@ def test_routes_entities_search_and_tool_offline(tmp_path: Path):
     assert "duty_pharmacies" in layer["meta"]["sources"]
     assert "dls_addresses" in layer["meta"]["sources"]
     assert "visit_cyprus" in layer["meta"]["sources"]
+
+
+def test_dls_addresses_down_costs_one_timeout_not_one_per_street(tmp_path):
+    """When the DLS address service times out, the next lookups use the cache and leave it
+    alone for a while, instead of each waiting out its own timeout (3 December: over six minutes
+    for one question)."""
+    from chatbot.web import WebError
+
+    calls = []
+
+    def down(url, body):
+        calls.append(url)
+        raise WebError("eservices.dls.moi.gov.cy unreachable: The read operation timed out")
+
+    client = DLSAddressClient(Settings(), cache_dir=tmp_path / "cache", post_json=down)
+    assert client.query_street_points("MAKARIOU") == []
+    assert client.query_street_points("CHALKANOROS") == []
+    assert client.query_street_points("MAKARIOU") == []
+    assert len(calls) == 1 and "timed out" in client.last_error

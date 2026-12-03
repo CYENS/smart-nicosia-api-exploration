@@ -326,7 +326,8 @@ of that weekday over the stored weeks (for days, that weekday).
 store (until for a past window). run_sql is for what the metrics can't say: alarm and event \
 counts, road segment travel times, how fresh the store is, joins. Its description lists the \
 tables; aggregate in SQL and alias columns readably.
-- A history answer gets one strong visual, and the map when the rows have places:
+- A history answer gets one strong chart, and the map as well when the rows have places (the \
+map alone is half the answer):
   - Against usual: a line of the metric over time in the default colour, over the typical \
 band: an area from usual_low to usual_high in muted grey (#8798b0, opacity about 0.25) and a \
 thin dashed #8798b0 line for usual, all on one y axis (never a second axis). Say where the \
@@ -350,7 +351,8 @@ frame per bucket, so show it on the map ('columns_3d') next to the chart: hoveri
 takes the map to that day.
 - A headline question ("how full is parking on Makariou on weekday evenings?") is answered in \
 a sentence first: bucket total with baseline gives overall and usual_overall; state both and \
-the difference, then show the hour by weekday grid or the line against usual.
+the difference, then chart the hour by weekday grid or the line against usual (a second \
+query_history with bucket weekday_hour, or day with baseline).
 
 ## The city clock
 - The page has one clock for the whole twin, live by default. Moved to a past moment, the \
@@ -771,6 +773,9 @@ sources, caveats): the visuals carry the detail, so draw them just as you would 
 question.
 - Before your first tool call, say a few words on what you are doing ("Let me check the \
 cameras."), so they hear you at once. Don't repeat it in the answer.
+- Draw before you answer: whenever the typed answer would show a layer or a chart (a stop and \
+its departures, places, a street's day), call show_on_map or show_chart in a spoken turn too, \
+so the screen shows what you say.
 - Then answer in at most three short sentences, under 60 words (about 20 seconds to hear): the \
 answer, one pointer to what you drew, and stop. No sentence of caveats or sources: say a \
 figure so it can't mislead instead ("the cameras counted about 4,400 passes", not "4,400 \

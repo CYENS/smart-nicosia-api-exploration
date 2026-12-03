@@ -80,9 +80,10 @@ def id_in_text() -> re.Pattern:
     ID_IN_TEXT the same way."""
     text = (WEB / "lib" / "entities.ts").read_text(encoding="utf-8")
     block = re.search(r"const ID_KINDS[^=]*=\s*\[(.*?)\n\]", text, re.S)
-    kinds = re.findall(r"\[/(.+?)/,\s*\"[a-z_0-9]+\"\]", block.group(1) if block else "")
+    kinds = re.findall(r"\[/(.+?)/[a-z]*,\s*\"[a-z_0-9]+\"\]", block.group(1) if block else "")
     parts = [f"(?:{k.replace('^', '').replace('$', '')})" for k in kinds]
-    return re.compile(rf"\b(?:{'|'.join(parts)})\b" if parts else r"(?!)")
+    # Case is ignored, as the page's own scan does (kinds such as stay- are written with /i).
+    return re.compile(rf"\b(?:{'|'.join(parts)})\b" if parts else r"(?!)", re.I)
 
 
 _DESCRIPTIONS: dict[str, str] = {}
@@ -489,7 +490,8 @@ def check(q: dict, d: dict, labels: dict, ids: re.Pattern, actions: set[str], se
         ids_seen = set()
         for t in traced:
             ids_seen |= set(re.findall(r'"id":\s*"([^"]{3,64})"', t["result"]))
-        for i in sorted(ids_seen):
+        # An id with a digit in it ("energy", a KPI's id, is a word in prose, not an id).
+        for i in sorted(x for x in ids_seen if re.search(r"\d", x)):
             if re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", text) and not ids.fullmatch(i):
                 warnings.append(f"id {i} in the answer is not one the page turns into a chip")
     elif numbers_in(text) and not [t for t in d["tools"] if t["name"] not in DATA_FREE and t.get("ok")]:
