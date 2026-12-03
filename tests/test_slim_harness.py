@@ -61,7 +61,10 @@ def test_cache_ttl_1h_and_5m_usage_telemetry(monkeypatch):
     assert s_default.cache_ttl == "5m"
     _, captured5, agent5, conv5 = _make_agent([final([block("text", text="5m.")])])
     asyncio.run(agent5.run_turn(conv5, "hi", None, lambda e: None))
-    assert captured5[0]["system"] == SYSTEM_PROMPT
+    # Five minutes: the prefix still has a breakpoint of its own, so new conversations read it.
+    assert captured5[0]["system"] == [
+        {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+    ]
     assert captured5[0]["cache_control"] == {"type": "ephemeral"}
 
     monkeypatch.setenv("CHATBOT_CACHE_TTL", "1h")

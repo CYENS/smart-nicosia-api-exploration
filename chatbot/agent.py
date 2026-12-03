@@ -453,11 +453,15 @@ class Agent:
             if text:
                 emit({"type": "text", "text": text})
 
-        system_arg: str | list[dict] = (
-            [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
-            if self.settings.cache_ttl == "1h"
-            else SYSTEM_PROMPT
-        )
+        # The tools and the system prompt end in a breakpoint of their own, so a new conversation
+        # reads them from the cache instead of writing them again: the top-level breakpoint alone
+        # sits at the end of each conversation's messages, which no other conversation shares.
+        # (Measured 3 December: without it every new conversation wrote 68,700 tokens.)
+        system_arg: list[dict] = [{
+            "type": "text", "text": SYSTEM_PROMPT,
+            "cache_control": {"type": "ephemeral", "ttl": "1h"} if self.settings.cache_ttl == "1h"
+            else {"type": "ephemeral"},
+        }]
         async with self.client.beta.messages.stream(
             model=self.settings.model,
             max_tokens=self.settings.max_tokens,
