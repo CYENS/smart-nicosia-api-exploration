@@ -635,10 +635,10 @@ class FakeClaude:
         return FakeStream(self.script.pop(0))
 
 
-def run_agent(script, text="hi"):
+def run_agent(script, text="hi", **settings_kw):
     fake = FakeClaude(script)
     city = SimpleNamespace(now=lambda: utc(2026, 10, 20, 9, 0))
-    agent = Agent(Settings(), city, None, None, client=fake)
+    agent = Agent(Settings(**settings_kw), city, None, None, client=fake)
     conv = agent.conversation(None)
     events = []
 
@@ -655,7 +655,7 @@ def test_agent_runs_tools_and_appends_history_unchanged():
     first = final([block("text", text="Let me look."),
                    block("tool_use", id="t1", name="map_clear", input={})], "tool_use")
     second = final([block("text", text="Done.")], "end_turn")
-    fake, conv, events = run_agent([first, second])
+    fake, conv, events = run_agent([first, second], fast_model="")
 
     roles = [m["role"] for m in conv.messages]
     assert roles == ["user", "assistant", "user", "assistant"]
