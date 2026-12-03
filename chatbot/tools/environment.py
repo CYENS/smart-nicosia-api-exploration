@@ -112,6 +112,11 @@ def h_sun_and_shade(ctx: ToolContext, a: dict) -> dict:
     radius = float(a.get("radius_m") or 150)
     day = _date(a.get("date"), ctx)
     hours = env.sun_hours(lat, lon, radius, day)  # the day's profile, in both modes
+    if hours.get("tiles_total", 0) > 0 and hours["tiles_missing"] >= hours["tiles_total"]:
+        raise ToolError(
+            "Cyprus DLS 3D building service is currently unavailable, so building shade cannot "
+            "be computed right now. Tell the user plainly and do not invent shade figures."
+        )
     times = hours["sun"]
     res: dict = {"place": name, "lat": round(lat, 6), "lon": round(lon, 6), "date": day.isoformat(),
                  "radius_m": radius, "sun": times}

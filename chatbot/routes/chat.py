@@ -146,7 +146,7 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
         usage_totals = {
             "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
             "cache_write_1h": 0, "cache_write_5m": 0,
-            "steps": 0, "tool_calls": 0, "tool_searches": 0, "model": "",
+            "steps": 0, "tool_calls": 0, "model": "",
         }
 
         def emit_event(event: dict) -> None:
@@ -162,10 +162,7 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 if event.get("model"):
                     usage_totals["model"] = str(event["model"])
             elif etype == "tool_start":
-                if event.get("name") == "tool_search_tool_bm25":
-                    usage_totals["tool_searches"] += 1
-                else:
-                    usage_totals["tool_calls"] += 1
+                usage_totals["tool_calls"] += 1
             queue.put_nowait(event)
 
         async def run() -> None:
@@ -187,12 +184,12 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                     ms = int((time.monotonic() - t_start) * 1000)
                     usd = estimate_turn_usd(usage_totals)
                     line = ("chat turn user=%s conv=%s model=%s in=%d out=%d cache_read=%d "
-                            "cache_write=%d steps=%d tools=%d searches=%d ms=%d usd=%.5f" % (
+                            "cache_write=%d steps=%d tools=%d ms=%d usd=%.5f" % (
                                 user, conv.id, usage_totals["model"] or "-",
                                 usage_totals["input"], usage_totals["output"],
                                 usage_totals["cache_read"], usage_totals["cache_write"],
                                 usage_totals["steps"], usage_totals["tool_calls"],
-                                usage_totals["tool_searches"], ms, usd))
+                                ms, usd))
                     if ledger is not None:  # written once the answer has been said
                         ledger.end(run_id, line)
                     else:

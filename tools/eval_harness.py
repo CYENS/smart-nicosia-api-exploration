@@ -471,14 +471,15 @@ def render_markdown(
         "",
         "## Per-Question Quantitative Comparison",
         "",
-        f"| Question | {a_label} Status | {b_label} Status | {a_label} USD | {b_label} USD | Cost Δ | {a_label} ms | {b_label} ms |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        f"| Question | {a_label} Model | {b_label} Model | {a_label} Status | {b_label} Status | {a_label} USD | {b_label} USD | Cost Δ | {a_label} ms | {b_label} ms |",
+        "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     b_map = {r.question_id: r for r in b_outcomes}
     for a in a_outcomes:
         b = b_map[a.question_id]
         lines.append(
-            f"| `{a.question_id}` | {'PASS' if a.checks_passed else 'FAIL'} | "
+            f"| `{a.question_id}` | `{a.model or '-'}` | `{b.model or '-'}` | "
+            f"{'PASS' if a.checks_passed else 'FAIL'} | "
             f"{'PASS' if b.checks_passed else 'FAIL'} | ${a.estimated_usd:.4f} | "
             f"${b.estimated_usd:.4f} | {_pct_delta(a.estimated_usd, b.estimated_usd)} | "
             f"{a.total_ms} | {b.total_ms} |"

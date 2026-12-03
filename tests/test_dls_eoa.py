@@ -554,8 +554,7 @@ def test_an_empty_near_search_says_how_far_the_nearest_are(tmp_path, monkeypatch
 
 
 def test_the_prompt_steers_follow_ups_to_one_call():
-    from chatbot.prompt import DOMAIN_GUIDES, SYSTEM_PROMPT
+    from chatbot.prompt import SYSTEM_PROMPT
 
-    buildings_guide = DOMAIN_GUIDES["buildings"]
-    assert "with their ids" in buildings_guide and "top 1" in buildings_guide
-    assert "trial and error" in buildings_guide and "working notes" in SYSTEM_PROMPT
+    assert "with their ids" in SYSTEM_PROMPT and "top 1" in SYSTEM_PROMPT
+    assert "trial and error" in SYSTEM_PROMPT and "working notes" in SYSTEM_PROMPT
