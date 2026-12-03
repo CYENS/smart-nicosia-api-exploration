@@ -23,6 +23,9 @@ class Settings:
     max_tokens: int = 32000
     max_steps: int = 14  # model calls per user message
     web_search: bool = True
+    deferred_tools: bool = True  # load specialist tools on demand via tool_search_tool_bm25
+    modular_prompt: bool = True  # lean core prompt + on-demand domain guides
+    cache_ttl: str = "1h"  # static prefix cache TTL: "1h" or "5m"
 
     host: str = "127.0.0.1"
     port: int = 8000
@@ -88,6 +91,11 @@ def _flag(value: str | None, default: bool) -> bool:
     return value.strip().lower() not in ("0", "false", "no", "off")
 
 
+def _cache_ttl(value: str | None, default: str = "1h") -> str:
+    chosen = (value or "").strip().lower()
+    return chosen if chosen in ("1h", "5m") else default
+
+
 def voice_provider(env) -> str:
     """Which speech provider: CHATBOT_VOICE, else ElevenLabs when its key is set, else off."""
     chosen = (env.get("CHATBOT_VOICE") or "").strip().lower()
@@ -115,6 +123,9 @@ def load_settings() -> Settings:
         host=env.get("CHATBOT_HOST", Settings.host),
         port=int(env.get("CHATBOT_PORT") or env.get("PORT") or Settings.port),
         web_search=_flag(env.get("CHATBOT_WEB_SEARCH"), True),
+        deferred_tools=_flag(env.get("CHATBOT_DEFERRED_TOOLS"), Settings.deferred_tools),
+        modular_prompt=_flag(env.get("CHATBOT_MODULAR_PROMPT"), Settings.modular_prompt),
+        cache_ttl=_cache_ttl(env.get("CHATBOT_CACHE_TTL"), Settings.cache_ttl),
         memory_path=memory_path(),
         record=_flag(env.get("CHATBOT_RECORD"), True),
         collect=_flag(env.get("CHATBOT_COLLECT"), False),

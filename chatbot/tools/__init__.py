@@ -14,11 +14,13 @@ from chatbot.tools.base import (NEAR, Tool, ToolContext, ToolError, ToolSet, loc
                                 my_location, obj, resolve_place, resolve_point, tool_def)
 from chatbot.tools.charts import (add_time_rule, color_states, has_scrubber, keep_real_hours,
                                   link_chart, spec_error, vega_lite_validator)
-from chatbot.tools.registry import DOMAINS, HANDLERS, SCHEMAS, TOOL_DEFS, TOOLS, WEB_SEARCH, run_tool
+from chatbot.tools.registry import (CORE_TOOL_NAMES, DOMAINS, HANDLERS, SCHEMAS, TOOL_DEFS, TOOL_DOMAIN,
+                                    TOOL_SEARCH_BM25, TOOLS, WEB_SEARCH, build_tools, run_tool)
 
 __all__ = [
-    "DOMAINS", "HANDLERS", "NEAR", "SCHEMAS", "STATE_COLORS", "TOOLS", "TOOL_DEFS", "Tool",
-    "ToolContext", "ToolError", "ToolSet", "WEB_SEARCH", "add_time_rule", "color_states",
-    "has_scrubber", "keep_real_hours", "link_chart", "local_now", "my_location", "obj",
-    "resolve_place", "resolve_point", "run_tool", "spec_error", "tool_def", "vega_lite_validator",
+    "CORE_TOOL_NAMES", "DOMAINS", "HANDLERS", "NEAR", "SCHEMAS", "STATE_COLORS", "TOOLS",
+    "TOOL_DEFS", "TOOL_DOMAIN", "TOOL_SEARCH_BM25", "Tool", "ToolContext", "ToolError",
+    "ToolSet", "WEB_SEARCH", "add_time_rule", "build_tools", "color_states", "has_scrubber",
+    "keep_real_hours", "link_chart", "local_now", "my_location", "obj", "resolve_place",
+    "resolve_point", "run_tool", "spec_error", "tool_def", "vega_lite_validator",
 ]
