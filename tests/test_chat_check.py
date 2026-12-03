@@ -28,7 +28,8 @@ def test_questions_parse_and_have_expectations(path):
         for key in q:
             assert key in {"id", "feature", "ask", "tools", "tools_not", "visual", "say", "say_any",
                            "not_say", "ids", "no_chart", "no_next", "args", "clock", "location",
-                           "inspecting", "subject", "follows", "map_center", "zoom", "city_3d"}, \
+                           "inspecting", "subject", "follows", "map_center", "zoom", "city_3d",
+                           "spoken", "unless_say", "extra"}, \
                 f"{q['id']}: unknown field {key}"
         for pat in (q.get("say") or []) + (q.get("say_any") or []) + (q.get("not_say") or []):
             __import__("re").compile(pat)
@@ -41,7 +42,8 @@ def test_every_feature_has_a_question_that_draws_on_the_map():
     for q in qs:
         by_feature.setdefault(q["feature"], []).append(q)
     for feature, items in by_feature.items():
-        assert any(any(v.startswith(("layer", "inspect")) for v in q.get("visual") or []) for q in items), \
+        # A layer, the inspector flying to a thing, or the clock moving the whole map.
+        assert any(any(v.startswith(("layer", "inspect", "clock")) for v in q.get("visual") or []) for q in items), \
             f"{feature}: no question that should draw on the map"
 
 
@@ -166,7 +168,7 @@ def test_the_backend_traces_tool_results_only_when_asked(monkeypatch, traced):
 def test_questions_name_only_real_tools(path):
     from chatbot.tools.registry import HANDLERS
 
-    real = set(HANDLERS) | {"web_search"}
+    real = set(HANDLERS) | {"web_search", "none"}  # none: answering without a tool is right
     for q in cc.load_questions(path):
         named = [n for spec in q.get("tools") or [] for n in cc.alternatives(spec)]
         named += list(q.get("tools_not") or []) + list(q.get("args") or {})

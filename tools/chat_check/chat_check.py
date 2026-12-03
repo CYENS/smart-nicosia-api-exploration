@@ -85,6 +85,19 @@ def id_in_text() -> re.Pattern:
     return re.compile(rf"\b(?:{'|'.join(parts)})\b" if parts else r"(?!)")
 
 
+_DESCRIPTIONS: dict[str, str] = {}
+
+
+def tool_descriptions() -> dict[str, str]:
+    """Each tool's description and schema as text, read from the registry once."""
+    if not _DESCRIPTIONS:
+        sys.path.insert(0, str(ROOT))
+        from chatbot.tools.registry import TOOL_DEFS
+
+        _DESCRIPTIONS.update({d["name"]: json.dumps(d, ensure_ascii=False) for d in TOOL_DEFS})
+    return _DESCRIPTIONS
+
+
 def page_actions() -> set[str]:
     chat = (WEB / "lib" / "chat.ts").read_text(encoding="utf-8")
     acts = set(re.findall(r'ev\.action\s*===\s*"([a-z_]+)"', chat))
@@ -156,6 +169,8 @@ def context_for(q: dict, now: datetime, layers: list[str]) -> dict:
         "subject": q.get("subject"),
         "viewing": None,
     }
+    if q.get("spoken"):  # a turn of a spoken conversation, as lib/voice sends it
+        ctx["spoken"] = {"language": q["spoken"]}
     return ctx
 
 
@@ -208,17 +223,22 @@ class Backend:
 
 
 def cost_of(usage: dict) -> float:
+    """Dollars for one turn: cache writes for five minutes cost 1.25 times the input price, for
+    an hour twice it (a backend that doesn't split them counts every write as five minutes)."""
     p = PRICES.get(usage.get("model") or "", PRICES["claude-sonnet-5-5"])
+    hour = usage.get("cache_write_1h") or 0
+    five = usage["cache_write"] - hour
     return (usage["input"] * p[0] + usage["output"] * p[1] + usage["cache_read"] * p[2]
-            + usage["cache_write"] * p[3]) / 1e6 + usage.get("web_searches", 0) * WEB_SEARCH_USD
+            + five * p[3] + hour * p[0] * 2) / 1e6 + usage.get("web_searches", 0) * WEB_SEARCH_USD
 
 
 def digest(events: list[dict], backend: Backend) -> dict:
     """What one turn did, from its stream."""
     out = {"conversation": None, "tools": [], "layers": [], "charts": [], "visuals": 0, "cards": [],
            "commands": [], "text": "", "next": [], "choices": [], "do": [], "notes": [], "errors": [],
-           "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "calls": 0,
-                     "model": None, "web_searches": 0}, "ui_actions": []}
+           "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cache_write_1h": 0,
+                     "first_call_cache_write": None, "calls": 0, "model": None, "models": [],
+                     "web_searches": 0}, "ui_actions": []}
     open_tools: dict[str, dict] = {}
     for ev in events:
         t = ev.get("type")
@@ -268,9 +288,13 @@ def digest(events: list[dict], backend: Backend) -> dict:
         elif t == "usage":
             u = out["usage"]
             u["calls"] += 1
-            for k in ("input", "output", "cache_read", "cache_write"):
+            for k in ("input", "output", "cache_read", "cache_write", "cache_write_1h"):
                 u[k] += ev.get(k) or 0
+            if u["first_call_cache_write"] is None:  # what a turn's first request had to write
+                u["first_call_cache_write"] = ev.get("cache_write") or 0
             u["model"] = ev.get("model") or u["model"]
+            if ev.get("model") and ev["model"] not in u["models"]:
+                u["models"].append(ev["model"])
         elif t == "follow_ups":
             out["next"], out["choices"], out["do"] = ev.get("next") or [], ev.get("choices") or [], ev.get("do") or []
         elif t == "notice":
@@ -282,12 +306,17 @@ def digest(events: list[dict], backend: Backend) -> dict:
 
 # -- checking -----------------------------------------------------------------------------------
 
-NUM = re.compile(r"(?<![\w.:/-])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?![\w:/])")
+NUM = re.compile(r"(?<![\w.:/,-])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?![\w:/])")
+MONTHS = (r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*")
+DAYS = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*"
 
 
 def numbers_in(text: str) -> list[str]:
-    """The numbers an answer states, without times (21:00), dates, ids and list markers."""
+    """The numbers an answer states, without times (21:00), dates (2026-11-27, 27 Nov, Thu 26,
+    16 to 22 Nov), years, ids and list markers."""
     clean = re.sub(r"\b\d{1,2}:\d\d\b|\b\d{4}-\d\d-\d\d\b|\b[A-Za-z]+[-_]?\d[\w.-]*", " ", text)
+    clean = re.sub(rf"\b\d{{1,2}}(?:\s*(?:to|and|-)\s*\d{{1,2}})?\s+{MONTHS}\b|\b{MONTHS}\s+\d{{1,2}}\b"
+                   rf"|\b{DAYS}\s+\d{{1,2}}\b|\b(?:19|20)\d\d\b", " ", clean)
     clean = re.sub(r"^\s*\d+\.\s", " ", clean, flags=re.M)
     found = []
     for m in NUM.finditer(clean):
@@ -300,9 +329,10 @@ def numbers_in(text: str) -> list[str]:
 
 
 def numbers_from(results: list[str]) -> set[float]:
+    """Every number in the tools' words, as a magnitude (a saving of -1,583 EUR is said as 1,583)."""
     nums: set[float] = set()
     for r in results:
-        for m in re.finditer(r"-?\d+(?:\.\d+)?", r):
+        for m in re.finditer(r"\d+(?:\.\d+)?", r):
             try:
                 nums.add(float(m.group(0)))
             except ValueError:
@@ -310,14 +340,19 @@ def numbers_from(results: list[str]) -> set[float]:
     return nums
 
 
+# What a number may be multiplied by on its way into words: a share as a percentage, metres as
+# kilometres, seconds as minutes, metres a second as kilometres an hour.
+SCALES = (1, 100, 0.001, 1000, 1 / 60, 60, 3.6)
+
+
 def found(n: str, pool: set[float]) -> bool:
     v = float(n)
     decimals = len(n.split(".")[1]) if "." in n else 0
     tol = 0.5 * 10 ** -decimals + 1e-9
-    if any(abs(v - p) <= tol for p in pool):
-        return True
-    # A rounded answer of a bigger value ("about 2,300" for 2,284.6), or a percentage of a share.
-    return any(p and (abs(v - p) / abs(p) < 0.02 or abs(v - p * 100) <= tol) for p in pool)
+    if any(abs(v - p * s) <= tol for s in SCALES for p in pool):
+        return True  # exact to the decimals said, in some unit
+    # A rounded form of a bigger value ("about 2,300" for 2,284.6, "1,600 EUR" for 1,583).
+    return v >= 100 and any(p and abs(v - p) / p < 0.02 for p in pool)
 
 
 def alternatives(spec: str) -> list[str]:
@@ -333,12 +368,18 @@ def check(q: dict, d: dict, labels: dict, ids: re.Pattern, actions: set[str], se
     if not text.strip():
         problems.append("no answer text")
     for spec in q.get("tools") or []:
-        if not set(alternatives(spec)) & set(called):
+        alts = alternatives(spec)
+        if not set(alts) & set(called) and not ("none" in alts and not called):
             problems.append(f"did not call {spec}")
     for name in q.get("tools_not") or []:
         if name in called:
             problems.append(f"called {name}, which this question should not need")
-    for spec in q.get("visual") or []:
+    # When the data isn't there, saying so plainly is the right answer, and no visual can show
+    # it: unless_say lists how such an answer says it.
+    missing_data = any(re.search(p, text, re.I) for p in q.get("unless_say") or [])
+    if missing_data:
+        warnings.append("the answer says the data isn't there, so its visual wasn't required")
+    for spec in [] if missing_data else q.get("visual") or []:
         ok = False
         for alt in alternatives(spec):
             kind, _, style = alt.partition(":")
@@ -366,8 +407,16 @@ def check(q: dict, d: dict, labels: dict, ids: re.Pattern, actions: set[str], se
     for pat in q.get("not_say") or []:
         if m := re.search(pat, text, re.I):
             problems.append(f"answer says {m.group(0)!r} (/{pat}/)")
-    if q.get("ids") and not ids.search(text):
+    if q.get("ids") and not missing_data and not ids.search(text):
         problems.append("answer names no id the page turns into a chip")
+    if q.get("spoken"):  # the prompt's "Spoken conversations": written for the ear
+        words = len(re.findall(r"\b\w[\w'.,-]*\b", text))
+        if words > 75:
+            problems.append(f"a spoken answer of {words} words (the prompt asks for under 60)")
+        if re.search(r"^\s*([-*]|\d+\.)\s|\|.*\||^#|\*\*", text, re.M):
+            problems.append("markdown (a list, a table, a heading or bold) in a spoken answer")
+        if ids.search(text):
+            problems.append("an id in a spoken answer")
 
     # The rules every answer keeps.
     if any(dash in text for dash in DASHES):
@@ -404,9 +453,13 @@ def check(q: dict, d: dict, labels: dict, ids: re.Pattern, actions: set[str], se
                     problems.append(f"{name} was not given {key}")
     if traced or seen_results:
         # The prompt's own rules count as a source too (a lamp is on if it reported in the last
-        # 70 minutes, a bin is full at 80%).
+        # 70 minutes, a bin is full at 80%), and so do what the model asked for (a 1,500 m
+        # radius) and the tools' descriptions (a gap is shorter than 1.2 km).
+        described = tool_descriptions()
         pool = numbers_from(seen_results + [t["result"] for t in traced] + [PROMPT_TEXT]
-                            + [t.get("summary") or "" for t in d["tools"]])
+                            + [t.get("summary") or "" for t in d["tools"]]
+                            + [json.dumps(t.get("input") or {}) for t in d["tools"]]
+                            + [described.get(t["name"], "") for t in d["tools"]])
         missing = [n for n in numbers_in(text) if not found(n, pool)]
         if missing:
             warnings.append(f"numbers not found in any tool result: {', '.join(dict.fromkeys(missing))}")
@@ -512,9 +565,12 @@ def write_markdown(path: Path, results: list[dict]) -> None:
                      f"${r['cost_usd']:.3f} | {cell('; '.join(notes))} |")
     total = sum(r["cost_usd"] for r in results)
     passed = sum(r["verdict"] == "pass" for r in results)
+    models = sorted({m for r in results for m in r["usage"].get("models") or [r["usage"].get("model")] if m})
     lines += ["", f"{passed} of {len(results)} passed. Spent about ${total:.2f} "
                   f"({sum(r['usage']['input'] + r['usage']['cache_read'] + r['usage']['cache_write'] for r in results):,} "
-                  f"input and {sum(r['usage']['output'] for r in results):,} output tokens)."]
+                  f"input tokens, {sum(r['usage']['cache_write'] for r in results):,} of them written to the "
+                  f"cache, and {sum(r['usage']['output'] for r in results):,} output tokens). "
+                  f"Answered by: {', '.join(models) or 'unknown'}."]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -530,11 +586,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=float, default=360, help="seconds per question")
     ap.add_argument("--spend", action="store_true", help="really ask: this spends Claude API credit")
     ap.add_argument("--recheck", type=Path, help="a run's folder: check its answers again, asking nothing")
+    ap.add_argument("--all", action="store_true", help="the extra questions too (extra = true)")
     a = ap.parse_args(argv)
 
     qs = load_questions(a.questions)
     if a.recheck:
         return recheck(a.recheck, qs)
+    if not (a.all or a.only or a.failed_from):  # the core set; extra questions only when asked
+        qs = [q for q in qs if not q.get("extra")]
     wanted = None
     if a.only:
         wanted = set(a.only.split(","))

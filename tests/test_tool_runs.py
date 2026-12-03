@@ -1,6 +1,7 @@
 """The tools no other test runs through run_tool, each run once offline on fixtures, so the tool
 contract (tests/tool_contracts.py) checks what they return: the city overview, alarms, the city's
-speed, the weather, geocoding, the reachable area, callouts and clearing the map."""
+speed, the weather, geocoding, the reachable area, callouts and clearing the map, and a circle
+around a point."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from conftest import load
 def city(api, client):
     api.on("getTenantDevices", load("devices_2026-10-19.json"))
     api.on("getLatestTelemetry", load("latest_parking_YP974.json"))
+    api.on("getLatestAttribute", load("attributes_lamp_YL1015.json"))
     api.on("getAlarms", load("alarms_tenant.json"))  # all 20, whatever the limit asked
     api.on("generalReports", load("speed_five_min.json"))
     readings_at = max(int(r["timestamp"]) for r in load("latest_parking_YP974.json"))
@@ -114,3 +116,13 @@ def test_callouts_and_clearing_the_map_reach_the_page():
     res, err = run_tool(ctx, "map_clear", {})
     assert not err, res
     assert [e["action"] for e in events] == ["callouts", "clear"]
+
+
+def test_geodesic_buffer_draws_a_circle_around_a_point():
+    ctx = make_ctx()
+    res, err = run_tool(ctx, "geodesic_buffer", {"center": [33.3607, 35.1705], "radius_m": 500})
+    assert not err, res
+    ring = ctx.store.layers[res["layer_ref"]]["features"][0]["geometry"]["coordinates"][0]
+    assert ring[0] == ring[-1] and len(ring) > 16
+    res, err = run_tool(ctx, "geodesic_buffer", {"radius_m": 500})
+    assert err and "exactly one" in res["error"]

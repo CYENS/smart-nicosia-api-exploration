@@ -64,7 +64,12 @@ NO_GUIDANCE: dict[str, str] = {}
 # without listing them here. Result fields the prompt points at go here.
 CONTEXT_KEYS = {"local_time", "map_view", "layers_on_map", "city_3d", "user_location",
                 "inspector_open", "asking_about", "city_clock", "viewing", "visual_errors"}
-RESULT_FIELDS = {"sun_pct"}
+RESULT_FIELDS = {"sun_pct", "heat_exposure_score", "population_2022"}
+
+# Descriptions longer than the usual bound, with the reason they need it.
+LONG_DESCRIPTIONS = {
+    "run_sql": (6_000, "it lists every table of the twin's memory, which is what the model queries"),
+}
 
 # Gaps this test found on main that are fixed in a later change: test id -> what is missing.
 # Each is an expected failure, strict, so the fix has to take it off this list.
@@ -152,7 +157,8 @@ def test_tool_has_a_name_and_a_description(name):
     d = BY_NAME[name].definition
     assert re.fullmatch(r"[a-z][a-z0-9_]{2,39}", name), name
     assert len(d["description"]) >= 60, f"{name}: say what it does, what it returns and when to use it"
-    assert len(d["description"]) <= 3_500, f"{name}: the description is {len(d['description'])} characters"
+    bound = LONG_DESCRIPTIONS.get(name, (3_500, ""))[0]
+    assert len(d["description"]) <= bound, f"{name}: the description is {len(d['description'])} characters"
     texts = [d["description"]] + [p.get("description", "") for p in d["input_schema"]["properties"].values()]
     for text in texts:
         assert "—" not in text and "–" not in text, f"{name}: a dash in {text[:80]!r}"
@@ -219,7 +225,8 @@ def test_the_tool_says_where_its_data_comes_from(name):
 
 
 def test_exemptions_name_real_tools():
-    for table in (contracts.NO_SOURCES, contracts.OWN_SOURCES, contracts.MAX_CHARS, NO_GUIDANCE, EXAMPLES):
+    for table in (contracts.NO_SOURCES, contracts.OWN_SOURCES, contracts.MAX_CHARS, NO_GUIDANCE, EXAMPLES,
+                  LONG_DESCRIPTIONS):
         assert set(table) <= set(NAMES), sorted(set(table) - set(NAMES))
     tests = {name for name, _ in globals().items() if name.startswith("test_")}
     for gap in KNOWN_GAPS:

@@ -78,12 +78,15 @@ NO_SOURCES = {
     "open_inspector": "opens a thing in the inspector, which names its sources itself",
     "open_scenario": "opens a run run_scenario made, in the lab, which names its sources",
     "list_scenarios": "the scenario lab's own catalogue of what-ifs and their parameters",
+    "draw_geometry": "draws geometry the model or the user supplies; its source argument says "
+                     "where it came from",
 }
 
 # Tools whose things each name their own sources, so TOOL_SOURCES can't list them in advance;
 # what they store is still checked for sources.
 OWN_SOURCES = {
     "get_entity": "every kind of thing lists its sources; its layer and its day carry them",
+    "fetch_geodata": "each catalog entry names its publisher, and an import names its URL",
 }
 
 # Fields that make a row a moment in a series: such rows link to the map through the time line
@@ -171,7 +174,10 @@ def result_problems(tool: str, result: dict, store) -> list[str]:
                 problems.append(f"{key} {ref!r} is not in the session store")
                 continue
             made_layers.append(layer)
-            if tool not in NO_SOURCES and not (layer.get("meta") or {}).get("sources"):
+            meta = layer.get("meta") or {}
+            # Drawn geometry says where it came from in words (supplied coordinates, a URL).
+            provenance = (meta.get("geometry_details") or {}).get("source")
+            if tool not in NO_SOURCES and not meta.get("sources") and not provenance:
                 problems.append(f"layer {ref} names no sources: add {tool} to TOOL_SOURCES "
                                 "or pass sources=")
         elif ref.startswith("D") or "data" in key:

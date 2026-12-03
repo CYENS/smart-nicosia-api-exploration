@@ -451,4 +451,5 @@ def test_the_page_knows_the_tool_and_report_ids():
     chat = (web / "lib" / "chat.ts").read_text(encoding="utf-8")
     assert "get_road_reports:" in chat
     entities = (web / "lib" / "entities.ts").read_text(encoding="utf-8")
-    assert "report-(?:waze-[0-9a-f]{8}|jam-[0-9a-f]{8}|works-\\d{1,20})" in entities
+    # The chips' pattern (ID_IN_TEXT) is built from ID_KINDS, so the kind is what matters.
+    assert '[/^report-(waze-[0-9a-f]{8}|jam-[0-9a-f]{8}|works-\\d{1,20})$/, "road_report"]' in entities

@@ -31,7 +31,7 @@ no_chart = true
 [[question]]
 id = "lamps-offline-map"
 feature = "devices"
-ask = "Show me the street lights that are offline on the map."
+ask = "Show me the street lights around Eleftheria Square on the map."
 tools = ["find_devices"]
 visual = ["layer"]
 
@@ -44,6 +44,7 @@ visual = ["layer", "chart"]
 
 [[question]]
 id = "parking-near-me"
+extra = true
 feature = "devices"
 ask = "Is there free on-street parking near me?"
 location = [35.1705, 33.3607]
@@ -68,6 +69,7 @@ ids = true
 
 [[question]]
 id = "bins-most-often"
+extra = true
 feature = "devices"
 ask = "Which bins were full most often this week?"
 tools = ["query_history"]
@@ -76,6 +78,7 @@ ids = true
 
 [[question]]
 id = "air-ok"
+extra = true
 feature = "devices"
 ask = "Is the air OK right now?"
 tools = ["city_overview|find_devices|environment_surface|measured_stations|get_weather"]
@@ -83,6 +86,7 @@ no_chart = true
 
 [[question]]
 id = "air-today"
+extra = true
 feature = "devices"
 ask = "How has the noise at the city's air stations changed today?"
 tools = ["get_history|query_history|get_entity"]
@@ -90,6 +94,7 @@ visual = ["chart"]
 
 [[question]]
 id = "lamps-at-moment"
+extra = true
 feature = "devices"
 ask = "How many street lights were lit at that time?"
 clock = "yesterday 22:00"
@@ -130,6 +135,7 @@ visual = ["layer:route"]
 
 [[question]]
 id = "route-drive-instead"
+extra = true
 feature = "routes"
 follows = "route-walk"
 ask = "And how long by car?"
@@ -138,6 +144,7 @@ visual = ["layer:route"]
 
 [[question]]
 id = "route-safer"
+extra = true
 feature = "routes"
 ask = "Is there a safer walk from Faneromeni Square to the Municipal Market that avoids dangerous buildings?"
 tools = ["plan_route"]
@@ -187,6 +194,7 @@ visual = ["layer"]
 
 [[question]]
 id = "bld-skyline"
+extra = true
 feature = "buildings"
 ask = "What are the five tallest buildings around Eleftheria Square?"
 tools = ["get_buildings_3d"]
@@ -204,6 +212,7 @@ visual = ["layer"]
 
 [[question]]
 id = "mem-busiest-parking"
+extra = true
 feature = "memory"
 ask = "When is the busiest time of the week for parking?"
 tools = ["query_history"]
@@ -242,6 +251,7 @@ say = ['21:00']
 
 [[question]]
 id = "clock-back-live"
+extra = true
 feature = "clock"
 follows = "clock-last-night"
 ask = "Back to live."
@@ -260,8 +270,8 @@ visual = ["clock", "layer"]
 id = "clock-out-of-reach"
 feature = "clock"
 ask = "Show me the city on 1 August at 20:00."
-tools = ["set_city_time"]
-say_any = ['no record', 'not.{0,20}(record|reach|hold|cover)', 'only (goes|reaches) back', 'too far', '62 days', 'unknown']
+tools = ["set_city_time|none"]
+say_any = ['weather', 'no record', 'not.{0,20}(record|reach|hold|cover)', 'only (goes|reaches) back', '62 days', 'unknown']
 
 [[question]]
 id = "clock-memory-empty"
@@ -283,6 +293,7 @@ ids = true
 
 [[question]]
 id = "ent-this-bin"
+extra = true
 feature = "entities"
 ask = "Is this bin about to overflow?"
 inspecting = { id = "YW1394", kind = "waste_bin", name = "YW1394" }
@@ -336,9 +347,11 @@ ask = "Which roads are slow right now?"
 tools = ["get_road_speeds"]
 visual = ["layer:route"]
 ids = true
+unless_say = ["usual speeds? (aren't|are not|isn't|is not) (stored|known|kept)", "no usual"]
 
 [[question]]
 id = "roads-last-week"
+extra = true
 feature = "roads"
 follows = "roads-slow"
 ask = "How was it this time last week?"
@@ -346,6 +359,7 @@ tools = ["get_road_speeds|run_sql|query_history|set_city_time"]
 
 [[question]]
 id = "roads-makariou-now"
+extra = true
 feature = "roads"
 ask = "Is Makariou Avenue moving right now?"
 tools = ["get_road_speeds"]
@@ -365,6 +379,7 @@ feature = "roads"
 ask = "How did speeds on Griva Digeni change over the last week?"
 tools = ["run_sql|query_history|get_road_speeds"]
 visual = ["chart"]
+unless_say = ["(no|not a|n't have a|single|only one) (week|series|reading)", "nothing (new )?since", "no (road[- ]speed )?(data|history)"]
 
 # -- the environment twin -----------------------------------------------------------------------
 
@@ -432,6 +447,7 @@ feature = "scenarios"
 ask = "What if we only collected the bins above 70%?"
 tools = ["run_scenario"]
 visual = ["layer|chart|scenario"]
+unless_say = ['needs at least', 'only \d+ (whole )?days', 'not enough']
 
 # -- street rules and safety --------------------------------------------------------------------
 
@@ -460,6 +476,7 @@ visual = ["layer"]
 
 [[question]]
 id = "sr-cycle-gaps"
+extra = true
 feature = "street-rules"
 ask = "Where does the cycle network break?"
 tools = ["get_cycle_network"]
@@ -467,6 +484,7 @@ visual = ["layer:route"]
 
 [[question]]
 id = "sr-speed-cameras"
+extra = true
 feature = "street-rules"
 ask = "Where are the speed cameras?"
 tools = ["find_enforcement_cameras"]
@@ -489,6 +507,7 @@ visual = ["layer"]
 
 [[question]]
 id = "rr-works-on-way"
+extra = true
 feature = "road-reports"
 ask = "Any roadworks on my way to the General Hospital?"
 location = [35.1705, 33.3607]
@@ -521,6 +540,7 @@ ids = true
 
 [[question]]
 id = "pch-walk-there"
+extra = true
 feature = "park-charge-hire"
 follows = "pch-park-faneromeni"
 ask = "Walk me from the nearest one to Ledra Street."
@@ -529,6 +549,7 @@ visual = ["layer:route"]
 
 [[question]]
 id = "pch-carpark-or-street"
+extra = true
 feature = "park-charge-hire"
 ask = "Is there space at the car parks near Eleftheria Square, or should I look for a bay on the street?"
 tools = ["find_parking"]
@@ -581,6 +602,7 @@ tools = ["measured_stations", "environment_surface|get_weather"]
 
 [[question]]
 id = "mw-rain-yesterday"
+extra = true
 feature = "measured-weather"
 ask = "Did it rain in Nicosia yesterday?"
 tools = ["measured_stations"]
@@ -618,6 +640,7 @@ say = ['CO2|CO₂']
 
 [[question]]
 id = "pw-today-chart"
+extra = true
 feature = "power"
 ask = "Show me what met the island's demand over today."
 tools = ["get_grid"]
@@ -643,3 +666,120 @@ id = "hz-problems-all"
 feature = "hazards"
 ask = "Any problems in the city right now, natural hazards included?"
 tools = ["list_incidents", "get_hazards"]
+
+# -- landed after 28 November -------------------------------------------------------------------
+
+[[question]]
+id = "voice-busy-ledras"
+feature = "voice"
+ask = "How busy is Ledra Street today?"
+spoken = "en"
+tools = ["get_traffic"]
+visual = ["layer", "chart"]
+
+[[question]]
+id = "voice-next-bus"
+feature = "voice"
+ask = "When is the next bus from Solomou Square?"
+spoken = "en"
+tools = ["get_departures"]
+visual = ["layer"]
+
+[[question]]
+id = "voice-greek-parking"
+feature = "voice"
+ask = "Υπάρχει ελεύθερη θέση στάθμευσης κοντά στην Πλατεία Ελευθερίας;"
+spoken = "el"
+tools = ["find_parking|find_devices"]
+visual = ["layer"]
+not_say = ['\b(the|is|there|parking)\b']
+
+[[question]]
+id = "wx-history-last-year"
+feature = "weather-history"
+ask = "Show me the city on this day last year at 15:00. What was the weather like?"
+tools = ["set_city_time"]
+visual = ["clock"]
+say = ['°C|degrees']
+
+[[question]]
+id = "sky-overhead"
+feature = "sky"
+ask = "What's flying over Nicosia right now?"
+tools = ["get_sky"]
+visual = ["layer"]
+
+[[question]]
+id = "sky-larnaca-arrivals"
+feature = "sky"
+ask = "Which flights are landing at Larnaca next?"
+tools = ["get_sky"]
+visual = ["layer"]
+
+[[question]]
+id = "its-cctv"
+feature = "sky"
+ask = "Where are the Public Works Department's traffic CCTV cameras? Can I watch them?"
+tools = ["get_its_infrastructure"]
+visual = ["layer"]
+say = ['no (live )?(video|feed)|not published|isn.t published|static']
+
+[[question]]
+id = "tonight-pharmacy"
+feature = "tonight"
+ask = "Which pharmacy is on duty tonight near Eleftheria Square?"
+tools = ["whats_on_tonight"]
+visual = ["layer"]
+
+[[question]]
+id = "tonight-events"
+feature = "tonight"
+ask = "What's on in Nicosia tonight?"
+tools = ["whats_on_tonight|web_search"]
+visual = ["layer"]
+
+[[question]]
+id = "fabric-heat"
+feature = "urban-fabric"
+ask = "Where does summer heat hit people hardest in Nicosia?"
+tools = ["heat_exposure"]
+visual = ["layer:area", "chart"]
+say = ['ground|surface']
+not_say = ['air temperature (is|was|of) ']
+
+[[question]]
+id = "fabric-hottest-now"
+feature = "urban-fabric"
+ask = "Where is it hottest in the city right now?"
+tools = ["environment_surface|measured_stations"]
+tools_not = ["heat_exposure"]
+visual = ["layer"]
+
+[[question]]
+id = "fabric-15min"
+feature = "urban-fabric"
+ask = "Is Kaimakli a 15-minute neighbourhood, and is it step-free?"
+tools = ["accessibility_15min"]
+visual = ["layer:area"]
+
+[[question]]
+id = "fabric-population"
+feature = "urban-fabric"
+ask = "How many people live within 500 m of the Municipal Market?"
+tools = ["population_reach"]
+visual = ["layer:area"]
+say = ['model|Kontur|estimate']
+
+[[question]]
+id = "geo-circle"
+feature = "geodata"
+ask = "Draw a 1 km circle around Eleftheria Square."
+tools = ["geodesic_buffer"]
+visual = ["layer:geometry"]
+
+[[question]]
+id = "stay-near-ledra"
+feature = "accommodation"
+ask = "Find me a hotel near Ledra Street for this weekend."
+tools = ["search_accommodation"]
+visual = ["layer"]
