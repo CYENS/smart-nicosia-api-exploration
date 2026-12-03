@@ -43,7 +43,7 @@ from chatbot.memory import Memory
 from chatbot.mobility import Mobility
 from chatbot.moments import Moments
 from chatbot.weather_memory import WeatherMemory
-from chatbot.prompt import SYSTEM_PROMPT
+from chatbot.prompt import CORE_SYSTEM_PROMPT, DOMAIN_GUIDES, FULL_SYSTEM_PROMPT, SYSTEM_PROMPT
 from chatbot.routing import Router
 from chatbot.scenarios import Lab, ScenarioContext
 from chatbot.scenarios.lab import default_cache_dir
@@ -55,7 +55,7 @@ from chatbot.streets import entities as _street_kinds  # noqa: F401 - registers 
 from chatbot.lidar import Flight
 from chatbot.terrain import Terrain
 from chatbot.tonight import Tonight
-from chatbot.tools import TOOL_DEFS, WEB_SEARCH, ToolContext, run_tool
+from chatbot.tools import TOOL_DEFS, TOOL_DOMAIN, WEB_SEARCH, ToolContext, build_tools, run_tool
 from chatbot.watch import Watcher
 from chatbot.webplaces import WebPlaces
 
@@ -71,6 +71,8 @@ class Conversation:
         self.id = cid
         self.messages: list[dict] = []
         self.turns: list[int] = []  # where each finished turn starts in messages
+        self.loaded_guides: set[str] = set()
+        self.guide_snapshots: list[set[str]] = []
         self.runs: dict[str, asyncio.Task] = {}  # turns asked for and not yet over, by run id
         self.store = SessionStore()
         self.lock = asyncio.Lock()
@@ -82,6 +84,9 @@ class Conversation:
         if 0 <= turn < len(self.turns):
             del self.messages[self.turns[turn]:]
             del self.turns[turn:]
+            if turn < len(self.guide_snapshots):
+                self.loaded_guides = set(self.guide_snapshots[turn])
+                del self.guide_snapshots[turn:]
 
 
 def user_location(context: dict | None) -> dict | None:
@@ -319,7 +324,8 @@ class Agent:
         self.sky = SkyService(settings, memory=memory, mobility=self.mobility)
         self.entities.sky = self.sky
         self.iss = self.sky.iss
-        self.tools = TOOL_DEFS + ([WEB_SEARCH] if settings.web_search else [])
+        self.system_prompt = CORE_SYSTEM_PROMPT if settings.modular_prompt else FULL_SYSTEM_PROMPT
+        self.tools = build_tools(web_search=settings.web_search, deferred=settings.deferred_tools)
         self.conversations: dict[str, Conversation] = {}
 
     @property
@@ -349,6 +355,7 @@ class Agent:
             conv.rewind(replace)
         turn = len(conv.turns)
         conv.turns.append(len(conv.messages))
+        conv.guide_snapshots.append(set(conv.loaded_guides))
         emit({"type": "turn", "index": turn})
         try:
             await self._turn(conv, text, context, emit, images or [])
@@ -401,9 +408,14 @@ class Agent:
             json_retries = 0
             conv.messages.append({"role": "assistant", "content": final.content})
             u = final.usage
+            cc = getattr(u, "cache_creation", None)
+            cw_1h = getattr(cc, "ephemeral_1h_input_tokens", 0) or 0
+            cw_5m = getattr(cc, "ephemeral_5m_input_tokens", 0) or 0
             emit({"type": "usage", "input": u.input_tokens, "output": u.output_tokens,
                   "cache_read": u.cache_read_input_tokens or 0,
-                  "cache_write": u.cache_creation_input_tokens or 0, "model": final.model})
+                  "cache_write": u.cache_creation_input_tokens or 0,
+                  "cache_write_1h": cw_1h, "cache_write_5m": cw_5m,
+                  "model": final.model})
 
             if final.stop_reason == "refusal":
                 emit({"type": "error", "message": "Claude declined this request."})
@@ -430,9 +442,22 @@ class Agent:
                     for b in tool_uses]})
                 emit({"type": "error", "message": "The answer was cut off (max_tokens)."})
                 return
-            results = await asyncio.gather(*(self._run_tool(tool_ctx, b, emit, offered)
-                                             for b in tool_uses))
-            conv.messages.append({"role": "user", "content": list(results)})
+            executed = await asyncio.gather(*(self._run_tool(tool_ctx, b, emit, offered)
+                                              for b in tool_uses))
+            results = []
+            for block_id, tool_name, is_error, result in executed:
+                if self.settings.modular_prompt and not is_error:
+                    if tool_name == "get_domain_guide":
+                        if dom := result.get("domain"):
+                            conv.loaded_guides.add(dom)
+                    else:
+                        dom = TOOL_DOMAIN.get(tool_name) or TOOL_DOMAIN.get(tool_name.lower())
+                        if dom and dom in DOMAIN_GUIDES and dom not in conv.loaded_guides:
+                            conv.loaded_guides.add(dom)
+                            result["_domain_guide"] = DOMAIN_GUIDES[dom]
+                results.append({"type": "tool_result", "tool_use_id": block_id, "is_error": is_error,
+                                "content": json.dumps(result, ensure_ascii=False, default=str)})
+            conv.messages.append({"role": "user", "content": results})
         emit({"type": "error", "message": f"Stopped after {self.settings.max_steps} steps."})
 
     async def _stream(self, conv: Conversation, emit: Emit):
@@ -444,10 +469,15 @@ class Agent:
             if text:
                 emit({"type": "text", "text": text})
 
+        sys_cache: dict = (
+            {"type": "ephemeral", "ttl": "1h"}
+            if self.settings.cache_ttl == "1h"
+            else {"type": "ephemeral"}
+        )
         async with self.client.beta.messages.stream(
             model=self.settings.model,
             max_tokens=self.settings.max_tokens,
-            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": self.system_prompt, "cache_control": sys_cache}],
             tools=self.tools,
             messages=conv.messages,
             thinking={"type": "adaptive", "display": "summarized"},
@@ -468,6 +498,11 @@ class Agent:
                               "ok": isinstance(b.content, list),
                               "summary": f"{len(b.content)} results"
                               if isinstance(b.content, list) else "search failed"})
+                    elif b.type == "tool_search_tool_result":
+                        refs = getattr(getattr(b, "content", None), "tool_references", None)
+                        ok = isinstance(refs, list)
+                        emit({"type": "tool_end", "id": b.tool_use_id, "name": "tool_search_tool_bm25",
+                              "ok": ok, "summary": f"{len(refs)} tools" if ok else "search failed"})
                     elif b.type == "thinking":
                         emit({"type": "thinking_start"})
                     elif b.type == "fallback":
@@ -481,14 +516,13 @@ class Agent:
             text_out(tags.flush())
             return await stream.get_final_message(), tags.found
 
-    async def _run_tool(self, ctx: ToolContext, block, emit: Emit, offered: list[str]) -> dict:
+    async def _run_tool(self, ctx: ToolContext, block, emit: Emit, offered: list[str]) -> tuple[str, str, bool, dict]:
         result, is_error = await asyncio.to_thread(run_tool, ctx, block.name, block.input)
         summary = result.pop("_summary", None)
         offered += result.pop("_actions", None) or []
         emit({"type": "tool_end", "id": block.id, "name": block.name, "ok": not is_error,
               "summary": (summary or result.get("error", "")[:160]) if is_error else (summary or "")})
-        return {"type": "tool_result", "tool_use_id": block.id, "is_error": is_error,
-                "content": json.dumps(result, ensure_ascii=False, default=str)}
+        return block.id, block.name, is_error, result
 
 
 NO_KEY = ("No Anthropic API key found. Copy .env.example to .env in the project folder, set "

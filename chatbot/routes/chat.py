@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request
@@ -27,6 +28,34 @@ from chatbot.routes import agent_of
 log = logging.getLogger("chatbot")
 router = APIRouter()
 CHAT_KEEPALIVE_S = 20.0
+
+# USD per million tokens: (input, output, cache_read, cache_write_5m, cache_write_1h).
+MODEL_PRICES: dict[str, tuple[float, float, float, float, float]] = {
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50, 4.00),
+    "claude-opus-5-5": (4.00, 20.00, 0.20, 5.00, 8.00),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125, 0.20),
+    "claude-fable-5-2": (8.00, 40.00, 0.20, 10.00, 16.00),
+}
+
+
+def estimate_turn_usd(totals: dict) -> float:
+    """Estimate USD cost for a turn's token usage, using 5m/1h cache write splits when given."""
+    model = str(totals.get("model") or "")
+    prices = next((p for prefix, p in MODEL_PRICES.items() if model.startswith(prefix)),
+                  MODEL_PRICES["claude-sonnet-5-5"])
+    in_p, out_p, read_p, w5_p, w1h_p = prices
+    cw_1h = int(totals.get("cache_write_1h") or 0)
+    cw_5m = int(totals.get("cache_write_5m") or 0)
+    cw_total = int(totals.get("cache_write") or 0)
+    if cw_1h == 0 and cw_5m == 0 and cw_total > 0:
+        cw_5m = cw_total
+    return (
+        int(totals.get("input") or 0) * in_p
+        + int(totals.get("output") or 0) * out_p
+        + int(totals.get("cache_read") or 0) * read_p
+        + cw_5m * w5_p
+        + cw_1h * w1h_p
+    ) / 1_000_000.0
 
 
 class ChatRequest(BaseModel):
@@ -113,16 +142,30 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
             if isinstance(spoken, dict) and spoken.get("listened_s"):
                 voice.listened(f"{user}:{ip}", spoken["listened_s"])  # streamed before this question
             ledger.start(run_id, f"{user}:{ip}", conv.id)
-        usage_totals = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "model": ""}
+        t_start = time.monotonic()
+        usage_totals = {
+            "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+            "cache_write_1h": 0, "cache_write_5m": 0,
+            "steps": 0, "tool_calls": 0, "tool_searches": 0, "model": "",
+        }
 
         def emit_event(event: dict) -> None:
-            if event.get("type") == "usage":
+            etype = event.get("type")
+            if etype == "usage":
+                usage_totals["steps"] += 1
                 usage_totals["input"] += int(event.get("input") or 0)
                 usage_totals["output"] += int(event.get("output") or 0)
                 usage_totals["cache_read"] += int(event.get("cache_read") or 0)
                 usage_totals["cache_write"] += int(event.get("cache_write") or 0)
+                usage_totals["cache_write_1h"] += int(event.get("cache_write_1h") or 0)
+                usage_totals["cache_write_5m"] += int(event.get("cache_write_5m") or 0)
                 if event.get("model"):
                     usage_totals["model"] = str(event["model"])
+            elif etype == "tool_start":
+                if event.get("name") == "tool_search_tool_bm25":
+                    usage_totals["tool_searches"] += 1
+                else:
+                    usage_totals["tool_calls"] += 1
             queue.put_nowait(event)
 
         async def run() -> None:
@@ -141,11 +184,17 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 conv.runs.pop(run_id, None)
                 release_once()
                 if usage_totals["model"] or usage_totals["input"] or usage_totals["output"]:
-                    line = ("chat turn user=%s conv=%s model=%s in=%d out=%d cache_read=%d" % (
-                        user, conv.id, usage_totals["model"] or "-", usage_totals["input"],
-                        usage_totals["output"], usage_totals["cache_read"]))
+                    ms = int((time.monotonic() - t_start) * 1000)
+                    usd = estimate_turn_usd(usage_totals)
+                    line = ("chat turn user=%s conv=%s model=%s in=%d out=%d cache_read=%d "
+                            "cache_write=%d steps=%d tools=%d searches=%d ms=%d usd=%.5f" % (
+                                user, conv.id, usage_totals["model"] or "-",
+                                usage_totals["input"], usage_totals["output"],
+                                usage_totals["cache_read"], usage_totals["cache_write"],
+                                usage_totals["steps"], usage_totals["tool_calls"],
+                                usage_totals["tool_searches"], ms, usd))
                     if ledger is not None:  # written once the answer has been said
-                        ledger.end(run_id, line + f" cache_write={usage_totals['cache_write']}")
+                        ledger.end(run_id, line)
                     else:
                         log.info(line)
                 queue.put_nowait({"type": "done"})

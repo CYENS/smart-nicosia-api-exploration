@@ -581,7 +581,7 @@ def test_the_watch_layers_name_their_sources(city, memory):
 def test_the_page_knows_the_watch_tools_its_card_and_the_inbox_key():
     import re
 
-    from chatbot.prompt import SYSTEM_PROMPT
+    from chatbot.prompt import DOMAIN_GUIDES
 
     chat = (WEB / "lib" / "chat.ts").read_text(encoding="utf-8")
     for name in ("list_incidents", "explain_incident", "create_watch"):
@@ -591,7 +591,7 @@ def test_the_page_knows_the_watch_tools_its_card_and_the_inbox_key():
     assert 'registerTurnCard("watch_confirm"' in watch
     key = re.search(r'id: "incidents",[^}]*?key: "(\d)"', watch, re.S)
     assert key, "the inbox workspace has no Alt key"
-    assert f"incident inbox (Alt {key.group(1)})" in SYSTEM_PROMPT
+    assert f"incident inbox (Alt {key.group(1)})" in DOMAIN_GUIDES["watch"]
     # Incident ids become chips in answers, as the prompt promises.
     entities = (WEB / "lib" / "entities.ts").read_text(encoding="utf-8")
     assert r"INC-\d{1,7}" in entities
