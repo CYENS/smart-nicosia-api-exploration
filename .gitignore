@@ -30,3 +30,6 @@ data/dls_lidar/
 
 # Editor swap files
 *.sw[op]
+
+# Chat check runs (tools/chat_check)
+data/chat_check/

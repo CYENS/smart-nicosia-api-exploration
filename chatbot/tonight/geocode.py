@@ -33,6 +33,7 @@ DLS_STREETS_QUERY = f"{DLS_MAPSERVER}/4/query"
 
 GEOCODE_VERSION = 1
 DLS_TTL_S = 30 * 86400
+DLS_RETRY_S = 600  # after a failure, the service is left alone this long
 PLACE_TTL_S = 14 * 86400
 SAME_MUNI_MAX_M = 3500
 DOOR_NEAR_DLS_M = 1800
@@ -184,6 +185,10 @@ class DLSAddressClient:
         self._streets: dict[str, dict] = {}
         self.last_read_at: float = 0.0
         self.last_error: str | None = None
+        # After a failure the service is left alone for a while: each lookup would wait out its
+        # own timeout, and one answer asks for a dozen streets (seen 3 December: over six
+        # minutes of timeouts for one question). Lookups then use what is cached.
+        self._down_until: float = 0.0
         self._load()
 
     def _load(self) -> None:
@@ -219,6 +224,8 @@ class DLSAddressClient:
             hit = self._streets.get(safe)
             if hit and time.time() - hit.get("fetched_at", 0) < DLS_TTL_S:
                 return hit.get("points", [])
+        if time.time() < self._down_until:
+            return (hit or {}).get("points", [])
         try:
             t4 = self._query(DLS_STREETS_QUERY, {
                 "where": f"UPPER(name) LIKE '%{safe}%'",
@@ -268,7 +275,9 @@ class DLSAddressClient:
             return points
         except (WebError, OSError, ValueError, TypeError) as e:
             self.last_error = str(e)
-            log.info("DLS AD_Addresses lookup failed for %r: %s", safe, e)
+            self._down_until = time.time() + DLS_RETRY_S
+            log.info("DLS AD_Addresses lookup failed for %r (left alone for %d minutes): %s",
+                     safe, DLS_RETRY_S // 60, e)
             return (hit or {}).get("points", [])
 
     def find_street_cluster(
