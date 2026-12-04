@@ -6,7 +6,7 @@ import type { LayerId } from "@/lib/forecast/layers"
 import { openProbe } from "@/lib/forecast/map"
 import { useSpotChoices } from "@/lib/forecast/spot/store"
 import type { RowKind } from "@/lib/forecast/spot/table"
-import { setLayer, setOption, useForecast } from "@/lib/forecast/store"
+import { setLayer, setOption, setProbe, useForecast } from "@/lib/forecast/store"
 import { openWeather } from "@/lib/forecast/workspace"
 import { closeInspector } from "@/lib/inspector"
 
@@ -26,31 +26,34 @@ export function layerForRow(row: RowKind | null): [LayerId, string] {
   return row ? ROW_LAYER[row] : ["wind", "10m"]
 }
 
+// Whether the probe could read the field: before the field is drawn it says to choose a layer.
+function probed(lat: number, lon: number) {
+  openProbe([lon, lat], { focus: true })
+  const p = useForecast.getState().probe
+  const ok = !(p?.status === "error" && /choose a layer/i.test(p.error ?? ""))
+  if (!ok) setProbe(null) // not yet: no card saying so
+  return ok
+}
+
 export function showSpotOnMap(lat: number, lon: number) {
   const [layer, option] = layerForRow(useSpotChoices.getState().lastRow)
   setLayer(layer)
   setOption(layer, option)
   closeInspector({ returnFocus: false })
   openWeather()
-  // Read the spot with the probe once the field is up (or give up after a while: the map shows
+  // Read the spot with the probe once the field is drawn (or give up after a while: the map shows
   // the layer either way).
   pending?.()
-  const give = window.setTimeout(() => stop(), 20_000)
-  const unsub = useForecast.subscribe((s) => {
-    if (s.field.status === "ready" || s.field.status === "outside" || s.field.status === "missing") {
-      stop()
-      openProbe([lon, lat], { focus: true })
-    }
-  })
+  let tries = 0
+  const timer = window.setInterval(() => {
+    tries += 1
+    const f = useForecast.getState().field.status
+    if ((f === "ready" || f === "outside") && probed(lat, lon)) stop()
+    else if (f === "missing" || f === "error" || tries > 80) stop()
+  }, 250)
   const stop = () => {
-    unsub()
-    window.clearTimeout(give)
+    window.clearInterval(timer)
     pending = null
   }
   pending = stop
-  const f = useForecast.getState().field.status
-  if (f === "ready") {
-    stop()
-    openProbe([lon, lat], { focus: true })
-  }
 }
