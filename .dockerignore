@@ -8,6 +8,9 @@
 data/*
 !data/camera_locations.csv
 !data/eoa_registers_seed.json
+!data/cyprus_places.json
+!data/forecast_static
+!data/forecast_static/**
 demo-video
 docs
 tools
