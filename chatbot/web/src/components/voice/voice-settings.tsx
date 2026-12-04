@@ -29,11 +29,14 @@ export function VoiceSettings() {
   const chosen = settings.voice ?? caps?.default_voice ?? ""
   const name = voices.find((v) => v.id === chosen)?.name ?? (caps ? "The server's voice" : "Reading the voices")
   const live = caps?.listener === "realtime" || caps?.listener === "scripted"
+  const livekit = caps?.listener === "livekit"
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-muted-foreground">
-        {live
+        {livekit
+          ? "While a conversation is on, audio streams over WebRTC through the twin's LiveKit agent with background noise cancellation, and answers come back as speech. Nothing is kept here."
+          : live
           ? "While a conversation is on, the microphone streams to ElevenLabs to be heard, and the answers come back as speech. Nothing is kept here."
           : "Each question you ask out loud goes to ElevenLabs to be heard, and the answers come back as speech. Nothing is kept here."}
       </p>

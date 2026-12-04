@@ -10,7 +10,7 @@
      window.__hear. Used with the fake speech provider. */
 import type { Problem } from "@/lib/voice/machine"
 
-export type ListenerKind = "realtime" | "clips" | "scripted"
+export type ListenerKind = "realtime" | "clips" | "scripted" | "livekit"
 
 export type ListenerHooks = {
   words: (count: number) => void // their words are arriving (never the twin's own)

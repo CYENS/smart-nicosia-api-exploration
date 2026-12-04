@@ -442,7 +442,7 @@ def test_how_the_page_listens_follows_the_admin_setting(tmp_path):
     real = Voice(eleven(lambda r: httpx.Response(200, json={"token": "t"})), Settings(voice="elevenlabs"))
     assert real.listener() == "realtime"
     modes = run(voice.admin_report())["listening_modes"]
-    assert {m["id"] for m in modes} == {"realtime", "clips"} and "streams to ElevenLabs" in modes[0]["label"]
+    assert {m["id"] for m in modes} == {"realtime", "clips", "livekit"} and "streams to ElevenLabs" in modes[0]["label"]
 
 
 def test_streamed_seconds_are_counted_and_cap_new_sessions():
