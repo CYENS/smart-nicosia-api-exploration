@@ -12,6 +12,7 @@ dependencies = [
     "httpx2>=2.15.1",
     "jsonschema>=4.26.0",
     "numpy>=2.5.5",
+    "omfiles>=1.2.0",
     "pillow>=12.0",
     "python-dotenv>=1.2.4",
     "pytz>=2026.5",
