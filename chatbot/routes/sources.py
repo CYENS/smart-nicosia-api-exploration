@@ -451,11 +451,27 @@ def _forecast_source(agent, source_id: str) -> dict:
     return st or status("waiting")
 
 
+def _forecast_grids(agent) -> dict:
+    """The map's forecast grids (chatbot/fields): each model's newest run on disk."""
+    from chatbot.weather_forecast import grid_status
+
+    fields = getattr(agent, "fields", None)
+    if fields is not None:
+        return grid_status(fields.freshness())
+    wf = getattr(agent, "weather_forecast", None)
+    if wf is not None:
+        return wf.status_of("open_meteo_bucket")
+    from chatbot.fields.service import freshness
+
+    return grid_status(freshness(agent.settings))
+
+
 PROBES: dict[str, Callable] = {
     "met_stations": lambda a: _station_feed(a, "met"),
     "eea_air": lambda a: _station_feed(a, "eea"),
     "smart_nicosia": lambda a: _cached("city"),
     "open_meteo": lambda a: _forecast_source(a, "open_meteo"),
+    "open_meteo_bucket": _forecast_grids,
     "met_norway": lambda a: _forecast_source(a, "met_norway"),
     "openweather": lambda a: _forecast_source(a, "openweather"),
     "weatherapi": lambda a: _forecast_source(a, "weatherapi"),
