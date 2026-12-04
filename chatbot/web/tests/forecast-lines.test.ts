@@ -12,7 +12,7 @@ import {
   indexUrl, isobarNote, isobarStep, levelsInView, lineFrame, linesAt, linesModel, linesUrl, stampOf,
 } from "../src/lib/forecast/line-rules.ts"
 import {
-  declutter, markLabel, markOf, markText, nextMark, readingOrder, whenOf, type Station,
+  HIT_PX, QUIET_DOT_PX, crowdGap, declutter, markLabel, markLook, markOf, markText, nextMark, readingOrder, whenOf, type Station,
 } from "../src/lib/forecast/station-rules.ts"
 
 const H = 3600e3
@@ -166,6 +166,18 @@ test("the moment is live, past or future, given the clock's own now", () => {
   assert.equal(whenOf(now + 60e3, now), "live", "the clock a minute off now is still now")
   assert.equal(whenOf(now - 3 * H, now), "past")
   assert.equal(whenOf(now + 3 * H, now), "future")
+})
+
+test("a mark with a measurement keeps its disc; with none (the future) it is a small quiet dot", () => {
+  const measured = markOf(station("met-LARNACA", 33.6, 34.9, { temperature_c: { value: 14 }, wind_ms: { value: 5 }, wind_from_deg: { value: 225 } }))
+  const silent = markOf(station("met-X", 33, 35))
+  assert.equal(markLook(measured, "live"), "full")
+  assert.equal(markLook(measured, "past"), "full", "a past reading stays as it is")
+  assert.equal(markLook(measured, "future"), "quiet", "nobody has measured the future")
+  assert.equal(markLook(silent, "live"), "quiet", "nothing measured: nothing to draw a disc for")
+  assert.ok(QUIET_DOT_PX <= 8 && HIT_PX >= 24, "a small dot, a hit area of 24 px or more")
+  assert.equal(crowdGap(["quiet", "quiet"]), HIT_PX + 2, "dots crowd only as far as their hit areas")
+  assert.equal(crowdGap(["quiet", "full"]), 36)
 })
 
 test("crowded marks keep those with a reading, each at least the gap from the next", () => {
