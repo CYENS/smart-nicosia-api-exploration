@@ -16,6 +16,7 @@
    When the frame changes the new lines come in on a second source and the two cross fade for
    a moment; under reduced motion they swap at once. */
 import type { GeoJSONSource, LayerSpecification, Map as MlMap } from "maplibre-gl"
+import { create } from "zustand"
 
 import { modelById, type Catalog, type ModelRun } from "@/lib/forecast/catalog"
 import { drawLabel, fontsReady, imageText, provideImages, redrawImages } from "@/lib/forecast/label-images"
@@ -27,7 +28,8 @@ import {
   refreshForecastOverlays, registerForecastOverlay, setOverlayWords, type OverlayContext,
 } from "@/lib/forecast/overlays"
 import { shown, useForecast } from "@/lib/forecast/store"
-import { themedPaint, useMapUi } from "@/lib/map/engine"
+import { onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
+import { registerActiveSources } from "@/lib/sources"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -53,6 +55,21 @@ function load(url: string): Promise<any> {
     if (cache.size > 120) cache.delete(cache.keys().next().value!)
   }
   return p
+}
+
+// The models the lines on show are drawn from, for the map's credits (the isobars can come from
+// another model than the field's).
+const useLineSources = create<Record<string, string>>(() => ({}))
+registerActiveSources(() => [...new Set(Object.values(useLineSources.getState()))], (fn) => { useLineSources.subscribe(fn) })
+
+function lineSource(kind: string, source: string | null) {
+  useLineSources.setState((s) => {
+    if ((s[kind] ?? null) === source) return s
+    const next = { ...s }
+    if (source) next[kind] = source
+    else delete next[kind]
+    return next
+  }, true)
 }
 
 const theme = () => (useMapUi.getState().basemap === "day" ? "day" : "night")
@@ -304,6 +321,7 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
     await src.setData(g, true)
     if (disposed || wanted !== p.url) return
     slots[next].data = g
+    lineSource(kind, p.model.source ?? "open_meteo")
     shownUrl = p.url
     wanted = null
     active = next
@@ -312,8 +330,12 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
     describe()
   }
 
-  addAll()
-  void fontsReady().then(() => { if (!disposed) void update() })
+  // The workspace may attach while a base map is still loading: add to it once it has.
+  onStyleReady(() => {
+    if (disposed) return
+    addAll()
+    void fontsReady().then(() => { if (!disposed) void update() })
+  })
   const onMove = () => restep()
   map.on("moveend", onMove)
   let lastTheme = theme()
@@ -321,7 +343,7 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
     if (what === "moment" || what === "field" || what === "frames") void update()
     else if (what === "motion") show(active, true)
     else if (what === "place") {
-      addAll()
+      onStyleReady(() => { if (!disposed) addAll() })
       if (theme() !== lastTheme) {
         lastTheme = theme()
         for (const s of slots) {
@@ -345,6 +367,7 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
     }
     for (const f of stopImages) f()
     setOverlayWords(overlayId, null)
+    lineSource(kind, null)
   }
 }
 
