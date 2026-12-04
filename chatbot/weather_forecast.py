@@ -1056,8 +1056,20 @@ class WeatherForecastService:
             "air_current": (payload or {}).get("air_current") or {},
         }
 
+    def grid_freshness(self) -> list[dict]:
+        """Each map grid's newest run, when it landed and how fresh it is (chatbot/fields), read
+        from what is on disk: never a request."""
+        fn = getattr(self, "grids", None)  # set by chatbot.fields.fields_of
+        if fn is None:
+            from chatbot.fields.service import freshness
+
+            return freshness(self.s)
+        return fn()
+
     def status_of(self, source_id: str) -> dict | None:
         """Passive freshness status for /api/sources without issuing network requests."""
+        if source_id == "open_meteo_bucket":
+            return grid_status(self.grid_freshness())
         cfg = self.config()
         active_spec = PROVIDERS_BY_ID[cfg.provider]
         with self._lock:
@@ -1132,9 +1144,35 @@ class WeatherForecastService:
                 "to": buckets[-1]["time"] if buckets else None,
                 "error": err,
             }
+        try:
+            grids = self.grid_freshness()
+        except Exception as e:  # noqa: BLE001 - the point forecast's report stands without it
+            log.info("no grid freshness: %s", e)
+            grids = []
         return {
             "config": cfg.public(),
             "defaults": self.defaults.public(),
             "providers": [{**p.public(environ), "active": p.id == cfg.provider} for p in PROVIDERS],
             "status": status,
+            "grids": grids,
+            "grids_status": grid_status(grids),
         }
+
+
+def grid_status(grids: list[dict]) -> dict:
+    """The map grids' freshness as one data sources status: live while every model kept is
+    fresh, stale when one has had no new run for twice its update interval."""
+    kept = [g for g in grids if g.get("run")]
+    if not kept:
+        busy = any(g.get("status") == "fetching" for g in grids)
+        return {"state": "waiting", "as_of": None,
+                "note": "reading the first runs" if busy else "read when the map or the collector asks"}
+    stale = [g for g in kept if g.get("status") == "stale"]
+    newest = max(kept, key=lambda g: g.get("fetched") or "")
+    as_of = None
+    if newest.get("fetched"):
+        as_of = _parse_iso_utc(newest["fetched"]).astimezone(TZ).isoformat(timespec="seconds")
+    note = f"{len(kept)} of {len(grids)} models kept"
+    if stale:
+        note += "; no new run lately for " + ", ".join(g["label"] for g in stale)
+    return {"state": "stale" if stale else "live", "as_of": as_of, "note": note}

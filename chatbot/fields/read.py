@@ -62,13 +62,18 @@ class RunInfo:
 
 
 def frames_from_steps(init: int, steps: tuple[tuple[int, int], ...], end: int) -> list[int]:
-    out, lead = [], 0
+    """The valid times of a model's step table: ((90, 1), (144, 3)) is every hour to 90 hours,
+    then 93, 96 and on every 3 hours to 144."""
+    out: list[int] = []
+    last: int | None = None
     for until, every in steps:
+        lead = 0 if last is None else last + every
         while lead <= until:
             t = init + lead * 3600
             if t >= end:
                 return out
             out.append(t)
+            last = lead
             lead += every
     return out
 
