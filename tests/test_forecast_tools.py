@@ -101,7 +101,8 @@ def test_the_wind_at_a_beach_opens_the_workspace_there_and_moves_the_clock(ctx, 
     feats = ctx.store.layers[res["layer_ref"]]["features"]
     assert any(f["properties"]["role"] == "place" and f["properties"]["id"] == "fc-34.60500-33.00800" for f in feats)
     rows = ctx.store.datasets[res["data_ref"]]["rows"]
-    assert rows and all(r["id"] == "fc-34.60500-33.00800" and r["field"] == "wind" for r in rows)
+    assert rows and all(r["id"] == "fc-34.60500-33.00800" and r["wind"] == 5.0 and "wind_highest" in r for r in rows)
+    assert res["data_columns"]["wind"] == "Wind at 10 m, at Lady's Mile (m/s)"
     assert ctx.store.datasets[res["data_ref"]]["link"] == {"key": "id"}
 
 
@@ -136,8 +137,8 @@ def test_a_range_plays_with_its_charts_and_the_reference_line(ctx, events):
     assert tick["range"]["from"] == at(7) and tick["range"]["to"] == at(30) and tick["play"] is True
     assert tick["range"]["step_min"] == 60
     rows = ctx.store.datasets[res["data_ref"]]["rows"]
-    assert {r["field"] for r in rows} == {"dust", "pm10"}
-    assert all(at(7) <= r["time"] <= at(30) for r in rows)
+    assert all(r["dust"] == 40 and r["pm10"] == 30 and r["id"] == "fc-35.17465-33.36388" for r in rows)
+    assert all(at(7) <= r["time"] <= at(30) for r in rows) and [r["time"] for r in rows] == sorted(r["time"] for r in rows)
     assert res["reference_lines"]["pm10"]["value"] == 50
     assert res["chart_fields"] == [{"field": "pm10", "model": "CAMS Europe 10 km", "unit": "µg/m³"}]
     crossing = res["reference_crossing"]["pm10"]
@@ -261,6 +262,8 @@ def test_a_place_gets_its_table_the_days_and_how_far_the_models_disagree(spot, e
     rows = c.store.datasets[res["data_ref"]]["rows"]
     assert rows and {r["id"] for r in rows} == {res["spot"]["id"]}
     assert {"time", "wind_ms", "gust_ms", "temp_c", "rain_mm", "wave_m"} <= set(rows[0])
+    assert res["sea_rows_from"].startswith("Open-Meteo's marine forecast") and "not ECMWF 9 km" in res["sea_rows_from"]
+    assert res["air_rows_from"].startswith("CAMS")
     models = {r["model"] for r in c.store.datasets[res["models_data_ref"]]["rows"]}
     assert models == {"ECMWF 9 km", "ICON-EU 6 km", "ARPEGE 10 km", "GFS 13 km"}
     opened = ui(events, "inspect")[-1]
@@ -379,3 +382,9 @@ def test_spoken_moments_read_as_a_voice_says_them():
     assert F.spoken_when(t(5, 12), now) == "tomorrow at noon"
     assert F.spoken_when(t(7, 9, 30), now) == "on Monday at 9:30 am"
     assert F.at_name("Off Cape Greco") == "off Cape Greco" and F.at_name("Troodos") == "at Troodos"
+
+
+def test_a_chart_of_two_fields_credits_both_models(ctx):
+    res = run(ctx, "forecast_map", {"field": "dust", "from": at(7), "to": at(20), "chart": ["pm10"]})
+    got = ctx.store.datasets[res["data_ref"]]["sources"]
+    assert {"model_cams_global", "model_cams_europe", "open_meteo_bucket"} <= set(got)
