@@ -3,7 +3,24 @@
    and where now and the clock's moment fall among the columns. */
 import { nicosiaWallToDate } from "../../map/sky.ts"
 import type { SpotColumn, SpotForecast } from "./types.ts"
-import { unitLabel, unitSpoken, windText, type WindUnit } from "./units.ts"
+import { SPEED_UNITS, UNIT_LABEL, convert, fmtValue, type SpeedUnit } from "../units.ts"
+
+// The wind's unit is the Weather workspace's (lib/forecast/units.ts and its store), one for the
+// map, the legend, the probe and this table.
+export type WindUnit = SpeedUnit
+
+export function windText(ms: number | null | undefined, unit: WindUnit): string {
+  return ms === null || ms === undefined ? "" : fmtValue(convert(ms, unit), unit, { fine: true })
+}
+
+export function unitLabel(unit: WindUnit) {
+  return UNIT_LABEL[unit]
+}
+
+function windSpoken(ms: number | null, unit: WindUnit) {
+  if (unit === "bft") return `force ${windText(ms, unit)}`
+  return `${windText(ms, unit)} ${SPEED_UNITS.find((u) => u.id === unit)?.long ?? "metres a second"}`
+}
 
 export type GroupId = "wind" | "air" | "sky" | "sea" | "dust" | "astro"
 export type RowKind =
@@ -17,7 +34,9 @@ export const GROUPS: { id: GroupId; label: string }[] = [
   { id: "sea", label: "Sea" }, { id: "dust", label: "Dust and UV" }, { id: "astro", label: "Sun and moon" },
 ]
 
-export const COL_W = { 1: 32, 3: 40 } as const
+export type Widths = Record<1 | 3, number>
+export const COL_W: Widths = { 1: 32, 3: 40 }
+export const COL_W_WIDE: Widths = { 1: 24, 3: 30 } // the wide view: five days of 3 hour columns in 1,200 px
 export const LABEL_W = 76
 export const LABEL_W_PHONE = 64
 export const ROW_H = 28
@@ -145,29 +164,29 @@ export function columnAt(columns: SpotColumn[], t: number): number | null {
   return null
 }
 
-export function widthOf(c: SpotColumn) {
-  return COL_W[c.span_h]
+export function widthOf(c: SpotColumn, w: Widths = COL_W) {
+  return w[c.span_h]
 }
 
 // Left edge of each column (after the label column).
-export function lefts(columns: SpotColumn[]) {
+export function lefts(columns: SpotColumn[], w: Widths = COL_W) {
   const out: number[] = []
   let x = 0
   for (const c of columns) {
     out.push(x)
-    x += widthOf(c)
+    x += widthOf(c, w)
   }
   return out
 }
 
 // Where a moment falls across the columns, in px from the first column's left edge.
-export function xOf(columns: SpotColumn[], t: number): number | null {
+export function xOf(columns: SpotColumn[], t: number, w: Widths = COL_W): number | null {
   const i = columnAt(columns, t)
   if (i === null) return null
-  const ls = lefts(columns)
+  const ls = lefts(columns, w)
   const start = columns[i].ms
   const end = i + 1 < columns.length ? columns[i + 1].ms : start + columns[i].span_h * HOUR
-  return ls[i] + ((t - start) / (end - start)) * widthOf(columns[i])
+  return ls[i] + ((t - start) / (end - start)) * widthOf(columns[i], w)
 }
 
 // The first column of each day, for Page Up and Page Down and the day headers.
@@ -194,8 +213,8 @@ export function cellText(row: RowDef, spot: SpotForecast, i: number, unit: WindU
   switch (row.key) {
     case "wind": return windText(r.wind[i], unit)
     case "gust": return windText(r.gust[i], unit)
-    case "temp": return num(r.temp[i])
-    case "feels": return num(r.feels[i])
+    case "temp": return r.temp[i] === null ? "" : fmtValue(r.temp[i]!, "c")
+    case "feels": return r.feels[i] === null ? "" : fmtValue(r.feels[i]!, "c")
     case "water": return dayMiddle(spot.columns, i) === i && day?.water_c != null ? num(day.water_c, 1) : ""
     case "rain": return r.rain[i] !== null && r.rain[i]! >= 0.1 ? num(r.rain[i], r.rain[i]! < 10 ? 1 : 0) : ""
     case "chance": return r.rain_chance[i] !== null ? num(r.rain_chance[i]) : ""
@@ -217,7 +236,6 @@ export function cellSpoken(row: RowDef, spot: SpotForecast, i: number, unit: Win
   const r = spot.rows
   const when = `${weekdayOf(c.t)} ${c.t.slice(11, 16)}`
   const day = spot.days.find((d) => d.date === c.day)
-  const sp = unitSpoken(unit)
   const missing = `${when}, ${row.label.toLowerCase()} not given by ${spot.model.label}`
   const from = (deg: number | null) => (deg === null ? "" : ` from the ${compass(deg)}`)
   switch (row.key) {
@@ -226,7 +244,7 @@ export function cellSpoken(row: RowDef, spot: SpotForecast, i: number, unit: Win
     case "wind":
     case "gust":
       if (r.wind[i] === null) return missing
-      return `${when}, wind ${windText(r.wind[i], unit)} ${sp}${from(r.wind_dir[i])}` +
+      return `${when}, wind ${windSpoken(r.wind[i], unit)}${from(r.wind_dir[i])}` +
         (r.gust[i] !== null ? `, gusts ${windText(r.gust[i], unit)}` : "")
     case "temp": return r.temp[i] === null ? missing : `${when}, ${num(r.temp[i])} °C`
     case "feels": return r.feels[i] === null ? missing : `${when}, feels like ${num(r.feels[i])} °C`
