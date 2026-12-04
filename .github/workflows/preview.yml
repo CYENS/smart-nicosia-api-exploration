@@ -29,7 +29,11 @@ on:
         default: false
   issue_comment:
     types: [created]
-  pull_request_target:
+  # Closing or merging a pull request stops its preview. This is pull_request, not
+  # pull_request_target: GitHub blocks pull_request_target in public repositories by
+  # default since 2 December 2026, and every run failed at startup. The stop job checks
+  # nothing out and needs no secret, so pull_request is enough.
+  pull_request:
     types: [closed]
 
 permissions:
@@ -255,10 +259,16 @@ jobs:
     name: Stop preview on WSL runner
     runs-on: [self-hosted, linux, x64]
     needs: [authorize]
-    if: always() && (github.event_name == 'pull_request_target' || (needs.authorize.result == 'success' && needs.authorize.outputs.action == 'stop'))
+    # A pull request from a fork never had a preview (authorize refuses forks), so its
+    # close does not reach the self-hosted runner.
+    if: >
+      always() &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+       (needs.authorize.result == 'success' && needs.authorize.outputs.action == 'stop'))
     env:
-      PREVIEW_ID: ${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || needs.authorize.outputs.preview_id }}
-      PR_NUMBER: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || needs.authorize.outputs.pr_number }}
+      PREVIEW_ID: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || needs.authorize.outputs.preview_id }}
+      PR_NUMBER: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || needs.authorize.outputs.pr_number }}
     steps:
       - name: Stop preview and remove workspace
         run: |
