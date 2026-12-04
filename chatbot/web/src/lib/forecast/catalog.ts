@@ -49,6 +49,7 @@ export type ModelRun = {
   heights: string | null // the model's own ground height (for the temperature's correction)
   credit: string | null
   note: string | null // the server's line on the run: "ECMWF 9 km, run of 06:00 UTC, 5 hours old"
+  source: string | null // its entry in the data sources (chatbot/sources.py)
 }
 
 export type Catalog = {
@@ -183,6 +184,7 @@ export function readCatalog(raw: any): Catalog {
       heights: grounds[id] ?? entry.heights ?? null,
       credit: entry.credit ? String(entry.credit) : null,
       note: entry.note ? String(entry.note) : null,
+      source: entry.source ? String(entry.source) : null,
     }
   })
   // A variable that names no models is served by every model in its group (the weather's, or

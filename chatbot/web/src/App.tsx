@@ -39,6 +39,7 @@ import "@/lib/facilities" // car parks, chargers, bike stations, scooter zones a
 import "@/lib/watch" // the incident inbox, its Layers row, marks on the clock, toasts from the live stream
 import "@/lib/hazards" // earthquakes, weather warnings and fire danger: Layers row, Outside line, incident extents
 import "@/lib/environment" // sun, shade, terrain, air, noise and weather: workspace, spot, layers
+import "@/lib/forecast" // the forecast over Cyprus: the Weather workspace, its colour fields, legend and probe
 import "@/lib/streets" // speed limits, slow zones, signals, crossings, cycleways, bus lanes, cameras
 import "@/lib/sky" // aircraft over Nicosia, visible ISS passes, and PWD CCTV & loop detectors
 import "@/lib/scenarios" // the Scenario lab: its workspace, split map, sections and saved runs
