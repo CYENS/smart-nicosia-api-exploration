@@ -33,6 +33,7 @@ export type Probe = {
   station: { name: string; km: number; ageMin: number | null; reading: string | null } | null
   error: string | null
   moment: number
+  focus: boolean // opened from the keyboard: the card takes it
 }
 
 type Remembered = {
