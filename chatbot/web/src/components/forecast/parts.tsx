@@ -63,14 +63,19 @@ export function useBoxes(sh: Shown | null, unit: Unit): Box[] {
   }, [sh, unit, colourBlind])
 }
 
+// The unit chip: one box and one place for a fixed unit ("°C") and for the wind's unit menu
+// ("m/s" with its chevron), as wide as the legend's boxes on a desktop.
+const CHIP = "inline-flex h-6 shrink-0 items-center justify-center gap-0.5 rounded-md border border-line bg-console px-1 font-readout text-[12.5px] leading-none font-semibold text-foreground shadow-sm"
+
 export function UnitMenu({ sh, unit, className }: { sh: Shown; unit: Unit; className?: string }) {
   if (sh.option.quantity !== "speed") {
-    return <span className={cn("rounded-md border border-line bg-console px-1.5 py-0.5 font-readout text-[12.5px] font-semibold text-foreground/85 shadow-sm", className)}>{UNIT_LABEL[unit]}</span>
+    return <span className={cn(CHIP, className)} title={`In ${UNIT_LABEL[unit]}`}>{UNIT_LABEL[unit]}</span>
   }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="outline" size="xs" aria-label={`Unit: ${SPEED_UNITS.find((u) => u.id === unit)?.long}. Change it`} className={cn("h-6 gap-0.5 px-1.5 font-readout text-[12.5px] data-popup-open:bg-accent", className)} />}
+        render={<Button variant="outline" size="xs" aria-label={`Unit: ${SPEED_UNITS.find((u) => u.id === unit)?.long}. Change it`}
+          className={cn(CHIP, "hover:bg-accent dark:border-line dark:bg-console dark:hover:bg-accent data-popup-open:bg-accent", className)} />}
       >
         {UNIT_LABEL[unit]}
         <ChevronDownIcon data-icon="inline-end" className="size-3.5" />
@@ -127,7 +132,7 @@ export function LegendStack({ sh }: { sh: Shown }) {
     <figure aria-label={`Legend: ${sh.option.title} in ${UNIT_LABEL[unit]}`} className="pointer-events-auto flex flex-col items-end gap-1.5">
       <div className="flex flex-col items-end gap-1">
         <figcaption className="rounded-md bg-console/85 px-2 py-0.5 text-[12.5px] font-semibold shadow-sm backdrop-blur-sm">{sh.option.title}</figcaption>
-        <UnitMenu sh={sh} unit={unit} className="bg-console shadow-sm dark:bg-console dark:hover:bg-accent" />
+        <UnitMenu sh={sh} unit={unit} className="w-[46px]" />
       </div>
       <ol className="flex w-[46px] flex-col-reverse overflow-hidden rounded-md border border-line shadow-md" aria-label="Colours, lowest at the bottom">
         {boxes.map((b) => (
