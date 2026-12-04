@@ -153,6 +153,8 @@ test("a station's mark says its temperature and points its arrow where the wind 
   assert.deepEqual(markText(m, "ms", true), { temp: "14°", wind: "5.1" })
   assert.equal(markLabel(m, "ms", "live"), "LARNACA, weather station: measured 14.2 °C, wind 5.1 m/s from the south-west, 10 minutes ago. Open the station")
   assert.match(markLabel(m, "ms", "future"), /Not measured yet/)
+  const then = markOf(station("met-PAPHOS", 32.5, 34.7, { temperature_c: { value: 11, as_of: "2026-12-03T06:20" } }))
+  assert.equal(markLabel(then, "ms", "past"), "PAPHOS, weather station: measured 11.0 °C at 06:20. Open the station")
   const calm = markOf(station("met-X", 33, 35, { wind_ms: { value: 0.1 }, wind_from_deg: { value: 90 } }))
   assert.equal(calm.toward, null, "no arrow in a calm")
   assert.match(markLabel(markOf(station("met-Y", 33, 35)), "ms", "past"), /nothing measured then/)
