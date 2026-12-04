@@ -37,7 +37,9 @@ export function fitIsland(opts: { instant?: boolean } = {}) {
   const map = getMap()
   if (!map) return
   const b = new maplibregl.LngLatBounds([ISLAND[0], ISLAND[1]], [ISLAND[2], ISLAND[3]])
-  const cam = map.cameraForBounds(b, { padding: 16, bearing: 0, pitch: 0 })
+  // On a phone the legend's strip sits over the bottom of the open map.
+  const phone = window.innerWidth < 768
+  const cam = map.cameraForBounds(b, { padding: phone ? { top: 8, bottom: 72, left: 4, right: 4 } : 16, bearing: 0, pitch: 0 })
   if (!cam) return
   const to = { center: cam.center, zoom: Math.min(cam.zoom ?? 8, 9.4), bearing: 0, pitch: 0, essential: true }
   if (opts.instant || reduced()) map.jumpTo(to)
@@ -78,12 +80,16 @@ export function leaveWeather() {
   setExpanded(s.expanded, { remember: false })
   if (s.wind) setWindOn(true)
   const map = getMap()
-  if (map && s.camera) {
-    const to = { center: s.camera.center, zoom: s.camera.zoom, pitch: s.camera.pitch, bearing: s.camera.bearing }
-    if (reduced()) map.jumpTo(to)
-    else map.flyTo({ ...to, duration: 1400, essential: true })
-  }
-  if (s.terrain) setTerrainOn(true)
+  const camera = s.camera
+  // After the panel has closed: its padding change would stop the flight back.
+  if (map && camera) {
+    window.setTimeout(() => requestAnimationFrame(() => {
+      const to = { center: camera.center, zoom: camera.zoom, pitch: camera.pitch, bearing: camera.bearing }
+      if (reduced()) map.jumpTo(to)
+      else map.flyTo({ ...to, duration: 1400, essential: true })
+      if (s.terrain) setTerrainOn(true)
+    }), 60)
+  } else if (s.terrain) setTerrainOn(true)
 }
 
 // Close from inside the workspace (its close button, Esc): back to Live, the keyboard back
