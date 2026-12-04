@@ -419,6 +419,22 @@ def test_the_stations_endpoint_follows_the_clock(env):
     assert routes.compare(req, sensor=None, station=None, at=None, days=7)["rows"]
 
 
+def test_the_island_asks_for_every_met_station_and_the_future_gives_only_where_they_stand(env):
+    from chatbot.routes import environment as routes
+
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent=SimpleNamespace(environment=env, city=env.city))))
+    near = routes.stations(req, at=None)
+    island = routes.stations(req, at=None, island=True)
+    weather = [s for s in island["stations"] if s["kind"] == "weather_station"]
+    assert len(weather) > 40 and len(weather) > len([s for s in near["stations"] if s["kind"] == "weather_station"])
+    assert all(s["kind"] == "weather_station" for s in island["stations"])
+    assert next(s for s in weather if s["id"] == "met-LEFKOSIA")["readings"]["temperature_c"]["value"] == 12.1
+    later = routes.stations(req, at=str(ms(NOW + timedelta(hours=5))), island=True)
+    assert later["future"] and len(later["stations"]) == len(weather)
+    assert all(not s["known"] and not s["readings"] and s["lat"] and s["lon"] for s in later["stations"])
+    assert routes.stations(req, at=str(ms(NOW + timedelta(hours=5))))["stations"] == []
+
+
 def test_a_busy_memory_is_said_and_not_kept(measured, memory, monkeypatch):
     from chatbot.memory import Unavailable
 

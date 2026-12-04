@@ -164,6 +164,15 @@ class Static:
         fy, fx = self._fine_index(lat, lon)
         return round(_bilinear(self._terrain.astype(np.float32) * HEIGHT_STEP_M, fy, fx), 1)
 
+    def fine_arrays(self) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """The whole fine lattice: land (True on land) and the ground's height in metres (0 at
+        sea), row 0 at the north edge; None for a texture that isn't there. For lines drawn on
+        the ground's own lattice (the freezing line, chatbot/fields/contours.py)."""
+        self._load()
+        land = None if self._land is None else self._land >= 128
+        terrain = None if self._terrain is None else self._terrain.astype(np.float32) * HEIGHT_STEP_M
+        return land, terrain
+
     def files(self) -> dict[str, Path]:
         if not self.folder.is_dir():
             return {}
