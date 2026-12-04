@@ -12,8 +12,18 @@ section 6.
   island's 510 towns and villages from OpenStreetMap and the peaks, capes, beaches, marinas and
   harbours weather readers ask for (`chatbot/gazetteer.py`).
 - **Ctrl K**, "Forecast at the map's centre", or **right-click the map**, "Forecast here".
-- **A link**: `#/e/fc-34.92391-32.88173` opens the spot (latitude, longitude, five decimals).
-- The Weather workspace opens the same spot from its probe with `inspect` and the same id.
+- **A link**: `#/e/fc-34.92391-32.88173` opens the spot (latitude, longitude, five decimals);
+  `#/e/fcw-34.92391-32.88173` opens it wide (the chat opens either with its `inspect` action).
+- **The Weather workspace's probe**: "Forecast for this point" opens the spot there.
+
+And back: **"Show on the map"** opens the Weather workspace on the layer of the row last read
+(waves for the sea rows, temperature for the air, the wind when none), leaves the clock where it
+is, and reads the spot with the workspace's probe.
+
+**"Open wide"** puts the table, the meteogram and the station chart on a sheet across the page,
+with narrower columns, so that at 1440 px five and a half days of 3 hour columns read without
+scrolling; on a phone it is a full height sheet that scrolls sideways under the sticky labels. The
+grid keys work as in the card; Esc or Close gives the keyboard back to "Open wide".
 
 The inspector shows, top to bottom:
 
@@ -21,8 +31,9 @@ The inspector shows, top to bottom:
    ground height there, how far out the waves are modelled, and the nearest station with its
    distance and the age of its last report.
 2. The model (ECMWF 9 km, ICON-EU 6 km, ARPEGE 10 km, GFS 13 km), the step (1 hour for the first
-   two days then every 3 hours, or every 3 hours), the wind unit (m/s, knots, km/h, Beaufort) and
-   "Follow the clock". On a phone they fold into one Options button. All are remembered.
+   two days then every 3 hours, or every 3 hours), the wind unit (m/s, knots, Beaufort, km/h: the
+   Weather workspace's own choice, so the map, its legend, the probe and the table always agree)
+   and "Follow the clock". On a phone they fold into one Options button. All are remembered.
 3. The table, a WAI-ARIA grid. Groups: Wind (direction arrows pointing downwind, wind and gusts as
    ribbon cells from the wind ramp, a mark where gusts are half again the mean), Air (temperature
    tinted from its ramp, feels like, the sea's temperature once a day at coastal spots), Sky (icon,
@@ -84,12 +95,16 @@ Server, `chatbot/spotcast/`:
 
 Page, `chatbot/web/src/lib/forecast/spot/` and `components/forecast/spot/`:
 
-- `ramps.ts`: the wind, temperature, sea, UV and dust ramps to the brief's rules, shaped like the
-  Weather workspace's `lib/forecast/ramps.ts` so the two can become one; tests check that no
-  ordinary stop sits near sodium or signal, that the wind's lightness rises to 12 m/s, and that
-  text on every ribbon colour keeps 4.5 to 1.
+- `ramps.ts`: no ramps of its own. Every cell takes the legend box of the Weather workspace's
+  ramp (`lib/forecast/ramps.ts`: wind and gusts, temperature, rain, waves, the sea's temperature,
+  UV, dust, PM10 and the three cloud levels), in its colour blind set when chosen, so a cell and
+  the map's legend show the same colour for the same value; what is kept here is the step lookup
+  and an ink that keeps 4.5 to 1 over each box (black or white where the theme's inks fall short).
+  The units are the workspace's (`lib/forecast/units.ts` and its store).
+- `map-link.ts`: "Show on the map", each row's layer and option.
 - `table.ts`: rows, cell text and words, the keyboard, where now and the clock fall (pure, tested).
-- `spot-table.tsx`: the grid on shadcn's table and scroll area, with a Collapsible per group;
+- `spot-table.tsx`: the grid on shadcn's table and scroll area, with a Collapsible per group, at
+  40 and 32 px columns in the card and 30 and 24 px in the wide view (shadcn's Sheet);
   `charts.tsx`: the meteogram and the station chart, registered on the clock's time line with
   `registerTimeChart` as the inspector's sparkline is; `sections.tsx`: the inspector sections.
 
