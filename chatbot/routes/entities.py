@@ -55,8 +55,8 @@ def _at(request: Request, entity: dict, when: datetime) -> dict:
     agent = agent_of(request)
     now = agent.city.now() if getattr(agent, "city", None) is not None else datetime.now().astimezone()
     if is_future(when, now):
-        if entity["kind"] == "spot" and "spot" in AT_RESOLVERS:
-            return AT_RESOLVERS["spot"](agent.entities, entity, when)
+        if entity["kind"] in ("spot", "forecast") and entity["kind"] in AT_RESOLVERS:  # kinds that read ahead
+            return AT_RESOLVERS[entity["kind"]](agent.entities, entity, when)
         return at_moment(entity, None, False, when, label(frame_of(when)))
     if entity["kind"] in AT_RESOLVERS:  # a kind that reads its own past (road speeds)
         return AT_RESOLVERS[entity["kind"]](agent.entities, entity, when)

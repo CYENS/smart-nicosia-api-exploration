@@ -531,3 +531,16 @@ def test_the_research_shapes_read_too():
     assert len(air) == 168 and "uv_index" in next(iter(air.values()))
     prev = load("prevruns_lclk.json")
     assert "temperature_2m_previous_day1_ecmwf_ifs" in prev["hourly"]
+
+
+def test_the_clock_moment_says_where_it_falls(shared):
+    from chatbot.spotcast.kind import forecast_at
+
+    ents = E.Entities(None)
+    e = ents.get("fc-34.75690-32.41480")
+    now = datetime.now(TZ)
+    ahead = forecast_at(ents, e, now + timedelta(days=1))["moment"]
+    assert ahead["applies"] and ahead["known"] and ahead["note"] == "The table marks it with an outline."
+    assert forecast_at(ents, e, now - timedelta(days=1))["moment"]["note"].startswith("This is the forecast from now on")
+    assert forecast_at(ents, e, now + timedelta(days=9))["moment"]["note"] == "That is past the end of this forecast."
+    assert E.AT_RESOLVERS["forecast"] is forecast_at
