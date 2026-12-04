@@ -6,14 +6,19 @@
    (jumping under reduced motion), and nothing at all outside the model's hours. It fades out
    from zoom 11 to 14, where the twin's city takes over. Rain added up over the clock's range is
    worked out here from the hourly frames. The probe (a click on the map) reads the value at a
-   point from the server's numbers. */
+   point from the server's numbers. Overlays (lib/forecast/overlays.ts) are attached and given
+   their context here, and kept between the field and the coastline. */
 import type { LayerSpecification, Map as MlMap } from "maplibre-gl"
 
 import { FRAME_MS, fmtMoment, setForecastStep, useClock } from "@/lib/clock"
-import { modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
+import { modelById, modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
 import {
-  frameSet, getSet, hasFrames, onFrames, onFreed, peak, progress, sampleAt, touch, want, type FrameSet,
+  cellValue, frameSet, getSet, hasFrames, onFrames, onFreed, peak, progress, sampleAt, touch, want, type FrameSet,
 } from "@/lib/forecast/frames"
+import { overlayOn } from "@/lib/forecast/overlay-state"
+import {
+  useOverlays, type ForecastOverlay, type OverlayChange, type OverlayContext, type OverlayFrames, type OverlayValue,
+} from "@/lib/forecast/overlays"
 import { FIELD_LAYER, FieldLayer, type FieldSpec, type FloatFrame } from "@/lib/forecast/gl/field-layer"
 import { SIMPLE_LAYER, SimpleField } from "@/lib/forecast/gl/simple-field"
 import { rampFor, rampRange, rampTexture, type Ramp } from "@/lib/forecast/ramps"
@@ -57,7 +62,7 @@ function place() {
   const streets = firstStreetLayer(map)
   if (map.getLayer(HILL) && streets) map.moveLayer(HILL, streets)
   const label = firstLabelLayer()
-  for (const id of [FIELD_LAYER, SIMPLE_LAYER, COAST]) if (map.getLayer(id) && label) map.moveLayer(id, label)
+  for (const id of [FIELD_LAYER, SIMPLE_LAYER, ...overlayLayers(), COAST]) if (map.getLayer(id) && label) map.moveLayer(id, label)
 }
 
 function addLayers(map: MlMap) {
@@ -152,8 +157,14 @@ function specFor(sh: Shown, cat: Catalog, colourBlind: boolean, total: boolean):
   }
 }
 
-// Everything the map shows, from the store and the clock.
+// Everything the map shows, from the store and the clock: the field, then the overlays.
 function sync() {
+  syncField()
+  syncOverlays()
+  emit("field")
+}
+
+function syncField() {
   const s = useForecast.getState()
   const map = getMap()
   if (!on || !map) return
@@ -298,6 +309,7 @@ function frame(now: number) {
   const f = Math.min(1, (now - g.start) / g.dur)
   shownIndex = g.from + (g.to - g.from) * f
   apply(shownIndex)
+  emit("moment")
   if (f < 1) raf = requestAnimationFrame(frame)
   else glide = null
 }
@@ -519,6 +531,129 @@ export function closeProbe() {
   setProbe(null)
 }
 
+// -- overlays (lib/forecast/overlays.ts) --------------------------------------------------------------
+
+type Attached = {
+  overlay: ForecastOverlay
+  cleanup: () => void
+  listeners: Set<(what: OverlayChange) => void>
+  sets: Set<FrameSet> // the frame sets it asked for: kept fetched, wanted around the moment, never freed while attached
+  layers: string[] // its own map layers, kept above the field
+}
+const attached = new Map<string, Attached>()
+
+function overlayLayers() {
+  return [...attached.values()].flatMap((a) => a.layers)
+}
+
+function emit(what: OverlayChange, only?: (a: Attached) => boolean) {
+  for (const a of attached.values()) {
+    if (only && !only(a)) continue
+    for (const fn of [...a.listeners]) {
+      try { fn(what) } catch (e) { console.error(`forecast overlay ${a.overlay.id}:`, e) }
+    }
+  }
+}
+
+const toValue = (c: { value: number; covered: boolean; u?: number; w?: number } | null): OverlayValue | null =>
+  c ? { value: c.value, covered: c.covered, ...(c.u !== undefined ? { u: c.u, v: c.w } : {}) } : null
+
+function framesFor(a: Attached, variable: string, opts: { model?: string } = {}): OverlayFrames | null {
+  const s = useForecast.getState()
+  const cat = s.catalog
+  if (!cat) return null
+  const v = cat.variables.find((x) => x.id === variable)
+  if (!v) return null
+  const pick = (id: string | undefined | null) => {
+    const m = id ? modelById(cat, id) : null
+    return m && v.models.includes(m.id) && m.times.length ? m : null
+  }
+  const model = pick(opts.model) ?? pick(current?.set.model.id) ?? v.models.map(pick).find((m) => !!m) ?? null
+  if (!model) return null
+  const domain = cat.domains[v.domain] ?? Object.values(cat.domains)[0]
+  if (!domain) return null
+  const set = frameSet(domain, v, model)
+  if (!a.sets.has(set)) { a.sets.add(set); want(set, moment()) }
+  touch(set)
+  // The field's own run glides with it; any other run is read at the clock's moment.
+  const position = () => {
+    if (current && !current.total && current.set.key === set.key && shownIndex !== null) return positionAt(shownIndex, set.times.length)
+    return framePosition(set.times, moment(), HALF_HOUR)
+  }
+  return {
+    variable: v, model, domain, times: set.times, position,
+    ready: () => { const p = position(); return !!p && hasFrames(set, p.a, p.b) },
+    frame: (i) => set.frames[i] ?? null,
+    cell: (i, c) => { const f = set.frames[i]; return f ? toValue(cellValue(v, f, c)) : null },
+    sample: (lon, lat) => {
+      const p = position()
+      if (!p) return null
+      const r = sampleAt(set, p.a, p.b, p.w, lon, lat)
+      return r ? { value: r.value, covered: r.covered, ...(r.u !== undefined ? { u: r.u, v: r.v } : {}) } : null
+    },
+  }
+}
+
+function attach(o: ForecastOverlay) {
+  const map = getMap()
+  if (!map) return
+  const a: Attached = { overlay: o, cleanup: () => {}, listeners: new Set(), sets: new Set(), layers: [] }
+  attached.set(o.id, a)
+  const ctx: OverlayContext = {
+    map,
+    beforeId: () => (map.getLayer(COAST) ? COAST : firstLabelLayer()),
+    ownLayers: (ids) => { a.layers = [...new Set([...a.layers, ...ids])]; place() },
+    shown: () => {
+      const s = useForecast.getState()
+      const sh = shown(s)
+      return {
+        layer: sh?.layer.id ?? "wind", option: sh?.option.id ?? "", variable: sh?.variable?.id ?? null,
+        model: sh?.model?.id ?? null, group: sh?.layer.group ?? "weather", speedUnit: s.speedUnit, colourBlind: s.colourBlind,
+      }
+    },
+    catalog: () => useForecast.getState().catalog!,
+    moment,
+    playing: () => useClock.getState().playing,
+    reducedMotion: () => reduce.matches,
+    frames: (variable, opts) => framesFor(a, variable, opts),
+    sample: (variable, lon, lat, opts) => framesFor(a, variable, opts)?.sample(lon, lat) ?? null,
+    onChange: (fn) => { a.listeners.add(fn); return () => { a.listeners.delete(fn) } },
+    repaint: () => map.triggerRepaint(),
+  }
+  try {
+    a.cleanup = o.attach(ctx) ?? (() => {})
+  } catch (e) {
+    console.error(`forecast overlay ${o.id} failed to attach:`, e)
+  }
+  place()
+}
+
+function detach(id: string) {
+  const a = attached.get(id)
+  if (!a) return
+  attached.delete(id)
+  a.listeners.clear()
+  try { a.cleanup() } catch (e) { console.error(`forecast overlay ${id} failed to clean up:`, e) }
+}
+
+// Attach what should be on (the workspace open, a layer it applies to on show, its switch on);
+// detach the rest, and any overlay registered again since it was attached.
+function syncOverlays() {
+  const s = useForecast.getState()
+  const sh = on && s.catalog ? shown(s) : null
+  const list = useOverlays.getState().list
+  const wanted = new Map<string, ForecastOverlay>()
+  if (sh) for (const o of list) if (overlayOn(s.overlays, o, sh.layer.id)) wanted.set(o.id, o)
+  for (const [id, a] of [...attached]) if (wanted.get(id) !== a.overlay) detach(id)
+  for (const o of wanted.values()) if (!attached.has(o.id)) attach(o)
+}
+
+// Keep the overlays' frames coming around the clock's moment.
+function wantOverlayFrames() {
+  const t = moment()
+  for (const a of attached.values()) for (const set of a.sets) { touch(set); want(set, t) }
+}
+
 // -- open and close ----------------------------------------------------------------------------------
 
 export function showForecastMap(show: boolean) {
@@ -541,6 +676,7 @@ export function showForecastMap(show: boolean) {
     glide = null
     shownIndex = null
     current = null
+    syncOverlays() // detaches them all
     field.setSpec(null, null)
     removeLayers(map)
     setTrackMarks("forecast", [])
@@ -565,16 +701,24 @@ export function startForecastMap() {
   useForecast.subscribe((s, p) => {
     if (s.catalog !== p.catalog) void loadStatics()
     if (s.layer !== p.layer || s.options !== p.options || s.models !== p.models || s.catalog !== p.catalog || s.colourBlind !== p.colourBlind) sync()
+    else if (s.overlays !== p.overlays) syncOverlays()
+    if (s.speedUnit !== p.speedUnit || s.colourBlind !== p.colourBlind) emit("units")
     if (s.stepH !== p.stepH && on) setForecastStep(s.stepH * HOUR)
   })
+  useOverlays.subscribe(() => syncOverlays())
   useClock.subscribe((s, p) => {
-    if (!on || !current) return
+    if (!on) return
     if (s.at !== p.at || (s.at === null && s.now !== p.now)) {
-      want(current.set, moment())
-      syncTime(s.playing)
-    } else if (s.range !== p.range && current.total) syncTime(false)
+      if (current) {
+        want(current.set, moment())
+        syncTime(s.playing)
+      }
+      wantOverlayFrames()
+      emit("moment")
+    } else if (s.range !== p.range && current?.total) syncTime(false)
   })
   onFrames((set) => {
+    if (on) emit("frames", (a) => a.sets.has(set))
     if (!on || !current || set.key !== current.set.key) return
     if (current.total) syncTime(false)
     else {
@@ -587,12 +731,21 @@ export function startForecastMap() {
     }
   })
   onFreed((key) => field.free(key))
-  reduce.addEventListener("change", () => { if (glide) { glide = null; if (current) syncTime(false) } })
+  // What is on show is never freed, however long the clock stands still.
+  window.setInterval(() => {
+    if (!on) return
+    if (current) touch(current.set)
+    for (const a of attached.values()) for (const set of a.sets) touch(set)
+  }, 60e3)
+  reduce.addEventListener("change", () => {
+    if (glide) { glide = null; if (current) syncTime(false) }
+    emit("motion")
+  })
   let lastBase = useMapUi.getState().basemap
   useMapUi.subscribe((st) => {
     if (st.basemap === lastBase) return
     lastBase = st.basemap
-    onStyleReady(() => { if (on) { addLayers(getMap()); syncOpacity() } })
+    onStyleReady(() => { if (on) { addLayers(getMap()); syncOpacity(); emit("place") } })
   })
   const hook = () => {
     const map = getMap()

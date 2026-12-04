@@ -12,7 +12,8 @@ import { WeatherPanel, WeatherPanels } from "@/components/forecast/workspace"
 import { useInspector } from "@/lib/inspector"
 import { LAYERS, layerById, type LayerId } from "@/lib/forecast/layers"
 import { openProbe, startForecastMap } from "@/lib/forecast/map"
-import { setLayer, setModel, setOption, shown, useForecast } from "@/lib/forecast/store"
+import { forecastLinkId as linkId, parseForecastLink } from "@/lib/forecast/link"
+import { setLayer, setLinkOverlays, setModel, setOption, shown, useForecast } from "@/lib/forecast/store"
 import { WEATHER_WORKSPACE, enterWeather, leaveWeather, openWeather } from "@/lib/forecast/workspace"
 import { registerInspectRoute } from "@/lib/registries/inspect-routes"
 import { registerLayerKey } from "@/lib/registries/layer-keys"
@@ -111,18 +112,9 @@ registerTopicSection({ id: "forecast", topic: "outside", order: 30, Section: Out
 
 // -- links ---------------------------------------------------------------------------------------------
 
-// wx-<layer>[.<option>][~<model>]: wx-wind.gusts~ecmwf_ifs. The moment is the clock's own (#/t/).
+// wx-<layer>.<option>~<model><overlays> (lib/forecast/link.ts). The moment is the clock's own (#/t/).
 export function forecastLinkId(s = useForecast.getState()) {
-  const l = layerById(s.layer)
-  const base = l ? `wx-${l.id}.${s.options[l.id] ?? l.options[0].id}` : "wx-none"
-  const model = l ? s.models[l.group] : undefined
-  return model ? `${base}~${model}` : base
-}
-
-export function parseForecastLink(id: string) {
-  const m = /^wx-([a-z_]+)(?:\.([a-z0-9_]+))?(?:~([a-z0-9_]+))?$/i.exec(id)
-  if (!m) return null
-  return { layer: m[1] === "none" ? null : layerById(m[1])?.id ?? null, option: m[2] ?? null, model: m[3] ?? null }
+  return linkId(s)
 }
 
 registerInspectRoute({
@@ -135,12 +127,13 @@ registerInspectRoute({
       if (p.option && l.options.some((o) => o.id === p.option)) setOption(l.id, p.option)
       else setLayer(l.id)
       if (p.model) setModel(l.group, p.model)
+      setLinkOverlays(l.id, p.overlays)
     } else if (p) setLayer(null)
     openWeather()
   },
   current: () => (inWorkspace() ? forecastLinkId() : null),
   subscribe: (fn) => {
-    const a = useForecast.subscribe((s, prev) => { if (s.layer !== prev.layer || s.options !== prev.options || s.models !== prev.models) fn() })
+    const a = useForecast.subscribe((s, prev) => { if (s.layer !== prev.layer || s.options !== prev.options || s.models !== prev.models || s.overlays !== prev.overlays) fn() })
     const b = useWorkspace.subscribe((s, prev) => { if (s.active !== prev.active) fn() })
     return () => { a(); b() }
   },
