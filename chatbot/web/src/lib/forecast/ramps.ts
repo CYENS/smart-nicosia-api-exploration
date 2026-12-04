@@ -49,8 +49,8 @@ const RAMPS: Record<RampId, Ramp> = {
   wind: {
     id: "wind", absent: true, legend: WIND_STOPS,
     stops: [
-      { v: 0, c: "#262a6e", a: 0 }, { v: 1, c: "#2a2f78", a: 0.2 }, { v: 2, c: "#33449c", a: 0.55 },
-      { v: 4, c: "#2f63bb", a: 0.85 }, { v: 6, c: "#1f8fb8" }, { v: 8, c: "#22ae8a" }, { v: 10, c: "#5ec453" },
+      { v: 0, c: "#262a6e", a: 0 }, { v: 1, c: "#2a2f78", a: 0.12 }, { v: 2, c: "#33449c", a: 0.4 },
+      { v: 4, c: "#2f63bb", a: 0.72 }, { v: 6, c: "#1f8fb8", a: 0.95 }, { v: 8, c: "#22ae8a" }, { v: 10, c: "#5ec453" },
       { v: 12, c: "#b4d63a" }, { v: 14, c: "#f2e46e" }, { v: 17, c: "#f5e8bf" }, { v: 20, c: "#f7e7dc" },
       { v: 25, c: "#f4ecf6" }, { v: 30, c: "#ffffff" },
     ],
