@@ -4,8 +4,8 @@ Isolines are drawn here on the server, not in every browser
 (docs/weather-research/rendering-and-fit.md, section 2.4), once per frame of a kept run, and kept
 on disk beside the run's strips:
 
-    <run>/lines/<domain>/<var>/<YYYYMMDDTHHMMZ>.json    one frame's lines, as GeoJSON
-    <run>/lines/<domain>/<var>/index.json               the run's frames, each with its range
+    <run>/lines-v<VERSION>/<domain>/<var>/<YYYYMMDDTHHMMZ>.json    one frame's lines, as GeoJSON
+    <run>/lines-v<VERSION>/<domain>/<var>/index.json               the run's frames, each with its range
 
 - **Isobars** (`mslp`): the model's own sea level pressure on the display lattice, lightly
   smoothed (two passes of a [1, 2, 1] filter each way, about a 5 km Gaussian, which irons out the
@@ -47,10 +47,12 @@ UPSAMPLE = 4  # cubic, before contouring
 CENTRE_PROMINENCE_HPA = 1.5
 CENTRES_MAX = 4  # of each kind, the most prominent first
 MIN_LINE_DEG = 0.06  # pieces shorter than this (about 6 km) are noise at the box's edge
+FREEZING_MIN_DEG = 0.04  # a loop of the freezing line shorter than this (about 4 km) is a speck on a summit
 DECIMALS = 4  # about 10 m
 URL = "/api/fields/{domain}/lines/{var}/{stamp}.json?model={model}&run={run}"
 INDEX_URL = "/api/fields/{domain}/lines/{var}.json?model={model}&run={run}"
 STAMP = "%Y%m%dT%H%MZ"
+VERSION = 1  # of what a frame's file holds: a change to the drawing bumps it, so old files are left behind
 
 
 @dataclass(frozen=True)
@@ -313,7 +315,7 @@ def freezing_lines(field: np.ndarray, domain: Domain, k: int, simplify_deg: floa
     step = domain.step / k
     lons = domain.west + np.arange(field.shape[1]) * step
     lats = domain.north - np.arange(field.shape[0]) * step
-    lines = isolines(field, lons, lats, [0.0], simplify_deg, min_length=step * 4)
+    lines = isolines(field, lons, lats, [0.0], simplify_deg, min_length=FREEZING_MIN_DEG)
     return [{"type": "Feature", "properties": {"kind": "freezing", "level": 0},
              "geometry": {"type": "MultiLineString", "coordinates": lines[0.0]}}] if lines else []
 
@@ -347,7 +349,7 @@ class Lines:
         return ds, run, m
 
     def _folder(self, ds_id: str, run: str, domain: str, var: str) -> Path:
-        return cache.dataset_dir(ds_id, self.f.base) / run / "lines" / domain / var
+        return cache.dataset_dir(ds_id, self.f.base) / run / f"lines-v{VERSION}" / domain / var
 
     def _once(self, path: Path, make) -> bytes:
         try:

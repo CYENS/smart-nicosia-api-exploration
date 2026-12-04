@@ -107,3 +107,38 @@ export function registerForecastOverlay(o: ForecastOverlay) {
 export function unregisterForecastOverlay(id: string) {
   useOverlays.setState((s) => ({ list: s.list.filter((x) => x.id !== id) }))
 }
+
+// -- words an overlay changes while it runs -----------------------------------------------------------
+
+// An overlay's switch can say more than its fixed hint (the stations in the future say why they
+// are dimmed), and an overlay can add one quiet line to the legend's caption ("Isobars every 2
+// hPa"). Set them from attach or a listener, and clear them (null) in the cleanup.
+export type OverlayWords = { hint?: string | null; note?: string | null }
+
+export const useOverlayWords = create<Record<string, OverlayWords>>(() => ({}))
+
+export function setOverlayWords(id: string, words: OverlayWords | null) {
+  useOverlayWords.setState((s) => {
+    const cur = s[id]
+    if (!words) {
+      if (!cur) return s
+      const next = { ...s }
+      delete next[id]
+      return next
+    }
+    if (cur && cur.hint === words.hint && cur.note === words.note) return s
+    return { ...s, [id]: words }
+  }, true)
+}
+
+// The quiet lines the attached overlays add to the legend, in the panel's order.
+export function overlayNotes(words: Record<string, OverlayWords>, list: ForecastOverlay[]) {
+  return list.map((o) => words[o.id]?.note).filter((n): n is string => !!n)
+}
+
+// Ask the workspace to read the overlays' `layers` and `defaultOn` again, for an overlay whose
+// test reads something that changes (the freezing line starts on only while the temperature
+// crosses 0 °C somewhere in the run on show). Nothing attached is detached by this alone.
+export function refreshForecastOverlays() {
+  useOverlays.setState((s) => ({ list: [...s.list] }))
+}
