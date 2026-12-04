@@ -272,8 +272,9 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
       const other = p.model.id !== ctx.shown().model ? p.model.short : null
       words(isobarNote(step, other), null)
     } else {
-      const has = !!data?.features?.length
-      words(null, has ? null : "Nowhere at 0 °C at this hour: the line shows when the air is freezing somewhere.")
+      // Said only of a frame that has come: while it loads, the switch keeps its own hint.
+      const none = !!shownUrl && !data?.features?.length
+      words(null, none ? "Nowhere at 0 °C at this hour: the line shows when the air is freezing somewhere." : null)
     }
   }
 
