@@ -1,15 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import {
-  DUST, SIGNAL, SODIUM, TEMPERATURE, UV, WIND, contrast, hueLight, stepColor, textOn,
-} from "../src/lib/forecast/spot/ramps.ts"
+import { legendBoxes, rampFor } from "../src/lib/forecast/ramps.ts"
+import { boxFor, cellFill, contrast, over, stepColor } from "../src/lib/forecast/spot/ramps.ts"
 import {
   cellSpoken, cellText, columnAt, compass, dayMiddle, dayStarts, downwind, gusty, instantOfWallMs, move, rainShare,
-  rowsFor, skyKind, wallToMs, xOf, type GridRow, type RowDef,
+  rowsFor, skyKind, wallToMs, windText, xOf, COL_W_WIDE, type GridRow, type RowDef,
 } from "../src/lib/forecast/spot/table.ts"
 import type { SpotColumn, SpotForecast } from "../src/lib/forecast/spot/types.ts"
-import { beaufort, windText } from "../src/lib/forecast/spot/units.ts"
 
 const H = 3600e3
 const t0 = Date.parse("2026-12-04T11:00:00+02:00")
@@ -51,51 +49,53 @@ function spot(): SpotForecast {
 
 const row = (key: RowDef["key"]) => rowsFor(spot(), "ms").find((r) => r.key === key)!
 
-test("the ramps keep clear of sodium and signal, but for signal at the danger threshold", () => {
-  const [sh, sl] = hueLight(SODIUM)
-  for (const ramp of [WIND, TEMPERATURE, UV, DUST]) {
-    for (const s of ramp.stops) {
-      if (s.color === "transparent" || s.color === SIGNAL) continue
-      const [h, l] = hueLight(s.color)
-      const near = Math.min(Math.abs(h - sh), 360 - Math.abs(h - sh)) < 10 && Math.abs(l - sl) < 0.1
-      assert.equal(near, false, `${ramp.id} ${s.at} (${s.color}) looks like sodium`)
+test("a cell takes the map legend's box for its value, so the two agree", () => {
+  for (const id of ["wind", "temperature", "waves", "uv", "dust", "pm10", "sea_temp"] as const) {
+    const boxes = legendBoxes(rampFor(id))
+    for (const [k, b] of boxes.entries()) {
+      const v = b.to !== null ? (b.v + b.to) / 2 : b.v + 0.001
+      if (boxes[k + 1] && v >= boxes[k + 1].v) continue
+      const box = boxFor(id, v)
+      if (b.alpha <= 0.02) assert.equal(box, null)
+      else assert.equal(box?.color, b.color, `${id} at ${v}`)
     }
   }
-  assert.ok(WIND.stops.filter((s) => s.color === SIGNAL).every((s) => s.at >= (WIND.danger ?? Infinity)))
 })
 
-test("calm air is clear, and the kiteable winds get the clearest greens and yellows", () => {
-  assert.equal(stepColor(WIND, 0.6), "transparent")
-  assert.equal(stepColor(WIND, null), "transparent")
-  const kiteable = [6, 8, 10, 12].map((v) => hueLight(stepColor(WIND, v))[0])
-  assert.ok(kiteable.every((h) => h >= 50 && h <= 180), `kiteable hues ${kiteable}`)
-  // Lightness rises up to 12 m/s.
-  const light = [1, 2, 4, 6, 8, 10, 12].map((v) => hueLight(stepColor(WIND, v))[1])
-  assert.deepEqual([...light].sort((a, b) => a - b), light)
-  assert.equal(stepColor(WIND, 27), SIGNAL)
+test("calm, dry and clean are clear, and the colour blind set is the map's too", () => {
+  assert.equal(cellFill("wind", 0.6), null)
+  assert.equal(cellFill("wind", null), null)
+  assert.equal(cellFill("dust", 5), null)
+  assert.notEqual(cellFill("temperature", -40), null) // colder than the legend: its coldest box
+  const cb = boxFor("wind", 9, true)!
+  assert.equal(cb.color, legendBoxes(rampFor("wind", true)).find((b) => b.v === 8)!.color)
+  assert.ok(stepColor("rain", 3)?.startsWith("rgb("))
 })
 
-test("text on a ribbon cell keeps its contrast", () => {
-  for (const s of WIND.stops) {
-    if (s.color === "transparent") continue
-    assert.ok(contrast(s.color, textOn(s.color)) >= 4.5, `${s.at} m/s: ${contrast(s.color, textOn(s.color)).toFixed(2)}`)
+test("text on every cell keeps its contrast over the console", () => {
+  for (const id of ["wind", "temperature", "uv", "dust", "pm10", "sea_temp"] as const) {
+    for (const b of legendBoxes(rampFor(id))) {
+      if (b.alpha <= 0.02) continue
+      const f = cellFill(id, b.v)!
+      const seen = over(b.color, b.alpha)
+      const n = parseInt(f.color.slice(1), 16)
+      const ink: [number, number, number] = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+      assert.ok(contrast(seen, ink) >= 4.5, `${id} ${b.v}: ${contrast(seen, ink).toFixed(2)}`)
+    }
   }
 })
 
-test("temperatures step crisply at 0 °C", () => {
-  assert.notEqual(stepColor(TEMPERATURE, -0.1), stepColor(TEMPERATURE, 0))
-  assert.equal(stepColor(TEMPERATURE, 0), stepColor(TEMPERATURE, 4.9))
-})
-
-test("wind units and Beaufort", () => {
+test("wind in the workspace's units", () => {
   assert.equal(windText(4.24, "ms"), "4.2")
   assert.equal(windText(12.4, "ms"), "12")
-  assert.equal(windText(5, "kn"), "10")
+  assert.equal(windText(5, "kn"), "9.7")
   assert.equal(windText(5, "kmh"), "18")
-  assert.equal(beaufort(0.3), 0)
-  assert.equal(beaufort(5.4), 3)
-  assert.equal(beaufort(5.5), 4)
-  assert.equal(beaufort(40), 12)
+  assert.equal(windText(5.5, "bft"), "4")
+  assert.equal(windText(null, "ms"), "")
+})
+
+test("five days of 3 hour columns fit the wide view at 1440 px", () => {
+  assert.ok(76 + 40 * COL_W_WIDE[3] <= 1440 - 32)
 })
 
 test("arrows point downwind and directions are told in words", () => {
@@ -114,7 +114,9 @@ test("cells print their figures and say them in words", () => {
   assert.equal(cellText(row("wave_hp"), s, 0, "ms"), "1.2\n6")
   assert.equal(cellText(row("water"), s, 0, "ms"), "") // once a day, in the day's middle column
   assert.equal(cellText(row("water"), s, dayMiddle(s.columns, 0), "ms"), "20.6")
-  assert.equal(cellSpoken(row("wind"), s, 0, "ms"), "Friday 11:00, wind 4.2 metres per second from the north-west, gusts 7")
+  assert.equal(cellSpoken(row("wind"), s, 0, "ms"), "Friday 11:00, wind 4.2 metres a second from the north-west, gusts 7.0")
+  assert.equal(cellSpoken(row("wind"), s, 0, "bft"), "Friday 11:00, wind force 3 from the north-west, gusts 4")
+  assert.equal(cellText(row("temp"), s, 4, "ms"), "10")
   assert.equal(cellSpoken(row("arrow"), s, 0, "ms"), "Friday 11:00, wind from the north-west, 315°")
   assert.equal(cellSpoken(row("wind"), s, 3, "ms"), "Friday 20:00, wind not given by ECMWF 9 km")
   assert.equal(cellSpoken(row("rain"), s, 2, "ms"), "Friday 17:00, rain 0.6 mm in the 3 hours before")

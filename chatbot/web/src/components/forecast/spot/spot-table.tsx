@@ -12,11 +12,12 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { setAt, useClock } from "@/lib/clock"
-import { setGroupOpen, useSpotChoices } from "@/lib/forecast/spot/store"
+import { setGroupOpen, setLastRow, useSpotChoices } from "@/lib/forecast/spot/store"
 import {
-  COL_W, GROUPS, LABEL_W, LABEL_W_PHONE, ROW_H, cellSpoken, columnAt, columnLine, dayStarts, defaultOpen, hourOf, lefts, move,
-  rowsFor, widthOf, xOf, type GridRow, type GroupId, type Pos, type RowDef,
+  COL_W, COL_W_WIDE, GROUPS, LABEL_W, LABEL_W_PHONE, ROW_H, cellSpoken, columnAt, columnLine, dayStarts, defaultOpen, hourOf,
+  lefts, move, rowsFor, widthOf, xOf, type GridRow, type GroupId, type Pos, type RowDef, type WindUnit,
 } from "@/lib/forecast/spot/table"
+import { useForecast } from "@/lib/forecast/store"
 import type { SpotForecast } from "@/lib/forecast/spot/types"
 import { cn } from "@/lib/utils"
 
@@ -29,8 +30,13 @@ function reducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
-export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone: boolean; onEscape?: () => void }) {
-  const unit = useSpotChoices((s) => s.unit)
+// `wide`: the wide view's narrower columns, and as tall as `maxH` allows.
+export function SpotTable({ spot, phone, onEscape, wide = false, maxH = MAX_H }: {
+  spot: SpotForecast; phone: boolean; onEscape?: () => void; wide?: boolean; maxH?: number
+}) {
+  const unit = useForecast((s) => s.speedUnit)
+  const cb = useForecast((s) => s.colourBlind)
+  const W = wide ? COL_W_WIDE : COL_W
   const opened = useSpotChoices((s) => s.open)
   const follow = useSpotChoices((s) => s.follow)
   const clockAt = useClock((s) => s.at)
@@ -56,10 +62,10 @@ export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone
   }, [rows, open])
   const cols = spot.columns
   const starts = useMemo(() => dayStarts(cols), [cols])
-  const ls = useMemo(() => lefts(cols), [cols])
-  const total = cols.reduce((s, c) => s + widthOf(c), 0)
+  const ls = useMemo(() => lefts(cols, W), [cols, W])
+  const total = cols.reduce((s, c) => s + widthOf(c, W), 0)
   const clockCol = clockAt === null ? null : columnAt(cols, clockAt)
-  const nowX = xOf(cols, now)
+  const nowX = xOf(cols, now, W)
   const safe = { r: Math.min(pos.r, grid.length - 1), c: Math.min(pos.c, cols.length - 1) }
   const height = DAY_H + TIME_H + grid.reduce((h, g) => h + (g.kind === "group" ? GROUP_H : ROW_H), 0) + 12
 
@@ -74,11 +80,11 @@ export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone
     if (!follow || clockCol === null || !viewport.current) return
     const v = viewport.current
     const x = LW + ls[clockCol]
-    const w = widthOf(cols[clockCol])
+    const w = widthOf(cols[clockCol], W)
     if (x < v.scrollLeft + LW || x + w > v.scrollLeft + v.clientWidth) {
-      v.scrollTo({ left: Math.max(0, x - LW - 2 * COL_W[3]), behavior: reducedMotion() ? "auto" : "smooth" })
+      v.scrollTo({ left: Math.max(0, x - LW - 2 * W[3]), behavior: reducedMotion() ? "auto" : "smooth" })
     }
-  }, [follow, clockCol, ls, cols, LW])
+  }, [follow, clockCol, ls, cols, LW, W])
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -107,7 +113,7 @@ export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone
     <div className="flex flex-col gap-1.5">
       <ScrollArea
         className="w-full rounded-md border border-line [&_[data-slot=scroll-area-viewport]]:snap-x [&_[data-slot=scroll-area-viewport]]:snap-proximity"
-        style={{ height: Math.min(MAX_H, height) }}
+        style={{ height: Math.min(maxH, height) }}
         viewport={{ ref: viewport, tabIndex: -1, style: { scrollPaddingLeft: LW } }}
       >
         <div className="relative" style={{ width: LW + total }} onPointerLeave={() => setHover(null)}>
@@ -119,7 +125,7 @@ export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone
           >
             <colgroup>
               <col style={{ width: LW }} />
-              {cols.map((c) => <col key={c.ms} style={{ width: widthOf(c) }} />)}
+              {cols.map((c) => <col key={c.ms} style={{ width: widthOf(c, W) }} />)}
             </colgroup>
             <TableHeader className="[&_tr]:border-0">
               <TableRow role="row" className="border-0 hover:bg-transparent">
@@ -186,9 +192,9 @@ export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone
                           </span>
                         </TableHead>
                         {cols.map((c, i) => (
-                          <Cell key={c.ms} row={row} spot={spot} i={i} unit={unit} ri={ri} tab={tabbable(ri, i)}
-                            dayEdge={starts.includes(i)} onHover={setHover} onPick={(p) => { setPos(p); setAt(c.ms) }}
-                            onFocusCell={(p) => setPos(p)} />
+                          <Cell key={c.ms} row={row} spot={spot} i={i} unit={unit} cb={cb} ri={ri} tab={tabbable(ri, i)}
+                            dayEdge={starts.includes(i)} onHover={(k) => { setHover(k); setLastRow(row.key) }}
+                            onPick={(p) => { setPos(p); setAt(c.ms) }} onFocusCell={(p) => { setPos(p); setLastRow(row.key) }} />
                         ))}
                       </TableRow>
                     )
@@ -204,7 +210,7 @@ export function SpotTable({ spot, phone, onEscape }: { spot: SpotForecast; phone
           )}
           {clockCol !== null && (
             <div aria-hidden="true" className="pointer-events-none absolute bottom-0 z-[24] rounded-[3px] ring-2 ring-sodium ring-inset"
-              style={{ left: LW + ls[clockCol], width: widthOf(cols[clockCol]), top: DAY_H }} />
+              style={{ left: LW + ls[clockCol], width: widthOf(cols[clockCol], W), top: DAY_H }} />
           )}
         </div>
       </ScrollArea>
@@ -220,12 +226,12 @@ function rowId(spotId: string, row: RowDef) {
 }
 
 type CellProps = {
-  row: RowDef; spot: SpotForecast; i: number; unit: ReturnType<typeof useSpotChoices.getState>["unit"]; ri: number; tab: number
+  row: RowDef; spot: SpotForecast; i: number; unit: WindUnit; cb: boolean; ri: number; tab: number
   dayEdge: boolean; onHover: (i: number) => void; onPick: (p: Pos) => void; onFocusCell: (p: Pos) => void
 }
 
-function Cell({ row, spot, i, unit, ri, tab, dayEdge, onHover, onPick, onFocusCell }: CellProps) {
-  const look = cellLook(row, spot, i, unit)
+function Cell({ row, spot, i, unit, cb, ri, tab, dayEdge, onHover, onPick, onFocusCell }: CellProps) {
+  const look = cellLook(row, spot, i, unit, cb)
   const night = spot.columns[i].night && !look.style.background
   return (
     <TableCell

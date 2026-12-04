@@ -1,8 +1,11 @@
 /* The inspector's sections for a spot forecast (kind `forecast`): its heights and nearest station,
-   the model, step, unit and follow controls, the table, the notes, the meteogram, and the nearest
-   station's measured wind against the forecast. A weather station gets that last chart too. */
-import { RotateCwIcon, SlidersHorizontalIcon } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+   the model, step, unit and follow controls, "Open wide" and "Show on the map", the table, the
+   notes, the meteogram, and the nearest station's measured wind against the forecast. A weather
+   station gets that last chart too. "Open wide" puts the same table, meteogram and station chart
+   on a sheet across the page (full height on a phone), where five days of 3 hour columns read at
+   a glance; Esc or Close gives the keyboard back to "Open wide". */
+import { MapIcon, Maximize2Icon, RotateCwIcon, SlidersHorizontalIcon } from "lucide-react"
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react"
 
 import { Meteogram, StationChart } from "@/components/forecast/spot/charts"
 import { SpotTable, SpotTableSkeleton } from "@/components/forecast/spot/spot-table"
@@ -11,19 +14,23 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { Entity } from "@/lib/entities"
 import { fetchSpot, fetchVerify, SpotError } from "@/lib/forecast/spot/api"
-import { setFollow, setModel, setStep, setUnit, useSpotChoices } from "@/lib/forecast/spot/store"
+import { showSpotOnMap } from "@/lib/forecast/spot/map-link"
+import { setFollow, setModel, setStep, setWide, useSpotChoices } from "@/lib/forecast/spot/store"
 import { wallToMs, weekdayOf } from "@/lib/forecast/spot/table"
 import type { SpotForecast, Verify } from "@/lib/forecast/spot/types"
-import { WIND_UNITS, type WindUnit } from "@/lib/forecast/spot/units"
+import { setSpeedUnit, useForecast } from "@/lib/forecast/store"
+import { SPEED_UNITS, type SpeedUnit } from "@/lib/forecast/units"
 import { useGeometry } from "@/lib/geometry"
 import { useNow } from "@/lib/hooks"
 import { inspectId } from "@/lib/inspector"
 import { registerInspectorSection, type SectionProps } from "@/lib/registries/inspector-sections"
+import { cn } from "@/lib/utils"
 
 const MODEL_LABELS: Record<string, string> = {
   ecmwf_ifs: "ECMWF 9 km", icon_eu: "ICON-EU 6 km", arpege_europe: "ARPEGE 10 km", gfs_seamless: "GFS 13 km",
@@ -70,12 +77,17 @@ function ago(min: number | null) {
   return `${Math.round(min / 60)} hours ago`
 }
 
-function Controls({ spot, phone }: { spot: SpotForecast | null; phone: boolean }) {
-  const { model, step, unit, follow } = useSpotChoices()
+function endsText(iso: string | null) {
+  if (!iso) return null
+  return `${weekdayOf(iso, false)} ${Number(iso.slice(8, 10))} ${new Date(`${iso.slice(0, 10)}T12:00Z`).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}`
+}
+
+function Controls({ spot, folded, idPrefix }: { spot: SpotForecast | null; folded: boolean; idPrefix: string }) {
+  const { model, step, follow } = useSpotChoices()
+  const unit = useForecast((s) => s.speedUnit)
   const models = spot?.models ?? Object.keys(MODEL_LABELS).map((id) => ({ id, label: MODEL_LABELS[id], ends: null, hours: 0 }))
-  const ends = (iso: string | null) => (iso ? `${weekdayOf(iso, false)} ${Number(iso.slice(8, 10))} ${new Date(`${iso.slice(0, 10)}T12:00Z`).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}` : null)
   const body = (
-    <div className={phone ? "flex flex-col gap-3" : "flex flex-wrap items-center gap-x-2 gap-y-2"}>
+    <div className={folded ? "flex flex-col gap-3" : "flex flex-wrap items-center gap-x-2 gap-y-2"}>
       <Select value={model} onValueChange={(v) => v && setModel(String(v))}>
         <SelectTrigger size="sm" aria-label="Model" className="w-[9.5rem]" data-spot-model>
           <SelectValue>{MODEL_LABELS[model] ?? model}</SelectValue>
@@ -84,7 +96,7 @@ function Controls({ spot, phone }: { spot: SpotForecast | null; phone: boolean }
           <SelectGroup>
             {models.map((m) => (
               <SelectItem key={m.id} value={m.id}>
-                {m.label}{m.ends ? <span className="text-muted-foreground"> to {ends(m.ends)}</span> : null}
+                {m.label}{m.ends ? <span className="text-muted-foreground"> to {endsText(m.ends)}</span> : null}
               </SelectItem>
             ))}
           </SelectGroup>
@@ -95,23 +107,23 @@ function Controls({ spot, phone }: { spot: SpotForecast | null; phone: boolean }
         <ToggleGroupItem value="1" className="h-7 px-2 text-[12px]" aria-label="Every hour for two days">1 h</ToggleGroupItem>
         <ToggleGroupItem value="3" className="h-7 px-2 text-[12px]" aria-label="Every 3 hours">3 h</ToggleGroupItem>
       </ToggleGroup>
-      <Select value={unit} onValueChange={(v) => v && setUnit(v as WindUnit)}>
-        <SelectTrigger size="sm" aria-label="Wind unit" className="w-[5.2rem]">
-          <SelectValue>{WIND_UNITS.find((u) => u.id === unit)?.label}</SelectValue>
+      <Select value={unit} onValueChange={(v) => v && setSpeedUnit(v as SpeedUnit)}>
+        <SelectTrigger size="sm" aria-label="Wind unit, the same as the map's" className="w-[5.2rem]">
+          <SelectValue>{SPEED_UNITS.find((u) => u.id === unit)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            {WIND_UNITS.map((u) => <SelectItem key={u.id} value={u.id}>{u.label}</SelectItem>)}
+            {SPEED_UNITS.map((u) => <SelectItem key={u.id} value={u.id}>{u.label}</SelectItem>)}
           </SelectGroup>
         </SelectContent>
       </Select>
       <div className="flex items-center gap-1.5">
-        <Switch id="spot-follow" checked={follow} onCheckedChange={(on) => setFollow(on)} size="sm" />
-        <Label htmlFor="spot-follow" className="text-[12.5px] font-normal">Follow the clock</Label>
+        <Switch id={`${idPrefix}-follow`} checked={follow} onCheckedChange={(on) => setFollow(on)} size="sm" />
+        <Label htmlFor={`${idPrefix}-follow`} className="text-[12.5px] font-normal">Follow the clock</Label>
       </div>
     </div>
   )
-  if (!phone) return body
+  if (!folded) return body
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="outline" size="sm" className="w-fit" data-spot-model />}>
@@ -119,59 +131,6 @@ function Controls({ spot, phone }: { spot: SpotForecast | null; phone: boolean }
       </PopoverTrigger>
       <PopoverContent className="w-64">{body}</PopoverContent>
     </Popover>
-  )
-}
-
-function SpotForecastSection({ entity }: SectionProps) {
-  const g = useGeometry()
-  const phone = !g.desktop
-  const { model, step, unit } = useSpotChoices()
-  const [state, retry] = useSpot(entity.id, model, step)
-  const head = useRef<HTMLDivElement>(null)
-  const spot = state.data
-  const focusHeader = () => head.current?.querySelector<HTMLElement>("[data-spot-model]")?.focus()
-  return (
-    <section aria-label="Spot forecast" className="flex flex-col gap-3" data-spot-forecast>
-      <div ref={head} className="flex flex-col gap-2">
-        {spot ? <Heights spot={spot} /> : <Skeleton className="h-4 w-48" />}
-        <Controls spot={spot} phone={phone} />
-      </div>
-      {state.status === "loading" && !spot && <SpotTableSkeleton phone={phone} />}
-      {state.status === "error" && (
-        <Empty className="border border-line p-4">
-          <EmptyHeader>
-            <EmptyTitle className="text-[14px]">The forecast didn't load</EmptyTitle>
-            <EmptyDescription className="text-[13px]">{state.error}</EmptyDescription>
-          </EmptyHeader>
-          <Button variant="outline" size="sm" onClick={retry}><RotateCwIcon aria-hidden="true" /> Try again</Button>
-        </Empty>
-      )}
-      {spot && spot.empty && (
-        <Empty className="border border-line p-4">
-          <EmptyHeader>
-            <EmptyTitle className="text-[14px]">No forecast here yet</EmptyTitle>
-            <EmptyDescription className="text-[13px]">No forecast for this point yet. Try a point at sea or on land nearby.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
-      {spot && !spot.empty && (
-        <div aria-busy={state.status === "loading"} className={state.status === "loading" ? "opacity-70" : undefined}>
-          <SpotTable spot={spot} phone={phone} onEscape={focusHeader} />
-        </div>
-      )}
-      {spot && spot.notes.length > 0 && (
-        <ul className="flex flex-col gap-1 text-[12px] leading-snug text-muted-foreground">
-          {spot.notes.map((n) => <li key={n}>{n}</li>)}
-        </ul>
-      )}
-      {spot && !spot.empty && <Meteogram spot={spot} unit={unit} />}
-      {spot && (
-        <p className="text-[11.5px] text-muted-foreground">
-          {spot.model.name} through Open-Meteo, read {spot.fetched_at ? spot.fetched_at.slice(11, 16) : "now"}
-          {spot.sea ? "; waves from Open-Meteo's marine models" : ""}{spot.air ? "; dust and UV from CAMS" : ""}. CC BY 4.0.
-        </p>
-      )}
-    </section>
   )
 }
 
@@ -197,6 +156,119 @@ function Heights({ spot }: { spot: SpotForecast }) {
   )
 }
 
+// The table and what goes with it, as the inspector shows it and as the wide view does.
+function SpotBody({ spot, state, retry, phone, wide, onEscape }: {
+  spot: SpotForecast | null; state: Load<SpotForecast>; retry: () => void; phone: boolean; wide: boolean; onEscape: () => void
+}) {
+  const unit = useForecast((s) => s.speedUnit)
+  return (
+    <>
+      {state.status === "loading" && !spot && <SpotTableSkeleton phone={phone} />}
+      {state.status === "error" && (
+        <Empty className="border border-line p-4">
+          <EmptyHeader>
+            <EmptyTitle className="text-[14px]">The forecast didn't load</EmptyTitle>
+            <EmptyDescription className="text-[13px]">{state.error}</EmptyDescription>
+          </EmptyHeader>
+          <Button variant="outline" size="sm" onClick={retry}><RotateCwIcon aria-hidden="true" /> Try again</Button>
+        </Empty>
+      )}
+      {spot && spot.empty && (
+        <Empty className="border border-line p-4">
+          <EmptyHeader>
+            <EmptyTitle className="text-[14px]">No forecast here yet</EmptyTitle>
+            <EmptyDescription className="text-[13px]">No forecast for this point yet. Try a point at sea or on land nearby.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+      {spot && !spot.empty && (
+        <div aria-busy={state.status === "loading"} className={state.status === "loading" ? "opacity-70" : undefined}>
+          <SpotTable spot={spot} phone={phone} wide={wide} maxH={wide ? (phone ? 560 : 470) : undefined} onEscape={onEscape} />
+        </div>
+      )}
+      {spot && spot.notes.length > 0 && (
+        <ul className="flex flex-col gap-1 text-[12px] leading-snug text-muted-foreground">
+          {spot.notes.map((n) => <li key={n}>{n}</li>)}
+        </ul>
+      )}
+      <div className={cn("flex flex-col gap-4", wide && !phone && "grid grid-cols-2 items-start gap-6")}>
+        {spot && !spot.empty && <Meteogram spot={spot} unit={unit} />}
+        {wide && spot?.station && (
+          <Section title="Measured against forecast"><Measured stationId={spot.station.id} distanceKm={spot.station.km} /></Section>
+        )}
+      </div>
+      {spot && (
+        <p className="text-[11.5px] text-muted-foreground">
+          {spot.model.name} through Open-Meteo, read {spot.fetched_at ? spot.fetched_at.slice(11, 16) : "now"}
+          {spot.sea ? "; waves from Open-Meteo's marine models" : ""}{spot.air ? "; dust and UV from CAMS" : ""}. CC BY 4.0.
+        </p>
+      )}
+    </>
+  )
+}
+
+function SpotForecastSection({ entity }: SectionProps) {
+  const g = useGeometry()
+  const phone = !g.desktop
+  const { model, step } = useSpotChoices()
+  const wideId = useSpotChoices((s) => s.wide)
+  const [state, retry] = useSpot(entity.id, model, step)
+  const head = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const spot = state.data
+  const isWide = wideId === entity.id
+  const focusHeader = () => head.current?.querySelector<HTMLElement>("[data-spot-model]")?.focus()
+  const closeWide = () => setWide(null)
+  // Esc in the wide view closes it, and only it: not the inspector behind.
+  const onSheetKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return
+    e.stopPropagation()
+    e.preventDefault()
+    closeWide()
+  }
+  const at = entity.center
+  return (
+    <section aria-label="Spot forecast" className="flex flex-col gap-3" data-spot-forecast>
+      <div ref={head} className="flex flex-col gap-2">
+        {spot ? <Heights spot={spot} /> : <Skeleton className="h-4 w-48" />}
+        <Controls spot={spot} folded={phone} idPrefix="spot" />
+        <div className="flex flex-wrap gap-2">
+          <Button ref={opener} variant="outline" size="sm" onClick={() => setWide(entity.id)} data-spot-wide aria-haspopup="dialog">
+            <Maximize2Icon aria-hidden="true" /> Open wide
+          </Button>
+          {at && (
+            <Button variant="outline" size="sm" onClick={() => showSpotOnMap(at[1], at[0])}>
+              <MapIcon aria-hidden="true" /> Show on the map
+            </Button>
+          )}
+        </div>
+      </div>
+      <SpotBody spot={spot} state={state} retry={retry} phone={phone} wide={false} onEscape={focusHeader} />
+      <Sheet open={isWide} onOpenChange={(o) => setWide(o ? entity.id : null)}>
+        <SheetContent
+          side="bottom" showOverlay={false} finalFocus={opener} onKeyDown={onSheetKey} data-spot-wide-view
+          className={cn("panel-float gap-3 overflow-y-auto p-4 pt-3", phone ? "h-[100dvh]" : "h-[min(84vh,860px)] rounded-t-xl")}
+        >
+          <SheetHeader className="gap-1 p-0 pr-10">
+            <SheetTitle className="text-[16px]">{entity.name}: the week ahead</SheetTitle>
+            <SheetDescription className="sr-only">The spot forecast's table, meteogram and measured against forecast, wide.</SheetDescription>
+            {spot && <Heights spot={spot} />}
+          </SheetHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <Controls spot={spot} folded={phone} idPrefix="spot-wide" />
+            {at && (
+              <Button variant="outline" size="sm" onClick={() => { closeWide(); showSpotOnMap(at[1], at[0]) }}>
+                <MapIcon aria-hidden="true" /> Show on the map
+              </Button>
+            )}
+          </div>
+          <SpotBody spot={spot} state={state} retry={retry} phone={phone} wide onEscape={closeWide} />
+        </SheetContent>
+      </Sheet>
+    </section>
+  )
+}
+
 function useVerify(station: string, model: string): Load<Verify> {
   const key = `${station}|${model}`
   const [state, setState] = useState<Load<Verify> & { key: string }>({ key: "", status: "loading", data: null, error: null })
@@ -211,7 +283,8 @@ function useVerify(station: string, model: string): Load<Verify> {
 }
 
 function Measured({ stationId, distanceKm }: { stationId: string; distanceKm?: number | null }) {
-  const { model, unit } = useSpotChoices()
+  const model = useSpotChoices((s) => s.model)
+  const unit = useForecast((s) => s.speedUnit)
   const state = useVerify(stationId, model)
   const now = useNow()
   const v = state.data

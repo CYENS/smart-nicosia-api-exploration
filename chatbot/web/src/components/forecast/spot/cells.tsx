@@ -1,6 +1,8 @@
 /* What each kind of row draws in its cell: arrows that point downwind, ribbon cells from the wind
-   ramp, tinted temperatures, sky icons, three thin cloud bars, rain and wave bars, the UV index in
-   its bands, and the sun and moon once a day. The words for each cell are in lib/forecast/spot. */
+   ramp, temperatures in theirs, sky icons, three thin cloud bars, rain and wave bars, the UV
+   index and the dust in their bands, and the sun and moon once a day. Every colour is the Weather
+   workspace's own ramp at the legend's steps (lib/forecast/spot/ramps.ts), so a cell and the
+   map's legend agree. The words for each cell are in lib/forecast/spot/table.ts. */
 import {
   ArrowUpIcon, CloudDrizzleIcon, CloudFogIcon, CloudIcon, CloudLightningIcon, CloudMoonIcon, CloudMoonRainIcon,
   CloudRainIcon, CloudSnowIcon, CloudSunIcon, CloudSunRainIcon, MoonIcon, SunIcon, type LucideIcon,
@@ -8,14 +10,12 @@ import {
 import type { CSSProperties, ReactNode } from "react"
 
 import { MoonGlyph } from "@/components/moon-glyph"
+import type { RampId } from "@/lib/forecast/ramps"
+import { LINE, cellFill, stepColor } from "@/lib/forecast/spot/ramps"
 import {
-  DUST, RAIN_COLOR, SWELL_COLOR, TEMPERATURE, UV, WAVE_COLOR, WIND, stepColor, textOn, withAlpha,
-} from "@/lib/forecast/spot/ramps"
-import {
-  cellText, dayMiddle, downwind, gusty, rainShare, skyKind, waveShare, type RowDef, type SkyKind,
+  cellText, dayMiddle, downwind, gusty, rainShare, skyKind, waveShare, type RowDef, type SkyKind, type WindUnit,
 } from "@/lib/forecast/spot/table"
 import type { SpotForecast } from "@/lib/forecast/spot/types"
-import type { WindUnit } from "@/lib/forecast/spot/units"
 import { cn } from "@/lib/utils"
 
 const SKY_ICONS: Record<SkyKind, [LucideIcon, LucideIcon]> = { // [day, night]
@@ -28,7 +28,7 @@ const WET: SkyKind[] = ["drizzle", "rain", "showers", "thunder", "snow"]
 export function SkyIcon({ code, cloud, night, className }: { code: number | null; cloud: number | null; night: boolean; className?: string }) {
   const kind = skyKind(code, cloud)
   const Icon = SKY_ICONS[kind][night ? 1 : 0]
-  return <Icon aria-hidden="true" className={cn("size-[18px]", className)} style={{ color: WET.includes(kind) ? RAIN_COLOR : undefined }} />
+  return <Icon aria-hidden="true" className={cn("size-[18px]", className)} style={{ color: WET.includes(kind) ? LINE.bar : undefined }} />
 }
 
 export function Arrow({ fromDeg, size = 14, className }: { fromDeg: number | null; size?: number; className?: string }) {
@@ -39,19 +39,25 @@ export function Arrow({ fromDeg, size = 14, className }: { fromDeg: number | nul
   )
 }
 
-// The fill a ribbon cell takes: its step colour in the middle, blending into its neighbours' at
-// the edges, so a run of hours reads as one ribbon.
-export function ribbon(prev: number | null, v: number | null, next: number | null): CSSProperties {
-  const c = stepColor(WIND, v)
-  if (c === "transparent") return {}
-  const p = stepColor(WIND, prev ?? v)
-  const n = stepColor(WIND, next ?? v)
-  const mix = (a: string) => (a === "transparent" ? c : `color-mix(in srgb, ${a} 50%, ${c})`)
-  return { background: `linear-gradient(90deg, ${mix(p)} 0%, ${c} 35%, ${c} 65%, ${mix(n)} 100%)`, color: textOn(c) }
+// A ribbon cell's fill: its step colour in the middle, blending into its neighbours' at the
+// edges, so a run of hours reads as one ribbon.
+export function ribbon(id: RampId, prev: number | null, v: number | null, next: number | null, cb: boolean): CSSProperties {
+  const f = cellFill(id, v, cb)
+  if (!f) return {}
+  const edge = (n: number | null) => {
+    const g = cellFill(id, n ?? v, cb)
+    return g ? `color-mix(in srgb, ${g.background} 50%, ${f.background})` : f.background
+  }
+  return { background: `linear-gradient(90deg, ${edge(prev)} 0%, ${f.background} 35%, ${f.background} 65%, ${edge(next)} 100%)`, color: f.color }
+}
+
+function filled(id: RampId, v: number | null, cb: boolean): CSSProperties {
+  const f = cellFill(id, v, cb)
+  return f ? { background: f.background, color: f.color } : {}
 }
 
 // The fill and text of a cell, and what it draws, for one row and column.
-export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindUnit): { style: CSSProperties; body: ReactNode; className?: string } {
+export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindUnit, cb = false): { style: CSSProperties; body: ReactNode; className?: string } {
   const r = spot.rows
   const text = cellText(row, spot, i, unit)
   const col = spot.columns[i]
@@ -59,10 +65,10 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
     case "arrow":
       return { style: {}, body: <Arrow fromDeg={r.wind_dir[i]} /> }
     case "wind":
-      return { style: ribbon(r.wind[i - 1] ?? null, r.wind[i], r.wind[i + 1] ?? null), body: text, className: "font-semibold" }
+      return { style: ribbon("wind", r.wind[i - 1] ?? null, r.wind[i], r.wind[i + 1] ?? null, cb), body: text, className: "font-semibold" }
     case "gust":
       return {
-        style: ribbon(r.gust[i - 1] ?? null, r.gust[i], r.gust[i + 1] ?? null), className: "text-[11.5px]",
+        style: ribbon("wind", r.gust[i - 1] ?? null, r.gust[i], r.gust[i + 1] ?? null, cb), className: "text-[11.5px]",
         body: (
           <>
             {text}
@@ -70,14 +76,14 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
           </>
         ),
       }
-    case "temp": {
-      const c = stepColor(TEMPERATURE, r.temp[i])
-      return { style: { background: withAlpha(c, 0.34) }, body: text, className: "font-semibold" }
-    }
+    case "temp":
+      return { style: filled("temperature", r.temp[i], cb), body: text, className: "font-semibold" }
     case "feels":
       return { style: {}, body: text, className: "text-muted-foreground" }
-    case "water":
-      return { style: {}, body: text, className: "overflow-visible text-[#7fc4e8]" }
+    case "water": {
+      const day = spot.days.find((d) => d.date === col.day)
+      return { style: text ? filled("sea_temp", day?.water_c ?? null, cb) : {}, body: text, className: "overflow-visible rounded-sm" }
+    }
     case "sky":
       return { style: {}, body: <SkyIcon code={r.code[i]} cloud={r.cloud[i]} night={col.night} /> }
     case "clouds":
@@ -85,19 +91,20 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
         style: {},
         body: (
           <span aria-hidden="true" className="flex w-full flex-col gap-[2px] px-1">
-            {[r.cloud_high[i], r.cloud_mid[i], r.cloud_low[i]].map((v, k) => (
-              <span key={k} className="h-1 rounded-[1px]" style={{ background: `rgb(228 235 244 / ${v === null ? 0 : 0.1 + 0.85 * (v / 100)})` }} />
+            {(["cloud_high", "cloud_mid", "cloud_low"] as const).map((id) => (
+              <span key={id} className="h-1 rounded-[1px] bg-white/5" style={{ background: stepColor(id, r[id][i], cb) ?? undefined }} />
             ))}
           </span>
         ),
       }
     case "rain": {
       const share = rainShare(r.rain[i])
+      const rate = r.rain[i] === null ? null : r.rain[i]! / col.span_h // the ramp's mm an hour
       return {
         style: {}, className: "items-end",
         body: (
           <>
-            {share > 0 && <span aria-hidden="true" className="absolute inset-x-1 bottom-0 rounded-t-[2px]" style={{ height: `${share * 100}%`, background: withAlpha(RAIN_COLOR, 0.55) }} />}
+            {share > 0 && <span aria-hidden="true" className="absolute inset-x-1 bottom-0 rounded-t-[2px]" style={{ height: `${share * 100}%`, background: stepColor("rain", rate, cb) ?? LINE.bar }} />}
             <span className="relative text-[11.5px]">{text}</span>
           </>
         ),
@@ -105,8 +112,9 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
     }
     case "chance":
     case "snow":
-    case "pm10":
       return { style: {}, body: text, className: "text-[11.5px] text-muted-foreground" }
+    case "pm10":
+      return { style: filled("pm10", r.pm10[i], cb), body: text, className: "text-[11.5px]" }
     case "waves": {
       const share = waveShare(r.wave_h[i])
       return {
@@ -114,7 +122,7 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
         body: r.wave_h[i] === null ? null : (
           <>
             <Arrow fromDeg={r.wave_dir[i]} size={11} className="relative" />
-            <span aria-hidden="true" className="w-3 rounded-t-[2px]" style={{ height: `${share * 14}px`, background: WAVE_COLOR }} />
+            <span aria-hidden="true" className="w-3 rounded-t-[2px]" style={{ height: `${share * 14}px`, background: stepColor("waves", Math.max(r.wave_h[i]!, 0.25), cb) ?? LINE.bar }} />
           </>
         ),
       }
@@ -124,16 +132,12 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
     case "swell":
       return {
         style: {}, className: "gap-0.5 text-[11px]",
-        body: r.swell_h[i] === null ? null : (<><Arrow fromDeg={r.swell_dir[i]} size={10} className="text-[#7fb7e6]" /><span style={{ color: SWELL_COLOR }}>{text}</span></>),
+        body: r.swell_h[i] === null ? null : (<><Arrow fromDeg={r.swell_dir[i]} size={10} /><span>{text}</span></>),
       }
-    case "uv": {
-      const c = stepColor(UV, r.uv[i])
-      return { style: c === "transparent" ? {} : { background: c, color: textOn(c) }, body: text, className: "text-[11.5px]" }
-    }
-    case "dust": {
-      const c = stepColor(DUST, r.dust[i])
-      return { style: c === "transparent" ? {} : { background: c, color: textOn(c) }, body: text, className: "text-[11.5px]" }
-    }
+    case "uv":
+      return { style: filled("uv", r.uv[i], cb), body: text, className: "text-[11.5px]" }
+    case "dust":
+      return { style: filled("dust", r.dust[i], cb), body: text, className: "text-[11.5px]" }
     case "sun":
       return { style: {}, body: <TwoLines text={text} />, className: "overflow-visible text-[11px] text-muted-foreground" }
     case "moon": {

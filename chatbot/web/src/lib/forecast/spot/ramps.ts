@@ -1,136 +1,78 @@
-/* The colour ramps the spot table and its charts read, to the brief's rules: the low end
-   transparent for what is mostly absent, lightness rising (or falling) steadily within a stretch,
-   no stop near sodium #ffae45 or signal #ff5a4e (signal only at a stated danger threshold), and
-   steps in the table, never a smooth guess between them.
-
-   The Weather workspace writes the field ramps in lib/forecast/ramps.ts at the same time. These
-   are shaped the same way (an id, a unit, value stops each with a colour, where the transparent
-   end stops), so the two files can become one: the workspace's wins on any stop they disagree on.
+/* The spot table reads the Weather workspace's own ramps (lib/forecast/ramps.ts), so a cell and
+   the map's legend show the same colour for the same value: a cell takes the legend box its value
+   falls in (the table steps, as the legend does), with the box's opacity over the console, in the
+   colour blind friendly set when the reader chose it. What is kept here is only what the map has
+   no use for: the step lookup for a cell, and a text colour that keeps its contrast over the box.
    Pure, so node's test runner reads it. */
+import { legendBoxes, rampFor, type RampId } from "../ramps.ts"
 
-export type Stop = { at: number; color: string } // from `at` (in the ramp's unit) up to the next stop
-export type Ramp = { id: string; unit: string; stops: Stop[]; clearBelow?: number; danger?: number }
+export const CONSOLE = "#15233a"
+const INK = "#e4ebf4"
+const NIGHT = "#0e1828"
 
-export const SODIUM = "#ffae45"
-export const SIGNAL = "#ff5a4e"
+export type Fill = { background: string; color: string } | null
+type RGB = [number, number, number]
 
-// Wind and gusts, m/s: Beaufort-aware steps; the kiteable 6 to 12 m/s in the clearest greens and
-// yellows; lighter up to 12, then deepening through pink and magenta to violet for gales; signal
-// only from 25 m/s, where gusts break things.
-export const WIND: Ramp = {
-  id: "wind", unit: "m/s", clearBelow: 1, danger: 25,
-  stops: [
-    { at: 0, color: "transparent" }, { at: 1, color: "#26406a" }, { at: 2, color: "#2b5a8f" },
-    { at: 4, color: "#2c6a9c" }, { at: 6, color: "#2bbaa8" }, { at: 8, color: "#3fbe68" },
-    { at: 10, color: "#98d043" }, { at: 12, color: "#e3e14f" }, { at: 14, color: "#ecb4d8" },
-    { at: 17, color: "#d16ac6" }, { at: 20, color: "#973aa3" }, { at: 25, color: SIGNAL },
-  ],
-}
-
-// Air temperature, °C: most stops between 5 and 40, a crisp step at 0, the warm end turning to
-// raspberry and wine rather than through sodium and signal.
-export const TEMPERATURE: Ramp = {
-  id: "temperature", unit: "°C",
-  stops: [
-    { at: -40, color: "#8a7fd6" }, { at: -10, color: "#6f73d0" }, { at: -5, color: "#5b86d8" },
-    { at: 0, color: "#3fb0d8" }, { at: 5, color: "#36b9a8" }, { at: 10, color: "#56c27a" },
-    { at: 15, color: "#a6cf55" }, { at: 20, color: "#e2d45a" }, { at: 25, color: "#e0874f" },
-    { at: 30, color: "#c9506a" }, { at: 35, color: "#a03474" }, { at: 40, color: "#6c1f5e" },
-  ],
-}
-
-// The sea's temperature, °C: its own narrow ramp, 14 to 30.
-export const SEA: Ramp = {
-  id: "sea_temperature", unit: "°C",
-  stops: [
-    { at: -5, color: "#2b4f9a" }, { at: 16, color: "#2f74b8" }, { at: 18, color: "#2a9db8" },
-    { at: 20, color: "#36b3a0" }, { at: 22, color: "#9fc46a" }, { at: 24, color: "#d8c27c" },
-    { at: 26, color: "#d98a6e" }, { at: 28, color: "#c45a78" },
-  ],
-}
-
-// The UV index in the WHO's bands.
-export const UV: Ramp = {
-  id: "uv", unit: "", clearBelow: 0.5,
-  stops: [
-    { at: 0, color: "transparent" }, { at: 0.5, color: "#4fbf8f" }, { at: 3, color: "#e2d45a" },
-    { at: 6, color: "#e0874f" }, { at: 8, color: "#c9506a" }, { at: 11, color: "#9b6cd6" },
-  ],
-}
-
-// Saharan dust, µg/m³: ochre to umber and wine, clear when the air is clean.
-export const DUST: Ramp = {
-  id: "dust", unit: "µg/m³", clearBelow: 20,
-  stops: [
-    { at: 0, color: "transparent" }, { at: 20, color: "#9c7f52" }, { at: 50, color: "#a8783e" },
-    { at: 100, color: "#8f5430" }, { at: 200, color: "#7a3b1e" }, { at: 500, color: "#5e1f2e" },
-  ],
-}
-
-export const RAIN_COLOR = "#5aa0ff"
-export const WAVE_COLOR = "#4fa3d9"
-export const SWELL_COLOR = "#7fb7e6"
-
-// The stop a value falls in (steps, as the table and legends read them).
-export function stepColor(ramp: Ramp, v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return "transparent"
-  if (ramp.clearBelow !== undefined && v < ramp.clearBelow) return "transparent"
-  let c = ramp.stops[0].color
-  for (const s of ramp.stops) if (v >= s.at) c = s.color
-  return c
-}
-
-function rgb(hex: string): [number, number, number] | null {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex)
-  if (!m) return null
-  const n = parseInt(m[1], 16)
+function rgb(hex: string): RGB {
+  const n = parseInt(hex.replace("#", ""), 16)
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-// WCAG relative luminance of a colour.
-export function luminance(hex: string): number {
-  const c = rgb(hex)
-  if (!c) return 0
-  const [r, g, b] = c.map((v) => {
+function luminance([r, g, b]: RGB): number {
+  const f = (v: number) => {
     const s = v / 255
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
 }
 
-export function contrast(a: string, b: string): number {
+export function contrast(a: RGB, b: RGB): number {
   const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p)
   return (x + 0.05) / (y + 0.05)
 }
 
-const INK = "#e4ebf4"
-const NIGHT = "#0e1828"
-export const CONSOLE = "#15233a"
-
-// The text colour that keeps its contrast on a fill: night ink on light fills, light ink on dark
-// ones (and on the console where the fill is clear).
-export function textOn(fill: string): string {
-  if (fill === "transparent" || !rgb(fill)) return INK
-  return contrast(fill, NIGHT) >= contrast(fill, INK) ? NIGHT : INK
+// A box's colour at its opacity over the console, as the eye sees it.
+export function over(color: string, alpha: number, base = CONSOLE): RGB {
+  const c = rgb(color), b = rgb(base)
+  return [0, 1, 2].map((k) => c[k] * alpha + b[k] * (1 - alpha)) as RGB
 }
 
-// How far a colour sits from another in hue (degrees) and lightness (0 to 1), for the test that
-// no ordinary stop looks like sodium or signal.
-export function hueLight(hex: string): [number, number] {
-  const c = rgb(hex)
-  if (!c) return [0, 0]
-  const [r, g, b] = c.map((v) => v / 255)
-  const max = Math.max(r, g, b), min = Math.min(r, g, b)
-  const l = (max + min) / 2
-  if (max === min) return [0, l]
-  const d = max - min
-  let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4
-  h *= 60
-  return [h, l]
+// The legend box a value falls in: the last whose value it reaches. Below the first box of a
+// ramp for something mostly absent (calm, dry, clean), nothing; below the coldest temperature
+// box, that box.
+export function boxFor(id: RampId, v: number | null | undefined, colourBlind = false) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return null
+  const ramp = rampFor(id, colourBlind)
+  const boxes = legendBoxes(ramp)
+  let box = null
+  for (const b of boxes) if (v >= b.v) box = b
+  if (!box && !ramp.absent) box = boxes[0]
+  return box && box.alpha > 0.02 ? box : null
 }
 
-// A colour at an alpha, as CSS.
-export function withAlpha(hex: string, a: number): string {
-  const c = rgb(hex)
-  return c ? `rgb(${c[0]} ${c[1]} ${c[2]} / ${a})` : "transparent"
+// The theme's ink that reads best on a fill; where neither keeps 4.5 to 1 (a mid tone), black or
+// white, whichever reads better.
+export function inkOn(seen: RGB): string {
+  const best = contrast(seen, rgb(NIGHT)) >= contrast(seen, rgb(INK)) ? NIGHT : INK
+  if (contrast(seen, rgb(best)) >= 4.5) return best
+  return contrast(seen, [0, 0, 0]) >= contrast(seen, [255, 255, 255]) ? "#000000" : "#ffffff"
 }
+
+// A cell's fill and text for a value on a ramp (null: the cell stays the console's).
+export function cellFill(id: RampId, v: number | null | undefined, colourBlind = false): Fill {
+  const box = boxFor(id, v, colourBlind)
+  if (!box) return null
+  const seen = over(box.color, box.alpha)
+  return { background: `rgb(${seen.map((x) => Math.round(x)).join(" ")})`, color: inkOn(seen) }
+}
+
+// The colour a value falls in, as CSS (bars and chart marks), never fainter than readable.
+export function stepColor(id: RampId, v: number | null | undefined, colourBlind = false): string | null {
+  const box = boxFor(id, v, colourBlind)
+  if (!box) return null
+  const [r, g, b] = rgb(box.color)
+  return `rgb(${r} ${g} ${b} / ${Math.max(0.45, box.alpha).toFixed(2)})`
+}
+
+// The colours of the charts' lines, which no ramp gives.
+export const LINE = { temperature: "#ff8a7a", dew: "#6fdcbf", ink: INK, muted: "#8798b0", bar: "#5aa0ff" }
