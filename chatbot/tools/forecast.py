@@ -513,8 +513,9 @@ MODEL_ENUM = sorted(MODELS)
       "are with the named places there, the value at the place asked about, how it changes over the "
       "range, the model with its grid and run, and `beyond` when the moment is past what that model "
       "covers (it then shows the model's last hour). The layer_ref marks the extremes and the place; "
-      "the data_ref has one row per model step (time, field, highest, lowest, mean, at_place) for a "
-      "chart over time; places_data_ref has the warmest and coolest (or windiest and calmest) named "
+      "the data_ref has one row per model step for a chart over time: time, and a column per field "
+      "(dust, pm10...: at the place asked, else the island's highest) with <field>_highest, "
+      "<field>_lowest and <field>_mean (data_columns says which is which); places_data_ref has the warmest and coolest (or windiest and calmest) named "
       "places, linked to the map by id, for a ranking.",
       obj({"field": {"type": "string", "description": FIELD_HELP},
            "at": {"type": "string", "description": "The moment, local time (2026-12-05T15:00). Left out: now, or "
@@ -648,6 +649,7 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
     times = view.times(lo_t, hi_t)
     rows = series_rows(read, f, units, times, place)
     extra = []
+    series_sources = sources_for(view)
     for other in a.get("chart") or []:
         of, _ = field_of(other)
         if of.id == f.id:
@@ -659,6 +661,7 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
         oread = FieldRead(ov, of, start=lo_t if of.id == "rain_total" else None)
         rows += series_rows(oread, of, Units(of, su), ov.times(lo_t, hi_t), place)
         extra.append({"field": of.id, "model": ov.ds.short, "unit": Units(of, su).unit})
+        series_sources += [s for s in sources_for(ov) if s not in series_sources]
     own = [r for r in rows if r["field"] == f.id]
     if own:
         peak = max(own, key=lambda r: r["highest"] if r["highest"] is not None else -math.inf)
@@ -677,6 +680,11 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
         res["over_range" if rng else "around_the_moment"] = over
     if extra:
         res["chart_fields"] = extra
+    where = f"at {place['name']}" if place else "the highest over Cyprus"
+    res["data_columns"] = {
+        **{k: f"{FIELD_BY_ID[k].label}, {where} ({u})" for k, u in [(f.id, units.unit), *((e["field"], e["unit"]) for e in extra)]},
+        "<field>_highest, <field>_lowest, <field>_mean": "over Cyprus; <field>_highest_at names where",
+        "time": "local time, one row per model step"}
     refs = {k: REFERENCE[k] for k in [f.id, *(e["field"] for e in extra)] if k in REFERENCE}
     if refs:
         res["reference_lines"] = refs
@@ -718,7 +726,8 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
     ctx.store.layers[ref]["meta"]["forecast"] = meta
     res["layer_ref"] = ref
     res["data_ref"] = ctx.store.add_dataset(
-        "forecast_series", rows, title=f"{f.label} over Cyprus from {view.ds.short}", sources=sources_for(view),
+        "forecast_series", wide_rows(rows, place), title=f"{f.label} over Cyprus from {view.ds.short}",
+        sources=series_sources,
         link={"key": "id"} if place else None)
     prow = places_rows(ranked, units, f)
     if prow:
@@ -744,6 +753,19 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
     res["_summary"] = (f"{f.label.lower()} {units.num(st['min'])} to {units.num(st['max'])} {units.unit}, "
                        f"{view.ds.short}")
     return res
+
+
+def wide_rows(series: list[dict], place: dict | None) -> list[dict]:
+    """One row per moment with a column per field, the way a chart wants them: <field> (at the
+    place asked, else the island's highest), <field>_highest, _lowest, _mean and _highest_at."""
+    by: dict[str, dict] = {}
+    for r in series:
+        row = by.setdefault(r["time"], {"time": r["time"], "label": r["label"], **({"id": place["id"]} if place else {})})
+        k = r["field"]
+        row[k] = r["at_place"] if place else r["highest"]
+        row[f"{k}_highest"], row[f"{k}_lowest"], row[f"{k}_mean"] = r["highest"], r["lowest"], r["mean"]
+        row[f"{k}_highest_at"] = r["highest_at"]
+    return [by[t] for t in sorted(by)]
 
 
 def series_rows(read: FieldRead, f: Field, units: Units, times: list[int], place: dict | None) -> list[dict]:
@@ -971,6 +993,12 @@ def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
     }
     if len(rows) > len(hours):
         res["hours_note"] = f"{len(hours)} of {len(rows)} steps listed; the data_ref has every one"
+    # The table's model is the weather's; its sea and air rows come from services of their own.
+    if coastal and fc.get("sea"):
+        res["sea_rows_from"] = (f"Open-Meteo's marine forecast at the sea cell {fc['sea']['km']:g} km out (Météo-France "
+                                f"MFWAM and the wave models it blends), not {SPOT_MODELS[main]['label']}")
+    if any(x.get("dust") is not None or x.get("uv") is not None for x in rows):
+        res["air_rows_from"] = "CAMS (Copernicus) through Open-Meteo's air quality forecast"
     focus_row = rows[0]
     if a.get("at"):
         t = moment_of(a["at"], "at")
