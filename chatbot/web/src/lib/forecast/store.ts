@@ -156,7 +156,7 @@ export async function loadCatalog(force = false) {
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
-      throw new Error(typeof body.detail === "string" ? body.detail : res.status === 404 ? "The server has no forecast fields yet" : `The server answered ${res.status}`)
+      throw new Error(typeof body.error === "string" ? body.error : typeof body.detail === "string" ? body.detail : res.status === 404 ? "The server has no forecast fields yet" : `The server answered ${res.status}`)
     }
     const catalog = readCatalog(await res.json())
     if (ac.signal.aborted) return
@@ -191,8 +191,11 @@ export function shown(s = get()): Shown | null {
   const variable = c ? variableFor(option, c.variables) : null
   const models = c ? c.models.filter((m) => m.group === layer.group || (variable?.models.includes(m.id) ?? false)) : []
   const groupModels = c ? c.models.filter((m) => m.group === layer.group) : []
+  // The reader's choice for the group; with none, the server's preferred model for this
+  // variable (its list is in order), so picking Dust shows CAMS global without a question.
   const chosenId = s.models[layer.group]
-  const chosen = modelById(c, chosenId) ?? groupModels.find((m) => m.times.length) ?? groupModels[0] ?? null
+  const preferred = variable ? variable.models.map((id) => modelById(c, id)).find((m) => !!m && m.times.length > 0) ?? null : null
+  const chosen = modelById(c, chosenId) ?? preferred ?? modelById(c, c?.defaultModel) ?? groupModels.find((m) => m.times.length) ?? groupModels[0] ?? null
   const has = (m: ModelRun | null) => !!m && !!variable && variable.models.includes(m.id) && m.times.length > 0
   const model = has(chosen) ? chosen : null
   let offer: ModelRun | null = null

@@ -16,6 +16,7 @@ import { nicosiaWallToDate, skyAt } from "@/lib/map/sky"
 import type { Playback } from "@/lib/map/answer-geometry"
 import { stepInstant } from "@/lib/plot-time"
 import { ago, isFutureAt, relativeMoment } from "@/lib/clock-time"
+import { stepFrom } from "@/lib/forecast/time"
 import type { Weather } from "@/lib/weather/look"
 
 export { ago, isFutureAt, relativeMoment }
@@ -95,6 +96,9 @@ type ClockState = {
   error: string | null
   expanded: boolean // the console shown, or folded into the now line
   swipe: number // where the compare swipe divides the open map, 0 to 1
+  // A forecast's own step (the Weather workspace: 1 or 3 hours): the arrow keys and play step
+  // by it, on the model's grid, and the track names the days. Null everywhere else.
+  forecastStep: number | null
 }
 
 // Folded into the now line until someone opens it (then remembered on this device). A new key:
@@ -111,7 +115,7 @@ function readExpanded() {
 export const useClock = create<ClockState>(() => ({
   now: Date.now(), at: null, range: null, playing: false, speed: 1, compare: null, span: "day",
   windowEnd: Date.now(), track: null, pins: [], strip: null, compareStrip: null, loading: false,
-  error: null, expanded: readExpanded(), swipe: 0.5,
+  error: null, expanded: readExpanded(), swipe: 0.5, forecastStep: null,
 }))
 const set = useClock.setState
 const get = useClock.getState
@@ -251,6 +255,20 @@ export function stepBy(ms: number) {
   setAt(from + ms)
 }
 
+// One step back or forward: the forecast's step on the model's grid while a forecast sets one,
+// else a quarter hour (an hour with `big`).
+export function stepClock(dir: 1 | -1, big = false) {
+  const s = get()
+  const from = s.at ?? s.now
+  if (s.forecastStep && !s.range) setAt(big ? stepFrom(from, 6 * HOUR, dir) : stepFrom(from, s.forecastStep, dir))
+  else stepBy(dir * (big ? HOUR : STEP_MS))
+}
+
+// The Weather workspace's step (null to go back to the clock's own quarter hours).
+export function setForecastStep(ms: number | null) {
+  set({ forecastStep: ms })
+}
+
 export function setSpan(span: Span) {
   const s = get()
   const t = s.at ?? s.now
@@ -277,8 +295,11 @@ export function focusClock(part: "track" | "toggle" | "play" | "compare") {
   }))
 }
 
-export function setExpanded(expanded: boolean) {
+// Shown or folded. A workspace that opens the clock for its own sake says not to remember it, so
+// the reader's own choice is what comes back when it closes.
+export function setExpanded(expanded: boolean, opts: { remember?: boolean } = {}) {
   set({ expanded })
+  if (opts.remember === false) return
   try { localStorage.setItem(EXPANDED_KEY, expanded ? "1" : "0") } catch { /* private mode */ }
 }
 
@@ -329,8 +350,8 @@ function nextMoment(s = get()): number | null {
     const next = r.times.find((x) => x > t + 1)
     return next ?? null
   }
-  const step = r?.step ?? SPANS.find((x) => x.id === s.span)!.play
-  const next = snap(t + step)
+  const step = r?.step ?? s.forecastStep ?? SPANS.find((x) => x.id === s.span)!.play
+  const next = !r && s.forecastStep ? stepFrom(t, s.forecastStep, 1) : snap(t + step)
   const end = r ? (r.live ? s.now : r.end) : latest(s)
   return next > end + 1 ? null : next
 }
@@ -343,14 +364,14 @@ function stopLoop() {
 
 export function play() {
   const s = get()
-  const step = SPANS.find((x) => x.id === s.span)!.play
+  const step = s.forecastStep ?? SPANS.find((x) => x.id === s.span)!.play
   // At the end (or live), start over from the range's start, forward into forecast, or a span back.
   const atEnd = s.at === null || nextMoment(s) === null
   if (atEnd) {
     if (s.range) setAt(s.range.start)
-    else if (s.at === null && latest(s) > s.now + step) setAt(snap(s.now) + step)
+    else if (s.at === null && latest(s) > s.now + step) setAt(s.forecastStep ? stepFrom(s.now, step, 1) : snap(s.now) + step)
     else if (s.at === null) setAt(s.now - spanMs(s.span) * 0.5)
-    else if (latest(s) > s.now + step) setAt(snap(s.now) + step)
+    else if (latest(s) > s.now + step) setAt(s.forecastStep ? stepFrom(s.now, step, 1) : snap(s.now) + step)
     else return
   }
   set({ playing: true })
@@ -401,7 +422,8 @@ export function cycleSpeed() {
   set((s) => ({ speed: SPEEDS[(SPEEDS.indexOf(s.speed) + 1) % SPEEDS.length] }))
 }
 
-const FRAME_MS = 650
+// How long a played step lasts at 1x (a forecast field glides across it).
+export const FRAME_MS = 650
 async function tick() {
   const s = get()
   if (!s.playing) return

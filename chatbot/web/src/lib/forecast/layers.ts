@@ -46,7 +46,7 @@ export const LAYERS: ForecastLayer[] = [
     id: "temperature", label: "Temperature", rowLabel: "Temperature forecast", hint: "The air, or how it feels", group: "weather",
     options: [
       { id: "air", label: "Air", title: "Temperature", vars: ["temp2m", "temperature_2m", "t2m", "temperature"], ramp: "temperature", quantity: "temperature", lapse: true, notes: ["Air at 2 m above the ground.", SMOOTH] },
-      { id: "feels", label: "Feels like", title: "Feels like", vars: ["apparent2m", "apparent_temperature", "feels_like", "apparent"], ramp: "temperature", quantity: "temperature", lapse: true, notes: ["How the air feels with the wind, the sun and the humidity.", SMOOTH] },
+      { id: "feels", label: "Feels like", title: "Feels like", vars: ["feels2m", "apparent2m", "apparent_temperature", "feels_like"], ramp: "temperature", quantity: "temperature", lapse: true, notes: ["How the air feels with the wind, the sun and the humidity.", SMOOTH] },
     ],
   },
   {
@@ -116,6 +116,10 @@ export function variableFor<T extends { id: string }>(option: LayerOption, varia
 // The models known by name, for when the catalogue doesn't say: what it is and its grid.
 export const MODEL_NAMES: Record<string, { name: string; grid: string; group: ModelGroup }> = {
   ecmwf_ifs: { name: "ECMWF IFS", grid: "9 km", group: "weather" },
+  meteofrance_arpege_europe: { name: "ARPEGE", grid: "10 km", group: "weather" },
+  dwd_icon_eu_native: { name: "ICON-EU", grid: "7 km", group: "weather" },
+  ncep_gfs013: { name: "GFS", grid: "13 km", group: "weather" },
+  meteofrance_sea_surface_temperature: { name: "Météo-France", grid: "9 km", group: "marine" },
   ecmwf_ifs04: { name: "ECMWF IFS", grid: "44 km", group: "weather" },
   ecmwf_ifs025: { name: "ECMWF IFS", grid: "25 km", group: "weather" },
   ecmwf_aifs025: { name: "ECMWF AIFS", grid: "25 km", group: "weather" },
