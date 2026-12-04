@@ -83,6 +83,17 @@ def client(cfg, api) -> Client:
 
 
 @pytest.fixture(autouse=True)
+def offline_forecast_fields(tmp_path, monkeypatch):
+    """Every test keeps its own forecast grid cache, and the fields read an offline bucket
+    (tests/fields_fake.py), never Open-Meteo's open data."""
+    import fields_fake
+    from chatbot.fields import cache, service
+
+    monkeypatch.setattr(cache, "ROOT", tmp_path / "forecast_grids")
+    monkeypatch.setattr(service, "make_bucket", lambda user_agent, base=None: fields_fake.bucket())
+
+
+@pytest.fixture(autouse=True)
 def isolated_traffic_register(tmp_path, monkeypatch):
     """Every test reads and writes its own counting-lines register, never the repo's."""
     from chatbot import traffic_lines

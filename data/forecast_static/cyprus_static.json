@@ -1,0 +1,70 @@
+{
+ "domain": {
+  "id": "cyprus",
+  "label": "Cyprus and its seas",
+  "bbox": [
+   31.5,
+   33.8,
+   35.2,
+   36.3
+  ],
+  "extent": [
+   31.475,
+   33.775,
+   35.225,
+   36.325
+  ],
+  "nx": 75,
+  "ny": 51,
+  "step_deg": 0.05,
+  "layout": "Row 0 is the north edge and column 0 the west edge. Each pixel is centred on a lattice point: bbox holds the outermost points, extent the image's edges."
+ },
+ "fine": {
+  "bbox": [
+   31.5,
+   33.8,
+   35.2,
+   36.3
+  ],
+  "nx": 741,
+  "ny": 501,
+  "step_deg": 0.005
+ },
+ "land": {
+  "file": "cyprus_land.png",
+  "encoding": "255 land, 0 sea",
+  "from": "the island's outline (geoBoundaries, data/cyprus_areas.json), and wherever the terrain is above sea level (the British bases, Turkey)"
+ },
+ "terrain": {
+  "file": "cyprus_terrain.png",
+  "encoding": "height = 8 m * byte, 0 at sea",
+  "from": "the terrain tiles of chatbot/terrain.py at zoom 8: DLS LiDAR 2019, Copernicus GLO-30 north of the buffer zone"
+ },
+ "model_ground": {
+  "ecmwf_ifs": {
+   "file": "cyprus_height_ecmwf_ifs.png",
+   "encoding": "height = 8 m * byte",
+   "grid": "the display lattice",
+   "from": "data/ecmwf_ifs/static/HSURF.om in Open-Meteo's open data"
+  },
+  "meteofrance_arpege_europe": {
+   "file": "cyprus_height_meteofrance_arpege_europe.png",
+   "encoding": "height = 8 m * byte",
+   "grid": "the display lattice",
+   "from": "data/meteofrance_arpege_europe/static/HSURF.om in Open-Meteo's open data"
+  },
+  "dwd_icon_eu_native": {
+   "file": "cyprus_height_dwd_icon_eu_native.png",
+   "encoding": "height = 8 m * byte",
+   "grid": "the display lattice",
+   "from": "data/dwd_icon_eu_native/static/HSURF.om in Open-Meteo's open data"
+  },
+  "ncep_gfs013": {
+   "file": "cyprus_height_ncep_gfs013.png",
+   "encoding": "height = 8 m * byte",
+   "grid": "the display lattice",
+   "from": "data/ncep_gfs013/static/HSURF.om in Open-Meteo's open data"
+  }
+ },
+ "max_terrain_m": 2202.256103515625
+}

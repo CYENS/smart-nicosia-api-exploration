@@ -412,14 +412,19 @@ class Fields:
             try:
                 candidates = [self.model_for(v.id, model)] if model else [
                     self.by_id[m] for m in models_for(v.id) if m in self.by_id]
-            except Unknown:
+            except Unknown as e:  # the model asked for lacks it: say so, never use another
+                unknown.append({"var": v.id, "label": v.label, "reason": str(e)})
                 continue
-            got, why = None, None
+            got, reasons = None, []
             for ds in candidates:
                 got, why = self._value_at(ds, v, lat, lon, t, domain, ground, land)
                 if got is not None:
                     break
+                reasons.append(why)
             if got is None:
+                why = reasons[0] if reasons else "no model has it"
+                if v.mask == "sea" and land:
+                    why = f"{v.label}: modelled over the sea only, and this point is on land"
                 unknown.append({"var": v.id, "label": v.label, "reason": why})
             else:
                 values.append(got)
@@ -525,8 +530,14 @@ def _words(e: BaseException) -> str:
     return s if len(s) < 300 else s[:297] + "..."
 
 
+def freshness(settings: Settings) -> list[dict]:
+    """Each dataset's freshness from what is on disk, for a caller without the agent's service."""
+    return Fields(settings, background=False).freshness()
+
+
 def fields_of(agent) -> Fields:
-    """The agent's fields service (created on first use)."""
+    """The agent's fields service (created on first use), whose freshness the weather registry
+    reports (chatbot/weather_forecast.py `grid_freshness`)."""
     f = getattr(agent, "fields", None)
     if f is None:
         f = Fields(agent.settings)

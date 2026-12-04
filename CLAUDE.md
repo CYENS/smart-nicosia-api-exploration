@@ -63,6 +63,11 @@ npm run build                     # writes chatbot/static (committed, see below)
   (`spot-<lat>-<lon>`, five decimals) for "What's it like here?". One `Environment` on the Agent;
   the page side is `lib/environment/` and `components/environment/` (its Layers sheet group and
   Outside card section are in `rows.tsx`).
+- `chatbot/fields/` is the forecast as whole fields over Cyprus and its sea: model grids read
+  from Open-Meteo's open data bucket over HTTP ranges (`omfiles`), drawn on a 0.05 degree
+  lattice, kept on disk (two runs a model) and served as PNG strips with a catalogue
+  (`/api/fields`), refreshed by the collector's `forecast_grids` job. The models are the grid
+  fields of `PROVIDERS` in `weather_forecast.py` ([docs/forecast-fields.md](docs/forecast-fields.md)).
 - `collector/interpret.py` is the one place that turns raw readings into meaning (a lamp is on
   only if it reported in the last 70 minutes, and so on). Reuse it; never reinterpret elsewhere.
 - `chatbot/web/src/lib/map/engine.ts` draws everything on the map; `lib/chat.ts` handles the

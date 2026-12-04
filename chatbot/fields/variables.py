@@ -84,8 +84,8 @@ VARIABLES: tuple[Variable, ...] = (
              downscale="lapse_rate"),
     Variable("feels2m", "Feels like", "°C", "scalar", "temperature", **TEMP,
              downscale="lapse_rate",
-             note="The Australian apparent temperature (Steadman 1994) from temperature, "
-                  "humidity, wind and sunshine, as Open-Meteo computes it"),
+             note="How warm the air feels in the shade: the Australian apparent temperature "
+                  "(Steadman 1994) from temperature, humidity and wind"),
     Variable("dew2m", "Dew point", "°C", "scalar", "temperature", **TEMP,
              downscale="lapse_rate"),
     Variable("precip", "Rain", "mm/h", "scalar", "rain", offset=0.0, scale=0.1,
