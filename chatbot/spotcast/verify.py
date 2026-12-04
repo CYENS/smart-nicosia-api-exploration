@@ -34,9 +34,9 @@ def _ms(t: datetime) -> int:
 
 
 def previous_runs(settings, fetch, cache: Cached, station, model: str, end: datetime,
-                  budget: CallBudget | None = None) -> tuple[dict, bool, float | None]:
+                  budget: CallBudget | None = None, now: datetime | None = None) -> tuple[dict, bool, float | None]:
     """({wall hour: {variable: value}}, cached, the station's height from the terrain model)."""
-    live = end >= datetime.now(timezone.utc) - timedelta(hours=2)
+    live = end >= (now or datetime.now(timezone.utc)) - timedelta(hours=2)
     first = (end - timedelta(hours=BEHIND_H)).astimezone(TZ).date()
     last = (end + timedelta(hours=AHEAD_H)).astimezone(TZ).date()
     key = f"prev_{station.code}_{model}_{'live' if live else first.isoformat()}"
