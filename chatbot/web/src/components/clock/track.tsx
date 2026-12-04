@@ -2,18 +2,20 @@
    deep, days lighter), with what the twin's memory holds (hatched where it holds nothing), the
    events it logged, the moments answers pointed to, a replay's range and the compared moment.
    Other features add marks of their own (incidents where they began) through
-   lib/registries/track-marks.ts. The slider over it moves the clock; its keys step a quarter
-   hour, an hour (Shift) or a day (Page Up and Down), [ and ] stop at the next mark, and Home or
-   L goes back to live. */
+   lib/registries/track-marks.ts, and can lay a coloured ribbon along its bottom. The slider over
+   it moves the clock; its keys step a quarter hour, an hour (Shift) or a day (Page Up and Down),
+   [ and ] stop at the next mark, and Home or L goes back to live. In the Weather workspace the
+   arrows step by the forecast's own step (1 or 3 hours, Shift 6 hours) on the model's grid, and
+   the days are named across the track. */
 import { Slider as SliderPrimitive } from "@base-ui/react/slider"
 import SunCalc from "suncalc"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import {
   STEP_MS, compareAt, earliest, fmtMoment, fmtTime, goLive, isFutureAt, latest, setAt, spanMs,
-  stepBy, togglePlay, useClock, type Track,
+  stepBy, stepClock, togglePlay, useClock, type Track,
 } from "@/lib/clock"
-import { allTrackMarks, useTrackMarks, type TrackMark } from "@/lib/registries/track-marks"
+import { allTrackMarks, ribbonAt, useTrackMarks, useTrackRibbons, type TrackMark, type TrackRibbon } from "@/lib/registries/track-marks"
 import { cn } from "@/lib/utils"
 
 const LAT = 35.1725
@@ -55,8 +57,16 @@ function midnight(t: number) {
   return t - (h * 60 + m) * 60e3 - (t % 60e3)
 }
 
-function ticks(start: number, end: number, ms: number) {
+function ticks(start: number, end: number, ms: number, days = false) {
   const out: { t: number; label: string; major: boolean }[] = []
+  // A forecast's week: each day named across its middle (the midnights are drawn as hairlines).
+  if (days && ms > DAY && ms <= 7 * DAY) {
+    for (let t = midnight(start); t <= end; t += DAY) {
+      const m = midnight(t + 2 * HOUR)
+      out.push({ t: m + 12 * HOUR, label: dayName(m), major: true })
+    }
+    return out
+  }
   if (ms <= 6 * HOUR) {
     for (let t = Math.ceil(start / HOUR) * HOUR; t <= end; t += HOUR) out.push({ t, label: fmtTime(t), major: fmtTime(t) === "00:00" })
   } else if (ms <= DAY) {
@@ -127,7 +137,16 @@ export function ClockTrack({ className }: { className?: string }) {
   const futureEnd = Math.min(end, ceiling)
 
   const sky = useMemo(() => nights(start, end), [start, end])
-  const marks = useMemo(() => ticks(start, end, ms), [start, end, ms])
+  const dayNames = s.forecastStep !== null && !range
+  const marks = useMemo(() => ticks(start, end, ms, dayNames), [start, end, ms, dayNames])
+  const midnights = useMemo(() => {
+    if (!dayNames) return []
+    const out: number[] = []
+    for (let t = midnight(start) + DAY; t <= end; t += DAY) out.push(midnight(t + 2 * HOUR))
+    return out
+  }, [dayNames, start, end])
+  const ribbons = useTrackRibbons((r) => r.ribbons)
+  const ribbonList = useMemo(() => Object.values(ribbons) as TrackRibbon[], [ribbons])
   const events = useMemo(() => eventTicks(s.track, start, end, width), [s.track, start, end, width])
   const cover = useMemo(() => coverageRuns(s.track, start, end), [s.track, start, end])
   const markSets = useTrackMarks((m) => m.sets)
@@ -147,7 +166,7 @@ export function ClockTrack({ className }: { className?: string }) {
     else if (["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(k)) {
       const dir = k === "ArrowLeft" || k === "ArrowDown" ? -1 : 1
       if (range) setAt(toTime(Math.max(0, Math.min(steps, value + dir * (e.shiftKey ? 10 : 1)))))
-      else stepBy(dir * (e.shiftKey ? HOUR : step))
+      else stepClock(dir as 1 | -1, e.shiftKey)
     }
     else if (k === "PageDown") stepBy(range ? -ms / 4 : -DAY)
     else if (k === "PageUp") stepBy(range ? ms / 4 : DAY)
@@ -167,7 +186,7 @@ export function ClockTrack({ className }: { className?: string }) {
     setHover(Math.max(start, Math.min(end, t)))
   }
 
-  const hoverInfo = hover !== null ? describe(hover, s.track, s.pins, flags, ms / width, s.now) : null
+  const hoverInfo = hover !== null ? describe(hover, s.track, s.pins, flags, ms / width, s.now, ribbons) : null
   const live = s.at === null
   const nowX = hasNow ? x(s.now) : null
 
@@ -216,6 +235,13 @@ export function ClockTrack({ className }: { className?: string }) {
               <rect x={x(s.range.start)} width={Math.max(2, x(s.range.end) - x(s.range.start))} y={1} height={BAR_H - 2} rx={4}
                 fill="var(--sodium)" fillOpacity={0.14} stroke="var(--sodium)" strokeOpacity={0.55} />
             )}
+            {/* A forecast's midnights, as hairlines between the named days. */}
+            {midnights.map((t) => <line key={`m${t}`} x1={x(t)} x2={x(t)} y1={0} y2={BAR_H} stroke="rgb(228 235 244 / 0.16)" strokeWidth={1} />)}
+            {/* Other features' ribbons along the bottom (the forecast wind at an open spot). */}
+            {ribbonList.map((r) => r.segments.filter((g) => g.to > start && g.from < end).map((g) => (
+              <rect key={`r${r.label}${g.from}`} x={x(Math.max(start, g.from))} y={BAR_H - 4}
+                width={Math.max(1, x(Math.min(end, g.to)) - x(Math.max(start, g.from)))} height={4} fill={g.color} />
+            )))}
             {/* Events: alarms (full bins, air) in signal red, faults faint. */}
             {events.map((e) => (
               <rect key={e.t} x={x(e.t) - 1} y={2} width={2} rx={1}
@@ -290,7 +316,7 @@ export function ClockTrack({ className }: { className?: string }) {
       <div className="relative h-3.5 font-readout text-[11.5px] leading-none text-muted-foreground" aria-hidden="true">
         {marks.map((m) => {
           const left = x(m.t)
-          if (left < 14 || left > width - 38) return null
+          if (left < 14 || left > width - (dayNames ? 64 : 38)) return null
           if (nowX !== null && Math.abs(left - nowX) < 28) return null
           return <span key={m.t} className={cn("absolute -translate-x-1/2", m.major && "text-foreground/80")} style={{ left }}>{m.label}</span>
         })}
@@ -307,7 +333,10 @@ export function ClockTrack({ className }: { className?: string }) {
 }
 
 // What the track holds at a moment, for its hover label.
-function describe(t: number, track: Track | null, pins: { at: number; label: string }[], flags: TrackMark[] = [], msPerPx = 60e3, now = Date.now()) {
+function describe(
+  t: number, track: Track | null, pins: { at: number; label: string }[], flags: TrackMark[] = [], msPerPx = 60e3, now = Date.now(),
+  ribbons?: Record<string, TrackRibbon>,
+) {
   const lines: string[] = []
   if (t > now + 60e3) {
     if (track?.forecastTo && t > track.forecastTo + 60e3) {
@@ -341,6 +370,8 @@ function describe(t: number, track: Track | null, pins: { at: number; label: str
   const near = flags.filter((m) => Math.abs(m.t - t) <= Math.max(10 * 60e3, 5 * msPerPx))
   for (const m of near.slice(0, 3)) lines.push(m.label)
   if (near.length > 3) lines.push(`and ${near.length - 3} more`)
+  const rib = ribbons ? ribbonAt(t, ribbons) : null
+  if (rib) lines.push(rib.segment.label ? `${rib.ribbon.label}: ${rib.segment.label}` : rib.ribbon.label)
   return { lines }
 }
 

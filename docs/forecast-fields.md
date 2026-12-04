@@ -1,0 +1,158 @@
+# Forecast fields on the server
+
+The weather forecast as whole fields over Cyprus and its sea, for the Weather workspace's maps
+([weather-forecast-maps.md](weather-forecast-maps.md)). The code is `chatbot/fields/`, the API
+`chatbot/routes/fields.py`, the refresh the collector's `forecast_grids` job. The research
+behind it is [weather-research/data-sources.md](weather-research/data-sources.md) (sections 3,
+10 and 11) and [weather-research/rendering-and-fit.md](weather-research/rendering-and-fit.md)
+(sections 2.1 and 2.6).
+
+## What it fetches
+
+Whole model grids from **Open-Meteo's open data on AWS** (`https://openmeteo.s3.amazonaws.com`,
+CC BY 4.0, no account), read in byte ranges with the `omfiles` reader. It is the same data the
+public API serves, so the map and the spot table agree, and it spends nothing from the public
+API's daily allowance.
+
+| Model (`model=`) | Grid | Steps | Variables |
+| --- | --- | --- | --- |
+| `ecmwf_ifs`, the default | ECMWF IFS 9 km, reduced Gaussian O1280 | hourly to 90 h, 3 hourly to 144 h, 6 hourly to 15 days | wind 10 m and 100 m, gusts, temperature, feels like, dew point, rain, rain since the run began, cloud total, low, middle and high, pressure, CAPE, visibility |
+| `meteofrance_arpege_europe` | ARPEGE 0.1 degree | hourly to 102 h | as ECMWF but no visibility; dew point from humidity |
+| `dwd_icon_eu_native` | ICON-EU native triangles, about 6.5 km | hourly to 78 h, 3 hourly to 120 h | no 100 m wind, no visibility (DWD removed it on 30 Nov 2026) |
+| `ncep_gfs013` | GFS 0.11 degree | hourly to 120 h, 3 hourly to 16 days | wind 10 m, temperature, feels like, dew point, rain, cloud (no gusts, pressure or CAPE in this dataset) |
+| `dwd_ewam` | DWD EWAM 0.05 by 0.1 degree | hourly to 78 h | waves, swell and wind waves: height, direction, period |
+| `meteofrance_wave` | MFWAM 1/12 degree | 3 hourly to 10 days | the same; the waves go on with it after EWAM ends |
+| `meteofrance_sea_surface_temperature` | 1/12 degree | 6 hourly to 10 days | sea temperature |
+| `cams_europe` | CAMS Europe 0.1 degree | hourly to 4 days | PM2.5, PM10 |
+| `cams_global` | CAMS global 0.4 degree | hourly to 5 days | Saharan dust, UV index |
+
+The weather models are the providers of `chatbot/weather_forecast.py` that have a grid
+(`ProviderSpec.grid_dataset` and the fields beside it), so there is one registry of models.
+The sea and air datasets are declared in `chatbot/fields/datasets.py`, with each dataset's
+recipes: which of its own variables make each of ours, and how (read as it is, a pair of
+components, or derived). A dataset without a recipe for a variable lacks it, and says so.
+
+**Derived on the server**, as Open-Meteo's API derives them for a point: wind speed and
+direction from u and v; dew point from humidity (Magnus) where a model has only humidity; feels
+like as the shade form of Steadman's apparent temperature (temperature, humidity, wind; the
+sunshine term made noon 25 degrees too warm with the models' shortwave radiation); rain as the
+mean rate over the step ending at each frame; rain since the run began from every hour, so a 3
+hourly step counts all three. A wave direction becomes a unit vector of where the waves travel,
+so directions blend smoothly. The bucket keeps sea level pressure in pascals; it is converted to
+hectopascals.
+
+**Frames are the model's real valid times.** The bucket's time series hold every hour (Open-Meteo
+fills the hours between 3 and 6 hourly steps on write), so the frames come from the run's own
+`data_spatial/<model>/latest.json` when it describes the same run as `static/meta.json`, else
+from the model's step table. Nothing invents an hour the model did not produce.
+
+## When
+
+- The collector's `forecast_grids` job (every 15 minutes) asks each dataset's `static/meta.json`
+  (about 600 bytes, through the collector's own client, so the calls show on the admin page). When
+  `last_run_initialisation_time` is newer than the run kept, it reads that run. A row a run goes
+  into the memory's `forecast_runs` table (dataset, run, when it was available and fetched, the
+  source, frames, variables, requests, bytes, seconds).
+- Previews and fresh worktrees run without the collector (`CHATBOT_COLLECT=0`). There a request
+  that finds a dataset with no run, or one overdue for a newer run (its update interval and 45
+  minutes past when the kept one was available, and nobody asked the bucket in 15 minutes),
+  queues a fetch. One background fetcher reads the queue a dataset at a time, the default model
+  first, and the catalogue says `fetching` meanwhile. Strips and points never call the bucket.
+- One fetch of a dataset at a time, across processes: a lock file in the dataset's folder,
+  taken over when its process has exited or after 20 minutes. Every bucket read runs on one event
+  loop for the process (`chatbot/fields/aio.py`): `omfiles` ties its coroutines to a loop.
+
+## Endpoints
+
+- `GET /api/fields`: the catalogue. Domains (`cyprus`: `bbox` [31.5, 33.8, 35.2, 36.3] holds the
+  outermost lattice points, 75 by 51 at 0.05 degree, row 0 at the north edge, each pixel centred
+  on a point; `extent` is the image's edges). Variables with unit, kind, group, `unscale` (value =
+  offset + scale * byte, fixed per variable), range, `time` (instant, mean_over_step,
+  since_run_start), `mask` (sea), `downscale` (lapse_rate) and the models that have it, preferred
+  first. Models with status (live, stale, fetching, unavailable, waiting), a note in plain words
+  ("ECMWF 9 km, run of 00:00 UTC 2026-12-04, 11 hours old"), the run (id, init, available,
+  fetched, age, source, steps, frames day by day, variables) and the previous run. The strip URL
+  template, the static textures and the downscale rule. `max-age=60`, or `no-store` while
+  anything is fetching.
+- `GET /api/fields/{domain}/{var}/{day}.png?model=&run=`: one variable, model run and UTC day.
+  The day's frames stacked top to bottom, 8 bits a channel: a scalar is R value, G coverage, B 0;
+  a vector is R u, G v, B coverage. Cells without data (waves over land) are filled from their
+  neighbours, and the coverage says where they were. `Cache-Control: public, max-age=31536000,
+  immutable` once `run` is in the URL, `max-age=300` without it. The decoding (model, run,
+  frames, unscale) is also in the PNG's `fields` text chunk. 503 with `Retry-After` while the
+  model's first run is being read; 404 with a plain message for a day outside the run, a model
+  without the variable, or a run not kept.
+- `GET /api/fields/point?lat=&lon=&at=&model=`: every variable at a point and moment (ISO or
+  epoch seconds, default now), from the kept runs only. Each value names its model and run, is
+  drawn between the two frames either side as the map draws it (a rain rate is its step's),
+  and temperatures are moved to the height of the ground. Variables nobody has there are listed
+  in `unknown` with the reason; a model asked for never has its gaps filled from another.
+- `GET /api/fields/static/{name}`: `cyprus_land.png`, `cyprus_terrain.png`,
+  `cyprus_height_<model>.png`, `cyprus_static.json`.
+
+## The ground
+
+`python -m chatbot.fields.static build` writes `data/forecast_static/` (35 KB, committed): the
+land at 0.005 degree (inside the island's outline from geoBoundaries, or where the terrain is
+above sea level, which brings in the British bases and the Turkish coast in the box), the
+terrain at 0.005 degree and 8 m a step (the twin's terrain tiles at zoom 8), and each weather
+model's own ground on the display lattice (its `static/HSURF.om`). `downscale.py` moves a
+temperature by 6.5 °C for every 1,000 m between the model's ground and the real ground, over land
+only; the page does the same in its shader, and both are tested against
+`tests/fixtures/forecast_downscale.json`. The salt lakes at Akrotiri and Larnaca count as water.
+
+## The cache
+
+`data/chatbot_cache/forecast_grids/<model>/` holds `state.json` (the last poll and failure),
+`height_cyprus.npy`, ICON's `coordinates.om` (4.7 MB, read once), and one folder per run (the
+last two kept): `manifest.json` (run, available at, valid times, box, grid, credit, what reading
+it cost), `cube.npz` (every variable on the lattice, float32, with coverage) and the strips,
+made when first asked for. A run is written under a temporary name and renamed when complete.
+One run of each of the nine models takes about 90 MB (ECMWF 28 MB, GFS 21 MB, ICON 18 MB with
+its coordinates), so about 180 MB with two runs each.
+
+## The budget
+
+One full refresh of all nine datasets, measured on 4 Dec 2026 from Nicosia:
+
+| Model | Range requests | Bytes | Seconds |
+| --- | --- | --- | --- |
+| ECMWF IFS 9 km (16 variables, 145 frames) | 5,276 | 6.9 MB | 41 |
+| ARPEGE | 3,497 | 4.9 MB | 28 |
+| ICON-EU native (and its coordinates once) | 6,763 (6,949) | 6.7 MB (11.2 MB) | 52 |
+| GFS 0.11 | 2,626 | 3.1 MB | 22 |
+| DWD EWAM | 2,143 | 3.0 MB | 18 |
+| MFWAM | 1,977 | 2.5 MB | 17 |
+| Météo-France sea temperature | 149 | 0.1 MB | 3 |
+| CAMS Europe | 260 | 0.4 MB | 4 |
+| CAMS global | 80 | 0.05 MB | 3 |
+| All nine | 22,771 | 27.7 MB | about 3 minutes, a model at a time |
+
+Polling adds nine meta.json reads every 15 minutes (864 a day, about 0.5 MB). With every model
+refreshed at every run (ECMWF, ARPEGE and GFS 4 a day, ICON 8, the waves 2, the rest 1 or 2),
+that is about 110,000 small range requests and 125 MB a day at most (ICON's eight runs are half
+of it), from the bucket, which doesn't charge or limit them. The public API is never used for grids, except by the fallback.
+
+## When a source is down
+
+- The last good run stays up, with its age in the note. After twice its update interval without
+  a new run, a model is `stale`, in the catalogue and in the data sources panel.
+- A model is never replaced by another without saying so. The waves are the one planned chain
+  (EWAM to 78 hours, then MFWAM), and each value and note names the model it came from.
+- A moment no kept run covers is unknown: the point says so, and no strip exists for that day.
+- **The fallback**, for the default model only, when the bucket fails and the kept run is
+  overdue: the public API's `bounding_box` over the island box (34.4 to 35.8 N, 32.0 to 34.8 E,
+  about 490 of ECMWF's cells), ten variables, seven days, `models=ecmwf_ifs`. It costs about 490
+  calls, under the API's 600 a minute, and at most 1,500 a day (`CHATBOT_FIELDS_FALLBACK_CAP`),
+  counted in `fallback_budget.json` before it asks. The API doesn't say which run it served, so
+  the run is estimated and labelled as such, and the bucket's run replaces it as soon as the
+  bucket answers. Never the 0.05 degree lattice through the public API: that would spend the
+  whole free day.
+
+## Tests
+
+Offline, on `tests/fields_fake.py`: a bucket whose `.om` files are written with `OmFileWriter`
+when first asked for, from formulas the tests check against. `tests/conftest.py` gives every
+test its own cache and that bucket, so the collector tests run the job offline too. Recorded
+`meta.json` and `latest.json` of every dataset, and a recorded `bounding_box` answer, are in
+`tests/fixtures/forecast_grids/`.

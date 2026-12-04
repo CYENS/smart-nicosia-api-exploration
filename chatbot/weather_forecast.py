@@ -52,6 +52,28 @@ class ProviderSpec:
     licence: str | None
     source_id: str
     open_meteo_model: str | None = None
+    # The map's whole grid, read from Open-Meteo's open data bucket by chatbot/fields
+    # (docs/forecast-fields.md). None for a provider the map can't draw (spot only).
+    grid_dataset: str | None = None  # the bucket's dataset id
+    grid_kind: str | None = None  # regular | gaussian | icon (its native triangles)
+    grid_label: str | None = None  # how the model picker names it: "ECMWF 9 km"
+    native_res_km: float | None = None
+    steps: tuple[tuple[int, int], ...] = ()  # the model's own steps: (until hour, every hours)
+    runs_utc: tuple[int, ...] = ()  # the hours (UTC) its runs start
+    credit: str | None = None  # the map corner's credit while its field is drawn
+
+    def grid(self) -> dict | None:
+        if not self.grid_dataset:
+            return None
+        return {
+            "dataset": self.grid_dataset,
+            "kind": self.grid_kind,
+            "label": self.grid_label,
+            "native_res_km": self.native_res_km,
+            "steps": [{"until_h": u, "every_h": e} for u, e in self.steps],
+            "runs_utc": list(self.runs_utc),
+            "credit": self.credit,
+        }
 
     def public(self, env: Mapping[str, str] | None = None) -> dict:
         environ = os.environ if env is None else env
@@ -73,6 +95,7 @@ class ProviderSpec:
             "url": self.url,
             "licence": self.licence,
             "source_id": self.source_id,
+            "grid": self.grid(),
         }
 
 
@@ -111,6 +134,15 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         licence="CC BY 4.0",
         source_id="open_meteo",
         open_meteo_model="icon_eu",
+        # The native triangles: DWD retired the regular grid, and Open-Meteo's regular
+        # dwd_icon_eu froze at the run of 30 Nov 2026 12:00 UTC.
+        grid_dataset="dwd_icon_eu_native",
+        grid_kind="icon",
+        grid_label="ICON-EU 7 km",
+        native_res_km=6.5,
+        steps=((78, 1), (120, 3)),
+        runs_utc=(0, 3, 6, 9, 12, 15, 18, 21),
+        credit="DWD ICON-EU via Open-Meteo, CC BY 4.0",
     ),
     ProviderSpec(
         id="open_meteo_ecmwf",
@@ -128,7 +160,15 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         url="https://open-meteo.com/en/docs/ecmwf-api",
         licence="CC BY 4.0",
         source_id="open_meteo",
-        open_meteo_model="ecmwf_ifs025",
+        # The 9 km HRES; ecmwf_ifs025 is the 0.25 degree (about 25 km) one.
+        open_meteo_model="ecmwf_ifs",
+        grid_dataset="ecmwf_ifs",
+        grid_kind="gaussian",
+        grid_label="ECMWF 9 km",
+        native_res_km=9.0,
+        steps=((90, 1), (144, 3), (360, 6)),
+        runs_utc=(0, 6, 12, 18),
+        credit="ECMWF IFS via Open-Meteo, CC BY 4.0",
     ),
     ProviderSpec(
         id="open_meteo_arpege",
@@ -147,6 +187,13 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         licence="CC BY 4.0",
         source_id="open_meteo",
         open_meteo_model="arpege_europe",
+        grid_dataset="meteofrance_arpege_europe",
+        grid_kind="regular",
+        grid_label="ARPEGE 10 km",
+        native_res_km=11.0,
+        steps=((102, 1),),
+        runs_utc=(0, 6, 12, 18),
+        credit="Météo-France ARPEGE via Open-Meteo, Licence Ouverte",
     ),
     ProviderSpec(
         id="open_meteo_gfs",
@@ -165,6 +212,13 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         licence="CC BY 4.0",
         source_id="open_meteo",
         open_meteo_model="gfs_seamless",
+        grid_dataset="ncep_gfs013",
+        grid_kind="regular",
+        grid_label="GFS 13 km",
+        native_res_km=13.0,
+        steps=((120, 1), (384, 3)),
+        runs_utc=(0, 6, 12, 18),
+        credit="NOAA GFS via Open-Meteo, public domain",
     ),
     ProviderSpec(
         id="met_norway",
@@ -1246,8 +1300,20 @@ class WeatherForecastService:
             "air_current": (payload or {}).get("air_current") or {},
         }
 
+    def grid_freshness(self) -> list[dict]:
+        """Each map grid's newest run, when it landed and how fresh it is (chatbot/fields), read
+        from what is on disk: never a request."""
+        fn = getattr(self, "grids", None)  # set by chatbot.fields.fields_of
+        if fn is None:
+            from chatbot.fields.service import freshness
+
+            return freshness(self.s)
+        return fn()
+
     def status_of(self, source_id: str) -> dict | None:
         """Passive freshness status for /api/sources without issuing network requests."""
+        if source_id == "open_meteo_bucket":
+            return grid_status(self.grid_freshness())
         cfg = self.config()
         active_spec = PROVIDERS_BY_ID[cfg.provider]
         with self._lock:
@@ -1322,9 +1388,35 @@ class WeatherForecastService:
                 "to": buckets[-1]["time"] if buckets else None,
                 "error": err,
             }
+        try:
+            grids = self.grid_freshness()
+        except Exception as e:  # noqa: BLE001 - the point forecast's report stands without it
+            log.info("no grid freshness: %s", e)
+            grids = []
         return {
             "config": cfg.public(),
             "defaults": self.defaults.public(),
             "providers": [{**p.public(environ), "active": p.id == cfg.provider} for p in PROVIDERS],
             "status": status,
+            "grids": grids,
+            "grids_status": grid_status(grids),
         }
+
+
+def grid_status(grids: list[dict]) -> dict:
+    """The map grids' freshness as one data sources status: live while every model kept is
+    fresh, stale when one has had no new run for twice its update interval."""
+    kept = [g for g in grids if g.get("run")]
+    if not kept:
+        busy = any(g.get("status") == "fetching" for g in grids)
+        return {"state": "waiting", "as_of": None,
+                "note": "reading the first runs" if busy else "read when the map or the collector asks"}
+    stale = [g for g in kept if g.get("status") == "stale"]
+    newest = max(kept, key=lambda g: g.get("fetched") or "")
+    as_of = None
+    if newest.get("fetched"):
+        as_of = _parse_iso_utc(newest["fetched"]).astimezone(TZ).isoformat(timespec="seconds")
+    note = f"{len(kept)} of {len(grids)} models kept"
+    if stale:
+        note += "; no new run lately for " + ", ".join(g["label"] for g in stale)
+    return {"state": "stale" if stale else "live", "as_of": as_of, "note": note}

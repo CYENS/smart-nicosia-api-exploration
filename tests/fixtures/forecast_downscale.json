@@ -1,0 +1,14 @@
+{
+  "about": "Temperatures moved from a model's ground to the real ground: value + lapse_rate * (model_ground_m - ground_m), over land only. Shared by tests/test_fields.py and the page's own tests (chatbot/fields/downscale.py).",
+  "lapse_rate_c_per_m": 0.0065,
+  "tolerance_c": 0.0001,
+  "cases": [
+    {"name": "Olympos below ECMWF's ground", "temp_c": 8.83, "model_ground_m": 998, "ground_m": 1880, "land": true, "expected_c": 3.097},
+    {"name": "Nicosia, a little lower than the model", "temp_c": 15.69, "model_ground_m": 184, "ground_m": 147, "land": true, "expected_c": 15.9305},
+    {"name": "A valley under a smooth model ridge", "temp_c": 2.0, "model_ground_m": 1200, "ground_m": 600, "land": true, "expected_c": 5.9},
+    {"name": "Same height, no change", "temp_c": -1.5, "model_ground_m": 420, "ground_m": 420, "land": true, "expected_c": -1.5},
+    {"name": "At sea, never adjusted", "temp_c": 19.2, "model_ground_m": 35, "ground_m": 0, "land": false, "expected_c": 19.2},
+    {"name": "Ground unknown, as it is", "temp_c": 11.0, "model_ground_m": 300, "ground_m": null, "land": true, "expected_c": 11.0},
+    {"name": "Model ground unknown, as it is", "temp_c": 11.0, "model_ground_m": null, "ground_m": 300, "land": true, "expected_c": 11.0}
+  ]
+}

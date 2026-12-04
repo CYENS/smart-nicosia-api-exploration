@@ -241,6 +241,21 @@ CREATE TABLE IF NOT EXISTS weather_hours (
     air_source VARCHAR,              -- cams, once the air quality API was asked for this hour
     air_fetched_at TIMESTAMPTZ
 );
+-- The forecast model runs the forecast_grids job read for the map (chatbot/fields), one row a
+-- dataset and run, with what reading it cost. The grids themselves are kept on disk.
+CREATE TABLE IF NOT EXISTS forecast_runs (
+    dataset VARCHAR,
+    run TIMESTAMPTZ,
+    available_at TIMESTAMPTZ,
+    fetched_at TIMESTAMPTZ,
+    source VARCHAR,                  -- bucket | api (the public API fallback, run estimated)
+    frames INTEGER,
+    variables INTEGER,
+    requests INTEGER,
+    bytes BIGINT,
+    seconds DOUBLE,
+    PRIMARY KEY (dataset, run)
+);
 """
 
 LOCK_HINTS = ("lock", "being used by another process", "conflicting lock")
