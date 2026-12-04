@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from chatbot import prompt as prompt_mod
 from chatbot.agent import format_context, spoken
 from chatbot.routes import voice as voice_routes
-from chatbot.settings import Settings, voice_provider
+from chatbot.settings import Settings, memory_path, voice_provider
 from chatbot.voice import Voice, VoiceError
 from chatbot.voice.elevenlabs import ElevenLabs
 from chatbot.voice.fake import FakeProvider
@@ -312,7 +312,7 @@ def test_prompt_section_is_stable_and_keeps_the_tags():
 
 # -- what it costs: the daily cap, the ledger, the admin's settings ------------------------------
 
-from chatbot.voice.config import ConfigError, ConfigStore, changed  # noqa: E402
+from chatbot.voice.config import ConfigError, ConfigStore, changed, settings_path  # noqa: E402
 from chatbot.voice.usage import DailyCap, Ledger  # noqa: E402
 
 
@@ -368,6 +368,14 @@ def test_admin_settings_are_checked_and_kept(tmp_path):
     assert again.config.chars_per_day == 50  # kept across a restart
     assert ConfigStore(again.store.defaults, tmp_path / "missing.json").load() == again.store.defaults
     assert changed(again.config, {"enabled": False}).enabled is False
+
+
+def test_admin_settings_live_beside_the_memory(monkeypatch, tmp_path):
+    # Docker keeps only the memory's volume across a deploy, so the admin's changes sit beside it.
+    monkeypatch.setenv("COLLECTOR_DB", str(tmp_path / "memory" / "smart_nicosia.duckdb"))
+    assert settings_path() == tmp_path / "memory" / "voice_settings.json"
+    monkeypatch.delenv("COLLECTOR_DB")
+    assert settings_path().parent == memory_path().parent  # data/ in a checkout, as before
 
 
 def test_routes_count_speech_and_stop_at_the_daily_cap(tmp_path):

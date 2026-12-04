@@ -1,7 +1,9 @@
 """The voice settings an admin can change on /admin, without a restart: whether talking is on, how
 the twin listens, the default voice, the speaking and listening models, and what it may spend (per day for the whole
 server, per hour for each person). The environment gives the defaults; the admin's changes are
-kept in data/voice_settings.json (not in git) and win over them."""
+kept in voice_settings.json beside the twin's memory (not in git) and win over them. Beside the
+memory, because that is what a deploy keeps: in Docker it is the data/memory volume, so a new
+image no longer forgets them; run from a checkout it is data/, as before."""
 
 from __future__ import annotations
 
@@ -11,10 +13,16 @@ import re
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
-from chatbot.settings import ROOT
+from chatbot.settings import memory_path
 
 log = logging.getLogger(__name__)
-PATH = ROOT / "data" / "voice_settings.json"
+FILE_NAME = "voice_settings.json"
+
+
+def settings_path() -> Path:
+    """Where the admin's changes are kept: beside the twin's memory, as the collector's controls are."""
+    return memory_path().with_name(FILE_NAME)
+
 
 # The models the adapter can drive over plain HTTP, in the words the admin page shows. Eleven v4
 # Turbo needs the streaming WebSocket transport, so it is not offered yet.
@@ -100,7 +108,7 @@ def changed(config: VoiceConfig, patch: object) -> VoiceConfig:
 class ConfigStore:
     """The admin's changes on disk: only what differs from the defaults is kept."""
 
-    def __init__(self, defaults: VoiceConfig, path: Path = PATH):
+    def __init__(self, defaults: VoiceConfig, path: Path):
         self.defaults = defaults
         self.path = path
 
