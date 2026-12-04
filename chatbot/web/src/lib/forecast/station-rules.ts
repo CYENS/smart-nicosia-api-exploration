@@ -25,6 +25,7 @@ export type StationMark = {
   from: number | null // degrees, where the wind comes from
   toward: number | null // degrees, where the arrow points
   age: number | null // minutes
+  asOf: string | null // the reading's time in Nicosia, "15:20"
 }
 
 export function markOf(s: Station): StationMark {
@@ -36,6 +37,7 @@ export function markOf(s: Station): StationMark {
     id: s.id, name: s.name, lon: s.lon, lat: s.lat, temp: num("temperature_c"), wind,
     from, toward: from === null || wind === null || wind < 0.3 ? null : (from + 180) % 360,
     age: s.age_min ?? r.temperature_c?.age_min ?? r.wind_ms?.age_min ?? null,
+    asOf: (r.temperature_c?.as_of ?? r.wind_ms?.as_of)?.slice(11, 16) ?? null,
   }
 }
 
@@ -77,7 +79,8 @@ export function markLabel(m: StationMark, unit: SpeedUnit, when: When) {
     const w = convert(m.wind, unit)
     parts.push(`wind ${unit === "bft" ? `force ${w}` : `${fmt(w, w < 10 ? 1 : 0)} ${UNIT_LABEL[unit]}`}${m.from !== null && m.wind >= 0.3 ? ` from the ${compassPoint(m.from)}` : ""}`)
   }
-  const said = parts.length ? `measured ${parts.join(", ")}${ago(m.age)}` : when === "past" ? "nothing measured then" : "no reading yet"
+  const said = !parts.length ? (when === "past" ? "nothing measured then" : "no reading yet")
+    : when === "past" && m.asOf ? `measured ${parts.join(", ")} at ${m.asOf}` : `measured ${parts.join(", ")}${ago(m.age)}`
   return `${m.name}, weather station: ${said}. Open the station`
 }
 
