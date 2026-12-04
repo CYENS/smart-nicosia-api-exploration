@@ -46,7 +46,7 @@ export function waveLegend(o: { option: string; reduced: boolean }) {
 export function streamlineSwitch(reduced: boolean) {
   return reduced
     ? { label: "Wind arrows", hint: "Still arrows, longer where it blows harder" }
-    : { label: "Streamlines", hint: "White lines moving with the wind" }
+    : { label: "Streamlines", hint: "Thin lines moving with the wind" }
 }
 
 export function waveSwitch(reduced: boolean) {
