@@ -262,9 +262,13 @@ Four overlays from `lib/forecast/lines-and-numbers.ts`, their rules pure and tes
   the spot forecast uses) as a button on the map with the measured wind as an arrow pointing where
   the air goes, the temperature, and over the wind layer the wind's speed in the reader's unit. A
   click or Enter opens the station in the inspector; Tab reaches one mark, the arrow keys move to
-  the nearest mark that way, Home and End to the westernmost and easternmost, Esc back to the map.
-  Live, and at past moments the twin's memory holds; in the future they dim to where they stand
-  and the switch's hint says why. Crowded marks give way to those with a reading.
+  the nearest mark that way (only marks in the map the panels leave visible), Home and End to the
+  westernmost and easternmost, Esc back to the map. Live, and at past moments the twin's memory
+  holds. Where nothing is measured (the future, or a station with nothing then) each station is a
+  small quiet dot, 6 px of ink at 45 % with a hairline night ring, so the field and the values on
+  the map read through and around it; its button is still 24 px across, and the focused one grows
+  back to the disc so the sodium ring has something to sit on (`markLook` in station-rules.ts).
+  The switch's hint says why. Crowded marks give way to those with a reading.
 
 ## Known limits
 

@@ -17,8 +17,8 @@ import { useClock } from "@/lib/clock"
 import { getJson } from "@/lib/environment/store"
 import { registerForecastOverlay, setOverlayHint, type OverlayContext } from "@/lib/forecast/overlays"
 import {
-  declutter, markLabel, markOf, markText, nextMark, readingOrder, whenOf, type Direction, type Station, type StationMark,
-  type When,
+  QUIET_DOT, QUIET_DOT_PX, crowdGap, declutter, markLabel, markLook, markOf, markText, nextMark, readingOrder, whenOf,
+  type Direction, type Look, type Station, type StationMark, type When,
 } from "@/lib/forecast/station-rules"
 import { UNIT_LABEL } from "@/lib/forecast/units"
 import { inspectId, useInspector } from "@/lib/inspector"
@@ -28,12 +28,16 @@ type Body = { future?: boolean; stations: (Station & { kind: string })[] }
 
 const ID = "stations"
 const REFRESH_MS = 5 * 60e3
-const MIN_PX = 36
 const KEYS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }
 
 const ARROW = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 12.5 13 8 10.4 3.5 13Z" fill="currentColor"/></svg>`
 
-type Item = { mark: StationMark; el: HTMLButtonElement; marker: maplibregl.Marker; visible: boolean }
+type Item = { mark: StationMark; el: HTMLButtonElement; marker: maplibregl.Marker; visible: boolean; look: Look }
+
+// The button's own classes for each look: the disc and its figures, or a hit area round a dot.
+// Either way it is at least 24 px across (min-h-6 min-w-6, station-rules.ts HIT_PX).
+const FULL = ["p-0.5", "pr-1.5"]
+const QUIET = ["justify-center", "p-0"]
 
 // Whether the marks are on the map, for its credits (the Department's licence asks to be named).
 const useShowing = create<{ on: boolean }>(() => ({ on: false }))
@@ -80,10 +84,21 @@ function attachStations(ctx: OverlayContext): () => void {
     }
   }
 
-  function figures(el: HTMLButtonElement, m: StationMark) {
+  // The look of a mark: a quiet dot where nothing is measured, the disc when it has the keyboard.
+  function looks(it: Item) {
+    const quiet = it.look === "quiet" && document.activeElement !== it.el
+    it.el.classList.remove(...(quiet ? FULL : QUIET))
+    it.el.classList.add(...(quiet ? QUIET : FULL))
+    it.el.querySelector<HTMLElement>("[data-disc]")!.style.display = quiet ? "none" : ""
+    it.el.querySelector<HTMLElement>("[data-dot]")!.style.display = quiet ? "" : "none"
+  }
+
+  function figures(it: Item) {
+    const { el, mark: m } = it
     const sh = ctx.shown()
     const t = markText(m, sh.speedUnit, sh.layer === "wind")
     const future = when === "future"
+    it.look = markLook(m, when)
     const arrow = el.querySelector<HTMLElement>("[data-arrow]")!
     arrow.style.display = !future && m.toward !== null ? "" : "none"
     arrow.style.transform = `rotate(${(m.toward ?? 0) - map.getBearing()}deg)`
@@ -98,8 +113,10 @@ function attachStations(ctx: OverlayContext): () => void {
     temp.textContent = future ? "" : t.temp ?? ""
     temp.style.display = temp.textContent ? "" : "none"
     figs.style.display = !future && (t.wind || t.temp) ? "" : "none"
+    if (it.look === "quiet") figs.style.display = "none"
     el.dataset.when = when
-    el.style.opacity = future ? "0.45" : "" // where they stand, dimmed: nothing is measured yet
+    el.dataset.look = it.look
+    looks(it)
     el.setAttribute("aria-label", markLabel(m, sh.speedUnit, when))
     el.title = markLabel(m, sh.speedUnit, when).replace(/\. Open the station$/, "")
   }
@@ -108,21 +125,22 @@ function attachStations(ctx: OverlayContext): () => void {
     const el = document.createElement("button")
     el.type = "button"
     el.className = [
-      "wx-station group flex items-center gap-1 rounded-full p-0.5 pr-1.5 outline-none select-none",
+      "wx-station group flex min-h-6 min-w-6 items-center gap-1 rounded-full p-0.5 pr-1.5 outline-none select-none",
       "cursor-pointer",
       "focus-visible:ring-2 focus-visible:ring-sodium focus-visible:ring-offset-1 focus-visible:ring-offset-night",
     ].join(" ")
-    el.innerHTML = `<span class="flex size-5 items-center justify-center rounded-full border border-[#8fb8e8] bg-night/85 text-[#cfe2f8] shadow-sm group-hover:border-sodium group-hover:text-sodium"><span data-arrow class="flex">${ARROW}</span></span><span data-figs class="flex items-baseline gap-1.5 rounded bg-night/85 px-1 font-readout text-[12px] leading-[16px] font-semibold tabular-nums text-foreground shadow-sm"><span data-wind class="text-[#cfe2f8]"><span></span><span class="text-[10px] font-medium text-muted-foreground"></span></span><span data-temp></span></span>`
+    el.innerHTML = `<span data-dot class="block rounded-full" style="width:${QUIET_DOT_PX}px;height:${QUIET_DOT_PX}px;background:${QUIET_DOT.fill};box-shadow:0 0 0 1px ${QUIET_DOT.ring}"></span><span data-disc class="flex size-5 items-center justify-center rounded-full border border-[#8fb8e8] bg-night/85 text-[#cfe2f8] shadow-sm group-hover:border-sodium group-hover:text-sodium"><span data-arrow class="flex">${ARROW}</span></span><span data-figs class="flex items-baseline gap-1.5 rounded bg-night/85 px-1 font-readout text-[12px] leading-[16px] font-semibold tabular-nums text-foreground shadow-sm"><span data-wind class="text-[#cfe2f8]"><span></span><span class="text-[10px] font-medium text-muted-foreground"></span></span><span data-temp></span></span>`
     el.tabIndex = -1
     // The map must not take the press as a click on the map (the probe) or a drag.
     for (const type of ["mousedown", "pointerdown", "touchstart", "dblclick", "click", "wheel"] as const) {
       el.addEventListener(type, (e) => { if (type !== "wheel") e.stopPropagation() }, { passive: type === "touchstart" || type === "wheel" })
     }
     el.addEventListener("click", () => { activeId = m.id; roving(); inspectId(m.id) })
-    el.addEventListener("focus", () => { activeId = m.id; roving() })
+    el.addEventListener("focus", () => { activeId = m.id; roving(); const it = items.get(m.id); if (it) looks(it) })
+    el.addEventListener("blur", () => { const it = items.get(m.id); if (it) looks(it) })
     el.addEventListener("keydown", (e) => keydown(e, m.id))
     const marker = new maplibregl.Marker({ element: el, anchor: "left", offset: [-12, 0] }).setLngLat([m.lon, m.lat]).addTo(map)
-    return { mark: m, el, marker, visible: true }
+    return { mark: m, el, marker, visible: true, look: "full" }
   }
 
   function render(marks: StationMark[]) {
@@ -133,7 +151,7 @@ function attachStations(ctx: OverlayContext): () => void {
       if (!it) { it = make(m); items.set(m.id, it) }
       it.mark = m
       it.marker.setLngLat([m.lon, m.lat])
-      figures(it.el, m)
+      figures(it)
     }
     for (const [id, it] of items) if (!seen.has(id)) { it.marker.remove(); items.delete(id) }
     place()
@@ -149,7 +167,7 @@ function attachStations(ctx: OverlayContext): () => void {
       const p = map.project([it.mark.lon, it.mark.lat])
       return { id: it.mark.id, x: p.x, y: p.y, priority: (it.mark.temp !== null || it.mark.wind !== null ? 2 : 0) + (it.mark.id === activeId ? 4 : 0) }
     })
-    const keep = declutter(placed, MIN_PX)
+    const keep = declutter(placed, crowdGap([...items.values()].map((it) => it.look)))
     for (const it of items.values()) {
       it.visible = keep.has(it.mark.id)
       it.el.style.display = it.visible ? "" : "none"
@@ -159,14 +177,23 @@ function attachStations(ctx: OverlayContext): () => void {
     roving()
   }
 
+  // The marks the keyboard reaches: those showing, inside the map the panels leave visible.
   function shownItems() {
-    return [...items.values()].filter((it) => it.visible)
+    const c = map.getCanvas()
+    const pad = map.getPadding()
+    const w = c.clientWidth, h = c.clientHeight
+    return [...items.values()].filter((it) => {
+      if (!it.visible) return false
+      const p = map.project([it.mark.lon, it.mark.lat])
+      return p.x >= (pad.left ?? 0) && p.x <= w - (pad.right ?? 0) && p.y >= (pad.top ?? 0) && p.y <= h - (pad.bottom ?? 0)
+    })
   }
 
   function roving() {
     const vis = shownItems()
     if (!vis.some((it) => it.mark.id === activeId)) activeId = readingOrder(vis.map((it) => it.mark))[0]?.id ?? null
     for (const it of items.values()) it.el.tabIndex = it.visible && it.mark.id === activeId ? 0 : -1
+    if (!vis.length) { const first = [...items.values()].find((it) => it.visible); if (first) first.el.tabIndex = 0 }
   }
 
   function keydown(e: KeyboardEvent, from: string) {
@@ -194,7 +221,7 @@ function attachStations(ctx: OverlayContext): () => void {
 
   useShowing.setState({ on: true })
   const onMove = () => place()
-  const onRotate = () => { for (const it of items.values()) figures(it.el, it.mark) }
+  const onRotate = () => { for (const it of items.values()) figures(it) }
   map.on("moveend", onMove)
   map.on("rotate", onRotate)
   void load(true)
@@ -204,7 +231,7 @@ function attachStations(ctx: OverlayContext): () => void {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => void load(), 250)
     } else if (what === "units" || what === "field") {
-      for (const it of items.values()) figures(it.el, it.mark)
+      for (const it of items.values()) figures(it)
     }
   })
 
