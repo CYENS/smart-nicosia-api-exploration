@@ -187,7 +187,7 @@ def test_a_frame_is_worked_out_once_however_many_ask(fields, monkeypatch):
     for t in threads:
         t.join()
     assert len(calls) == 1 and len(set(out)) == 1
-    assert (fields.base / "ecmwf_ifs" / "2026101900" / "lines" / "cyprus" / "mslp" / f"{s}.json").is_file()
+    assert (fields.base / "ecmwf_ifs" / "2026101900" / f"lines-v{contours.VERSION}" / "cyprus" / "mslp" / f"{s}.json").is_file()
     lines.frame("cyprus", "mslp", s)
     assert len(calls) == 1
 
