@@ -13,6 +13,7 @@ import type { ChatSubject } from "@/lib/entities"
 import { closeInspector, inspectId, inspectingRef, useInspector } from "@/lib/inspector"
 import { useLayout } from "@/lib/layout"
 import { applyMapUi, mapContext, removeLayer, resetForNewChat, useMapUi } from "@/lib/map/engine"
+import { chatContextParts } from "@/lib/registries/chat-context"
 import { enabledSystemLayers } from "@/lib/registries/layers"
 import { activeTopic } from "@/lib/registries/topics"
 import { turnCard } from "@/lib/registries/turn-cards"
@@ -69,6 +70,9 @@ export const TOOL_LABELS: Record<string, string> = {
   search_accommodation: "Searching accommodation",
   get_accommodation_details: "Checking room rates and details",
   get_accommodation_price_trends: "Checking seasonal accommodation prices",
+  // The weather forecast over Cyprus (chatbot/tools/forecast.py).
+  forecast_map: "Reading the forecast map", forecast_at: "Reading the spot forecast",
+  forecast_vs_measured: "Checking the forecast against the station",
 }
 
 export function toolLabel(name: string) {
@@ -323,6 +327,7 @@ export function buildChatContext(opts: { subjects?: readonly ChatSubject[]; spok
     subjects,
     viewing: viewContext(),
     spoken: spoken ? { language: spoken.language, listened_s: spoken.listened_s ?? 0 } : undefined,
+    ...chatContextParts(), // what features add (lib/registries/chat-context.ts): the forecast on show
   }
 }
 
