@@ -26,6 +26,8 @@ import { registerTopicSection } from "@/lib/registries/topics"
 import { registerWorkspace, useWorkspace } from "@/lib/registries/workspaces"
 import { registerActiveSources } from "@/lib/sources"
 
+import "@/lib/forecast/chat" // the chat's forecast answers: the renderer for meta.forecast, the context, the spot's ribbon
+
 registerWorkspace({
   id: WEATHER_WORKSPACE, label: "Weather", description: "Weather: the forecast over Cyprus, hour by hour",
   icon: CloudSunIcon, order: 25, key: "7", Side: WeatherPanel, Panels: WeatherPanels,
