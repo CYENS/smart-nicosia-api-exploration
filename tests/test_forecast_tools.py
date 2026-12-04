@@ -358,7 +358,7 @@ def test_the_prompt_section_comes_before_the_voice_and_names_the_seven_questions
     for q in ("Lady's Mile", "Is the forecast right today", "dust arrive", "snow on Troodos", "waves at Paphos",
               "coolest at 3 pm", "Storms coming"):
         assert q in section, q
-    for word in ("run", "not a measurement", "differ", "beyond", "instead", "Every number"):
+    for word in ("run", "not a measurement", "differ", "beyond", "instead", "Every number", "outside Cyprus", "don't search the web"):
         assert word in section, word
     assert not re.search("[–—]", section) and "--" not in section
 

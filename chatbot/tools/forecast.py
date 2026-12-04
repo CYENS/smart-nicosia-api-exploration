@@ -1291,7 +1291,7 @@ def h_forecast_vs_measured(ctx: ToolContext, a: dict) -> dict:
         worst = max(pairs, key=lambda p: abs(p[1] - p[2]))
         res["numbers"] = {"hours_compared": len(pairs), "mean_error": round(bias, 1),
                           "typical_miss": round(statistics.fmean(abs(e) for e in errs), 1),
-                          "worst": {"when": label(worst[0] // 1000), "forecast": worst[1], "measured": worst[2]},
+                          "worst": {"when": label(worst[0] // 1000), "forecast": round(worst[1], 1), "measured": round(worst[2], 1)},
                           "direction": "high" if bias > 0.05 else "low" if bias < -0.05 else "on the mark"}
         size = f"{abs(bias):.1f}" if abs(bias) < 2 else f"{abs(bias):.0f}"
         span = "today" if days == 1 else f"over the last {days} days"
