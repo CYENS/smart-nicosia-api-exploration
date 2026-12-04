@@ -55,20 +55,25 @@ def radar(request: Request) -> dict:
 
 
 @router.get("/api/environment/stations")
-def stations(request: Request, at: str | None = AT) -> dict:
+def stations(request: Request, at: str | None = AT, island: bool = False) -> dict:
     """The measuring stations (the Met Department's weather stations and the national air
     network's reference stations) with their readings at a moment, from what the twin has read
     and recorded (never asking the services), the rain of the last hour at each Met station, and
-    where it comes from."""
+    where it comes from. With `island`, all of the Department's weather stations instead (the
+    forecast's Stations overlay), from the same reader the spot forecast uses."""
     agent = agent_of(request)
     when = moment(request, at)
     m = agent.environment.measured
+    only = m.island_stations() if island else None
     if is_future(when, agent.city.now()):
+        # Nothing is measured yet; the island's stations say only where they stand.
+        where = [{"id": s.id, "kind": s.kind, "code": s.code, "name": s.name, "detail": s.detail,
+                  "lat": s.lat, "lon": s.lon, "known": False, "readings": {}} for s in only or []]
         return {"at": when.astimezone(TZ).strftime("%Y-%m-%dT%H:%M"), "future": True,
-                "stations": [], "feeds": {"met": _feed(m.met_status), "eea": _feed(m.eea_status)},
+                "stations": where, "feeds": {"met": _feed(m.met_status), "eea": _feed(m.eea_status)},
                 "sources": [SOURCES["met_stations"], SOURCES["eea_air"]]}
-    rows = m.readings_at(when)
-    rain = m.rain_last_hour(when)
+    rows = m.readings_at(when, only=only)
+    rain = m.rain_last_hour(when, [s.id for s in only] if only is not None else None)
     for r in rows:
         if r["id"] in rain:
             r["rain_last_hour_mm"] = rain[r["id"]]

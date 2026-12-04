@@ -26,6 +26,7 @@ import numpy as np
 from chatbot.fields import aio, cache, grids, pack
 from chatbot.fields.bucket import BASE as BUCKET_BASE
 from chatbot.fields.bucket import BucketError, HttpBucket
+from chatbot.fields.contours import public as lines_public
 from chatbot.fields.datasets import BY_ID as DATASETS_BY_ID
 from chatbot.fields.datasets import DATASETS, DEFAULT_MODEL, Dataset, models_for
 from chatbot.fields.domains import CYPRUS, DOMAINS, Domain
@@ -387,6 +388,7 @@ class Fields:
             "models": models,
             "default_model": DEFAULT_MODEL,
             "strip": STRIP_URL,
+            "lines": lines_public(),
             "static": self.static.public(),
             "downscale": {"lapse_rate_c_per_m": LAPSE_RATE_C_PER_M, "over": "land",
                           "variables": [v.id for v in VARIABLES if v.downscale],
