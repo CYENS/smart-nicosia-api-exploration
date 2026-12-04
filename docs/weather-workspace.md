@@ -144,21 +144,22 @@ once it registers. The rules are pure functions in `lib/forecast/overlay-state.t
 with `setOverlayLegend(id, "Lines follow the wind at 10 m")` from `lib/forecast/overlays.ts`, and
 clears it with `setOverlayLegend(id, null)` in its cleanup (unregistering clears it too). The
 legend (`components/forecast/parts.tsx`) shows the lines in the panel's order of the overlays,
-through `useOverlayLegendLines()`; on a phone they join the strip's one line.
+through `useOverlayLegendLines()`; on a phone they join the strip's one line. The motion overlays
+and the isobars both use it ("Isobars every 2 hPa").
 
-The motion overlays (`streamlines`, `wave_ticks`, `barbs`) are described in
-[weather-motion.md](weather-motion.md).
 Two more things in `lib/forecast/overlays.ts`, added in wave 2 for the lines and numbers:
 
 | Export | What it does |
 | --- | --- |
-| `setOverlayLegend(id, line)` | One quiet line under the legend's caption while the overlay draws ("Isobars every 2 hPa"); `null` clears it, in the cleanup. Shared with the motion overlays (the same code in both pull requests). |
 | `setOverlayHint(id, hint)` | Replace the overlay's switch hint while it runs (the stations in the future say why they are dimmed); `null` clears it, in the cleanup. |
 | `refreshForecastOverlays()` | Ask the workspace to read the overlays' `layers` and `defaultOn` tests again, for a test that reads something that changes. The freezing line is on by default only while the run on show goes below 0 °C somewhere; it calls this when the run's index says so. Nothing attached is detached by the call alone. |
 
 An overlay may be attached while a base map is still loading (the base map follows the clock's
 day and night): add sources and layers inside `onStyleReady` from `lib/map/engine.ts`, and again
 on `"place"`.
+
+The motion overlays (`streamlines`, `wave_ticks`, `barbs`) are described in
+[weather-motion.md](weather-motion.md).
 
 `frames()` returns an `OverlayFrames`: the `variable` (its unit, kind, offset and scale), the
 `model`, the `domain` (box, `nx`, `ny`, row order), the valid `times`, `position()` (the two frames
@@ -273,9 +274,8 @@ Four overlays from `lib/forecast/lines-and-numbers.ts`, their rules pure and tes
 ## Known limits
 
 - Direction is drawn by the motion overlays (streamlines, wave ticks, barbs:
-  [weather-motion.md](weather-motion.md)); isobars and values on the map are wave 2.
-- Direction (streamlines, wave ticks, barbs), isobars and values on the map are wave 2; until then
-  the wind's colour is its speed only, and the legend says nothing about direction.
+  [weather-motion.md](weather-motion.md)); isobars, the freezing line, values on the map and the
+  stations by the overlays described above.
 - Values on the map are read from the strips (8 bits a channel), so they agree with the probe's
   exact number within the strip's step: 0.15 °C for temperature, 0.05 °C for the sea, 0.16 m/s for
   the wind. A number near a half can round the other way.
