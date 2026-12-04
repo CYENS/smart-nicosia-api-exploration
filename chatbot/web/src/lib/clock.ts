@@ -586,7 +586,12 @@ export async function loadTrack() {
         windowEnd: keepLiveWindow ? liveWindowEnd(s.span, s.now, nextState) : s.windowEnd,
       }
     })
-    if (wanted !== null) setAt(wanted)
+    // A moment asked for before the track came (a link, or a chat answer on a page just opened):
+    // now it can be shown. A range asked to play keeps playing, from its start at the earliest.
+    if (wanted !== null) {
+      const r = get().range
+      setAt(r && wanted < r.start ? r.start : wanted, { keepPlaying: true })
+    }
   } catch {
     set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null, weatherFrom: null, forecastTo: null, forecastProvider: null } }))
   }

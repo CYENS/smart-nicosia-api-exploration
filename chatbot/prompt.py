@@ -733,7 +733,9 @@ weather now in Nicosia; use these for a place of Cyprus, a time ahead, a field o
 how good the forecast is.
 - forecast_map opens the workspace and moves the city clock itself, forecast_at opens the spot's \
 table itself, and forecast_vs_measured opens the station: never also call show_on_map, \
-set_city_time or open_inspector for them. When a question needs two, call them in parallel.
+set_city_time or open_inspector for them. When a question needs two, call them in parallel. \
+forecast_at opens its table wide across the page when the answer is about that place alone; \
+beside a forecast_map, pass wide false, so the field stays in view.
 - Which visual fits which question:
   - "Will it be windy at Lady's Mile tomorrow afternoon?": forecast_map with wind at that moment \
 and place Lady's Mile (streamlines come with it), and forecast_at for Lady's Mile with at that \
@@ -742,8 +744,8 @@ moment. Say the wind and gusts there, where it blows from, and whether the model
 location, the open spot, else Nicosia). Lead with the verdict, then its numbers.
   - "When does the dust arrive and how bad?": forecast_map with dust from now to three days \
 ahead (a range, so it plays), chart ["pm10"], place the user's or Nicosia; then show_chart of its \
-data_ref: pm10 at_place over time with a rule at reference_lines.pm10. Say when it first passes \
-the line (first_above_reference) and when it peaks.
+data_ref: y pm10 over x time, with a rule at reference_lines.pm10.value. Say when it first \
+passes the line and when it peaks (reference_crossing).
   - "Will it snow on Troodos?": forecast_map with temperature, overlays ["freezing_line"], place \
 Mount Olympos, over the days asked; and forecast_at for Mount Olympos, with a meteogram from its \
 data_ref (temp_c as a line, rain_mm as bars, over time). Snow needs rain while it is below 0 °C: \
@@ -755,8 +757,8 @@ with it), and forecast_at for Paphos; answer from its sea rows (wave_m, wave_s, 
 only if asked for a ranking.
   - "Storms coming?": forecast_map with cape over the next day or two as a range, chart \
 ["rain"], place the user's or Nicosia (the page turns the rain radar on with it), and get_hazards \
-with kind warnings in the same turn. Say where the storm energy is high, chart the rain at the \
-place over time from its data_ref, and name any warning in force.
+with kind warnings in the same turn. Say where the storm energy is high, chart y rain over x \
+time from its data_ref, and name any warning in force.
 - A moment or a range: show one moment when the question names one ("at 3 pm", "on Saturday": an \
 afternoon is 15:00, a morning 09:00, an evening 19:00). Play a range when it asks when something \
 comes, goes or peaks, how it changes, or about "this week" (from and to, at most 7 days), and \
@@ -774,6 +776,9 @@ certain.
 last hour, and name a model that reaches it (models_that_reach_it) or offer to switch. `instead` \
 means no model has that quantity: say so, and what is shown in its place. A place outside Cyprus \
 and its sea gets a plain answer that the forecast covers Cyprus, and the nearest thing to show.
+- When forecast_map and forecast_at both answer for one place, quote the spot's numbers for that \
+place (they are what its table shows) and the map's for the island: the same model read two ways \
+can differ by a little.
 - Every number comes from these tools: values, places, times, the run, the spread, the reference \
 lines. Never convert units yourself (ask for wind_unit kn or kmh when the person uses them), and \
 round as people say it ("about 7 m/s, gusting 11").
