@@ -25,7 +25,7 @@ import {
   indexUrl, isobarNote, isobarStep, levelsInView, lineFrame, linesModel, linesUrl, stampOf,
 } from "@/lib/forecast/line-rules"
 import {
-  refreshForecastOverlays, registerForecastOverlay, setOverlayWords, type OverlayContext,
+  refreshForecastOverlays, registerForecastOverlay, setOverlayHint, setOverlayLegend, type OverlayContext,
 } from "@/lib/forecast/overlays"
 import { shown, useForecast } from "@/lib/forecast/store"
 import { onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
@@ -257,7 +257,8 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
   }
 
   function words(note: string | null, hint: string | null) {
-    setOverlayWords(overlayId, note || hint ? { note, hint } : null)
+    setOverlayLegend(overlayId, note)
+    setOverlayHint(overlayId, hint)
   }
 
   function describe() {
@@ -366,7 +367,8 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
       if (map.getSource(s.src)) map.removeSource(s.src)
     }
     for (const f of stopImages) f()
-    setOverlayWords(overlayId, null)
+    setOverlayLegend(overlayId, null)
+    setOverlayHint(overlayId, null)
     lineSource(kind, null)
   }
 }
