@@ -5,8 +5,8 @@ height of the ground, and the server can do the same for every number it states.
 
 writes, into data/forecast_static/ (small, committed):
 
-- cyprus_land.png: 0.005 degree, 255 on land and 0 at sea, from the island's outline
-  (data/cyprus_areas.json, geoBoundaries);
+- cyprus_land.png: 0.005 degree, 255 on land and 0 at sea: inside the island's outline
+  (data/cyprus_areas.json, geoBoundaries) or where the terrain is above sea level;
 - cyprus_terrain.png: 0.005 degree, the ground's height at 8 m a step (0 to 2,040 m), from the
   terrain tiles the twin already reads (chatbot/terrain.py: DLS LiDAR, Copernicus GLO-30 in the
   north);
@@ -192,20 +192,37 @@ class Static:
 # -- building -------------------------------------------------------------------------------------
 
 
-def build_terrain(fine: Fine, land: np.ndarray, zoom: int = 8) -> np.ndarray:
+def build_terrain(fine: Fine, zoom: int = 8) -> np.ndarray:
+    """The ground's height at every fine lattice point (0 at sea), sampled between the four
+    nearest pixels of the terrain tiles, a tile at a time."""
     from chatbot.settings import load_settings
-    from chatbot.terrain import Terrain
+    from chatbot.terrain import SIZE, Terrain
 
     t = Terrain(load_settings())
-    out = np.zeros((fine.ny, fine.nx), dtype=np.float32)
-    lats, lons = fine.lats(), fine.lons()
-    for r, lat in enumerate(lats):
-        row = land[r] >= 128
-        if not row.any():
-            continue
-        for c in np.where(row)[0]:
-            out[r, c] = max(0.0, t.elevation(float(lat), float(lons[c]), zoom))
-    return out
+    lat, lon = np.meshgrid(fine.lats(), fine.lons(), indexing="ij")
+    n = 2 ** zoom
+    px = (lon + 180) / 360 * n * SIZE - 0.5
+    py = (1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n * SIZE - 0.5
+    x0, y0 = np.floor(px).astype(int), np.floor(py).astype(int)
+    tx, ty = px - x0, py - y0
+    tiles: dict[tuple[int, int], np.ndarray] = {}
+
+    def heights(gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
+        out = np.zeros(gx.shape, dtype=np.float32)
+        keys = (gx // SIZE) * 100000 + gy // SIZE
+        for k in np.unique(keys):
+            tile = (int(k // 100000), int(k % 100000))
+            if tile not in tiles:
+                tiles[tile] = np.frombuffer(t.tile(tile[0], tile[1], zoom), dtype=np.float32
+                                            ).reshape(SIZE, SIZE)
+            m = keys == k
+            out[m] = tiles[tile][gy[m] % SIZE, gx[m] % SIZE]
+        return out
+
+    top = heights(x0, y0) * (1 - tx) + heights(x0 + 1, y0) * tx
+    bottom = heights(x0, y0 + 1) * (1 - tx) + heights(x0 + 1, y0 + 1) * tx
+    log.info("terrain: %d tiles at zoom %d", len(tiles), zoom)
+    return np.maximum(top * (1 - ty) + bottom * ty, 0.0).astype(np.float32)
 
 
 def build_model_ground(domain: Domain) -> dict[str, np.ndarray]:
@@ -245,8 +262,10 @@ def build(folder: Path | None = None, domain: Domain = CYPRUS) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     fine = Fine(domain)
     written = []
-    land = land_mask(fine, outline())
-    terrain = build_terrain(fine, land)
+    terrain = build_terrain(fine)
+    # geoBoundaries' outline is the Republic's: it leaves out the British bases at Akrotiri and
+    # Dhekelia, and the box's north edge holds the Turkish coast. Ground above sea level is land.
+    land = np.where((land_mask(fine, outline()) >= 128) | (terrain > 0.5), 255, 0).astype(np.uint8)
     for name, a in (("land", land), ("terrain", encode_heights(np.where(land >= 128, terrain, 0)))):
         p = folder / f"{domain.id}_{name}.png"
         p.write_bytes(png(a))
@@ -260,7 +279,8 @@ def build(folder: Path | None = None, domain: Domain = CYPRUS) -> list[Path]:
         "domain": domain.public(),
         "fine": fine.public(),
         "land": {"file": f"{domain.id}_land.png", "encoding": "255 land, 0 sea",
-                 "from": "the island's outline, geoBoundaries (data/cyprus_areas.json)"},
+                 "from": "the island's outline (geoBoundaries, data/cyprus_areas.json), and "
+                         "wherever the terrain is above sea level (the British bases, Turkey)"},
         "terrain": {"file": f"{domain.id}_terrain.png",
                     "encoding": f"height = {HEIGHT_STEP_M:g} m * byte, 0 at sea",
                     "from": "the terrain tiles of chatbot/terrain.py at zoom 8: DLS LiDAR 2019, "

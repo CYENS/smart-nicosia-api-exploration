@@ -414,12 +414,16 @@ class Fields:
                     self.by_id[m] for m in models_for(v.id) if m in self.by_id]
             except Unknown:
                 continue
-            got, why = None, None
+            got, reasons = None, []
             for ds in candidates:
                 got, why = self._value_at(ds, v, lat, lon, t, domain, ground, land)
                 if got is not None:
                     break
+                reasons.append(why)
             if got is None:
+                why = reasons[0] if reasons else "no model has it"
+                if v.mask == "sea" and land:
+                    why = f"{v.label} is modelled over the sea only, and this point is on land"
                 unknown.append({"var": v.id, "label": v.label, "reason": why})
             else:
                 values.append(got)
