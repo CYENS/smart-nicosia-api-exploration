@@ -6,7 +6,7 @@ import { adminHeaders } from "@/lib/collectors"
 
 export type VoiceConfig = {
   enabled: boolean
-  listening: "realtime" | "clips"
+  listening: "realtime" | "clips" | "livekit"
   voice_id: string
   speaking_model: string
   listening_model: string
@@ -19,6 +19,8 @@ export type VoiceConfig = {
 export type VoiceAdminReport = {
   provider: string | null
   unavailable: string | null
+  livekit_available?: boolean
+  livekit_reason?: string
   config: VoiceConfig
   defaults: VoiceConfig
   voices: { id: string; name: string; description: string; languages: string[] }[]

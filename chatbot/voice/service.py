@@ -4,14 +4,17 @@ ledger), and what the page is told it can do. One `Voice` on the app (app.state.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
+import uuid
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from pathlib import Path
 
-from chatbot.settings import Settings
-from chatbot.voice.config import PATH, ConfigStore, VoiceConfig, changed
+from chatbot.settings import Settings, livekit_krisp
+from chatbot.voice.config import PATH, VOICE_ID, ConfigError, ConfigStore, VoiceConfig, changed
 from chatbot.voice.hints import hints as name_hints
 from chatbot.voice.limits import VoiceLimits
 from chatbot.voice.provider import LANGUAGES, Clip, Provider, VoiceError, iso639_1
@@ -35,7 +38,7 @@ class Voice:
         self.ledger = ledger or Ledger()
         defaults = VoiceConfig(
             enabled=True,
-            listening=settings.voice_listening if settings.voice_listening in ("realtime", "clips") else "realtime",
+            listening=settings.voice_listening if settings.voice_listening in ("realtime", "clips", "livekit") else "realtime",
             voice_id=settings.voice_id if provider is None or provider.name != "fake" else "fake-calm",
             speaking_model=settings.voice_tts_model, listening_model=settings.voice_stt_model,
             chars_per_day=int(self.daily.chars), seconds_per_day=int(self.daily.seconds),
@@ -75,9 +78,35 @@ class Voice:
             if hasattr(self.provider, "stt_model"):
                 self.provider.stt_model = config.listening_model  # type: ignore[attr-defined]
 
+    def livekit_status(self) -> tuple[bool, str]:
+        """Whether LiveKit WebRTC voice is configured and usable on this server."""
+        if self.provider is None:
+            return False, self.reason
+        missing = [
+            name
+            for name, val in (
+                ("LIVEKIT_URL", self.settings.livekit_url),
+                ("LIVEKIT_API_KEY", self.settings.livekit_api_key),
+                ("LIVEKIT_API_SECRET", self.settings.livekit_api_secret),
+            )
+            if not (val or "").strip()
+        ]
+        if missing:
+            return False, f"LiveKit needs {', '.join(missing)} set on the server."
+        return True, ""
+
+    def krisp_enabled(self) -> bool:
+        if self.settings.livekit_krisp_enabled is not None:
+            return self.settings.livekit_krisp_enabled
+        return livekit_krisp(self.settings.livekit_url, None)
+
     def change(self, patch: object) -> VoiceConfig:
         """An admin's changes: checked (ConfigError), applied at once, kept on disk."""
         config = changed(self.config, patch)
+        if config.listening == "livekit":
+            ok, reason = self.livekit_status()
+            if not ok:
+                raise ConfigError(reason)
         if self.store is not None:
             self.store.save(config)
         self.apply(config)
@@ -92,8 +121,11 @@ class Voice:
                 voices = [v.public() for v in await self.provider.voices()]
             except VoiceError as e:
                 voices_error = e.message
+        lk_ok, lk_reason = self.livekit_status()
         return {"provider": self.provider.name if self.provider else None,
                 "unavailable": None if self.provider else self.reason,
+                "livekit_available": lk_ok,
+                "livekit_reason": lk_reason,
                 "config": self.config.public(),
                 "defaults": self.store.defaults.public() if self.store else self.config.public(),
                 "voices": voices, "voices_error": voices_error,
@@ -113,16 +145,18 @@ class Voice:
         return self.provider
 
     async def capabilities(self) -> dict:
+        lk_ok, lk_reason = self.livekit_status()
         if self.provider is None:
-            return {"available": False, "reason": self.reason}
+            return {"available": False, "reason": self.reason, "livekit_available": lk_ok, "livekit_reason": lk_reason}
         if not self.config.enabled:
-            return {"available": False, "reason": OFF_BY_ADMIN}
+            return {"available": False, "reason": OFF_BY_ADMIN, "livekit_available": lk_ok, "livekit_reason": lk_reason}
         try:
             voices = [v.public() for v in await self.provider.voices()]
             voices_error = ""
         except VoiceError as e:  # still usable with the default voice
             voices, voices_error = [], e.message
         return {"available": True, "provider": self.provider.name, "listener": self.listener(),
+                "livekit_available": lk_ok, "livekit_reason": lk_reason,
                 "voices": voices,
                 "voices_error": voices_error, "default_voice": self.config.voice_id,
                 "languages": [{"code": c, "name": n} for c, n in LANGUAGES.items()],
@@ -130,8 +164,14 @@ class Voice:
                 "limits": self.limits.public()}
 
     def listener(self) -> str:
-        """How the page listens: realtime when chosen and the provider streams (the fake provider
-        stands in with a scripted listener), else on-device clips."""
+        """How the page listens: livekit when chosen and configured, realtime when chosen and the
+        provider streams (the fake provider stands in with a scripted listener), else on-device clips."""
+        if self.config.listening == "livekit":
+            if self.livekit_status()[0]:
+                return "livekit"
+            if self.provider is None:
+                return "clips"
+            return "realtime" if hasattr(self.provider, "listen_token") else "scripted"
         if self.config.listening != "realtime" or self.provider is None:
             return "clips"
         return "realtime" if hasattr(self.provider, "listen_token") else "scripted"
@@ -235,6 +275,83 @@ class Voice:
         params += [("keyterms", h) for h in name_hints(lang, hints)]
         return {"url": "wss://api.elevenlabs.io/v1/speech-to-text/realtime", "params": params + [("token", token)],
                 "expires_in_s": 900}
+
+    def livekit_token(self, *, key: str, user: str, conversation_id: str | None = None,
+                      language: str | None = None, voice_id: str | None = None,
+                      speed: float = 1.0, interrupt: bool = True,
+                      hints: list[str] | None = None, initial_context: dict | None = None) -> dict:
+        """Mint a short-lived LiveKit room token and dispatch metadata for the agent worker."""
+        self.require()
+        ok, reason = self.livekit_status()
+        if not ok:
+            raise VoiceError("unavailable", reason, 503)
+        if not self.daily.seconds_left():
+            raise VoiceError("limit", "Today's allowance for listening is used up, so the twin "
+                             "can't hear questions until midnight. Type them instead.", 429)
+        self.limits.take_clip(key, 0)
+
+        from livekit.api import AccessToken, RoomAgentDispatch, RoomConfiguration, VideoGrants
+
+        chosen_voice = voice_id if voice_id and VOICE_ID.match(voice_id) else self.config.voice_id
+        chosen_speed = min(max(float(speed), SPEEDS[0]), SPEEDS[1])
+        lang = iso639_1(language) if language and language != "auto" else None
+        keyterms = name_hints(lang, hints)
+        room = f"nicosia-{uuid.uuid4().hex[:12]}"
+        identity = f"user-{uuid.uuid4().hex[:10]}"
+        krisp = self.krisp_enabled()
+        metadata = {
+            "conversation_id": conversation_id,
+            "user": user,
+            "user_key": key,
+            "language": lang or "auto",
+            "voice_id": chosen_voice,
+            "speaking_model": self.config.speaking_model,
+            "speed": chosen_speed,
+            "interrupt": bool(interrupt),
+            "hints": keyterms,
+            "krisp_enabled": krisp,
+            "initial_context": initial_context or {},
+        }
+        token = (
+            AccessToken(self.settings.livekit_api_key, self.settings.livekit_api_secret)
+            .with_identity(identity)
+            .with_name(user or "visitor")
+            .with_ttl(timedelta(minutes=30))
+            .with_grants(VideoGrants(
+                room_join=True,
+                room=room,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+            ))
+            .with_room_config(RoomConfiguration(
+                agents=[RoomAgentDispatch(
+                    agent_name=self.settings.livekit_agent_name,
+                    metadata=json.dumps(metadata, ensure_ascii=False),
+                )]
+            ))
+            .to_jwt()
+        )
+        return {
+            "url": self.settings.livekit_url,
+            "token": token,
+            "room": room,
+            "krisp_enabled": krisp,
+            "expires_in_s": 1800,
+        }
+
+    def record_livekit_usage(self, key: str, *, heard_s: float = 0.0,
+                             said_chars: int = 0, run: str | None = None) -> dict:
+        """Record LiveKit session speech-in seconds and TTS characters for daily caps & ledger."""
+        s = min(max(float(heard_s), 0.0), 3600.0)
+        chars = min(max(int(said_chars), 0), 100_000)
+        if s:
+            self.daily.add_seconds(s)
+            self.ledger.add_heard(key, s)
+        if chars:
+            self.daily.add_chars(chars)
+            self.ledger.add_said(run, chars, None)
+        return {"counted_s": s, "counted_chars": chars}
 
     async def close(self) -> None:
         if self.provider is not None:
