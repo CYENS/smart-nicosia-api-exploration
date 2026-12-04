@@ -42,6 +42,7 @@ from chatbot.hazards import Hazards
 from chatbot.memory import Memory
 from chatbot.mobility import Mobility
 from chatbot.moments import Moments
+from chatbot.weather_forecast import WeatherForecastService
 from chatbot.weather_memory import WeatherMemory
 from chatbot.prompt import SYSTEM_PROMPT
 from chatbot.routing import Router
@@ -171,7 +172,7 @@ def city_clock(value: object) -> str | None:
 
     at = wall(value.get("at"))
     if at and value.get("forecast") is True:
-        parts = [f"viewing a geometry forecast at {at}"]
+        parts = [f"viewing a forecast at {at} (future prediction mode)"]
     else:
         parts = [f"viewing {at} (the map, the strip and the inspector show this moment)" if at else "live"]
     rng = value.get("range")
@@ -191,7 +192,9 @@ def spoken(value: object) -> str | None:
 
     lang = iso639_1(value.get("language")) if isinstance(value, dict) else None
     heard = f"; they spoke {LANGUAGES[lang]}" if lang in LANGUAGES else ""
-    return f"yes, your answer is read aloud, so at most three short sentences{heard}"
+    cut = _context_text(value.get("interrupted_after"), 240) if isinstance(value, dict) else ""
+    interrupted = f'; they interrupted your previous answer after hearing: "{cut}"' if cut else ""
+    return f"yes, your answer is read aloud, so at most three short sentences{heard}{interrupted}"
 
 
 def effort_in_force(messages: list[dict], default: str) -> str:
@@ -281,6 +284,7 @@ class Agent:
                                  mobility=self.mobility, web_places=self.web_places)
         self.moments = Moments(city, memory)  # the city at past moments, for the clock
         self.weather_memory = WeatherMemory(memory)  # the weather it holds, for the clock
+        self.weather_forecast = WeatherForecastService(settings)  # future weather forecasts
         self.entities.moments = self.moments  # "What's here?" reads parking and lamps from it
         self.watcher = Watcher(city, memory)  # alerts, incidents and watches
         self.watcher.feeds["road_speeds"] = self.mobility.roads.health  # a stalled road feed
@@ -374,6 +378,7 @@ class Agent:
                                streets=self.streets, tonight=self.tonight, sky=self.sky,
                                iss=self.iss, fabric=self.fabric,
                                weather_memory=self.weather_memory,
+                               weather_forecast=self.weather_forecast,
                                accommodation=self.accommodation)
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [

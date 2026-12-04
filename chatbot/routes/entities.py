@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from collector.http import ApiError
 
 from chatbot.entities import AT_RESOLVERS, HISTORY_KINDS, EntityNotFound, at_moment, public
-from chatbot.moments import frame_of, label
+from chatbot.moments import frame_of, is_future, label
 from chatbot.overview import cached, moments_of
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
@@ -51,12 +51,18 @@ def series_end(at: datetime, now: datetime) -> datetime:
 
 
 def _at(request: Request, entity: dict, when: datetime) -> dict:
-    """The entity at a past moment, cached per quarter hour (the memory doesn't change)."""
+    """The entity at a past or future moment, cached per quarter hour."""
+    agent = agent_of(request)
+    now = agent.city.now() if getattr(agent, "city", None) is not None else datetime.now().astimezone()
+    if is_future(when, now):
+        if entity["kind"] == "spot" and "spot" in AT_RESOLVERS:
+            return AT_RESOLVERS["spot"](agent.entities, entity, when)
+        return at_moment(entity, None, False, when, label(frame_of(when)))
     if entity["kind"] in AT_RESOLVERS:  # a kind that reads its own past (road speeds)
-        return AT_RESOLVERS[entity["kind"]](agent_of(request).entities, entity, when)
+        return AT_RESOLVERS[entity["kind"]](agent.entities, entity, when)
     if entity["kind"] not in HISTORY_KINDS or "_device" not in entity:
         return at_moment(entity, None, False, when, label(frame_of(when)))
-    moments = moments_of(agent_of(request))
+    moments = moments_of(agent)
     key = f"entity_at:{entity['id'].lower()}:{int(frame_of(when).timestamp())}"
     interp, known = cached(key, 600, lambda: moments.device_at(entity["_device"], when),
                            keep=lambda v: v is not None) or (None, False)
@@ -77,7 +83,7 @@ def entity(eid: str, request: Request, lat: float | None = None, lon: float | No
         record = _at(request, record, when)
     out = public(record)
     if out.get("kind") == "camera":
-        if out.get("counting_lines"):
+        if out.get("counting_lines") and not (when is not None and is_future(when, agent_of(request).city.now())):
             va_ids = sorted({int(l["analytics_id"]) for l in out["counting_lines"]
                              if l.get("analytics_id") is not None})
             counts_map, day_iso = camera_line_counts(agent_of(request), va_ids, when)
@@ -114,7 +120,13 @@ def entity_series(eid: str, request: Request, lat: float | None = None,
 def _series(request: Request, eid: str, lat: float | None, lon: float | None,
             when: datetime | None = None) -> dict | None:
     agent = agent_of(request)
-    end = series_end(when, agent.city.now()) if when is not None else None
+    if when is not None:
+        now = agent.city.now() if getattr(agent, "city", None) is not None else datetime.now().astimezone()
+        if is_future(when, now):
+            return None
+        end = series_end(when, now)
+    else:
+        end = None
     try:
         return agent.entities.series(eid, _near(lat, lon), end)
     except (ApiError, WebError) as e:

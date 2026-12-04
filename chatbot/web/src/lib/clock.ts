@@ -15,7 +15,10 @@ import {
 import { nicosiaWallToDate, skyAt } from "@/lib/map/sky"
 import type { Playback } from "@/lib/map/answer-geometry"
 import { stepInstant } from "@/lib/plot-time"
+import { ago, isFutureAt, relativeMoment } from "@/lib/clock-time"
 import type { Weather } from "@/lib/weather/look"
+
+export { ago, isFutureAt, relativeMoment }
 
 export const STEP_MS = 15 * 60e3 // the clock's moments are quarter hours
 const HOUR = 3600e3
@@ -42,16 +45,26 @@ export type Compare = { offset: number } | { at: number }
 export type Pin = { at: number; label: string }
 export type Readout = { unknown?: boolean; reason?: string | null; coverage_pct?: number }
 export type Strip = {
-  at?: string; label?: string; live?: boolean
-  lights?: Readout & { on?: number; total?: number; as_of?: string | null }
-  parking?: Readout & { free?: number; total?: number }
-  bins?: Readout & { full?: number; total?: number }
-  air?: Readout & { caqi?: number; band?: string; stations?: number }
-  weather?: Weather & { temp_c: number; sky: string; daylight: boolean } // with what the map draws (lib/weather)
+  at?: string; label?: string; live?: boolean; future?: boolean
+  lights?: Readout & { on?: number; total?: number; as_of?: string | null; future?: boolean }
+  parking?: Readout & { free?: number; total?: number; future?: boolean }
+  bins?: Readout & { full?: number; total?: number; future?: boolean }
+  air?: Readout & { caqi?: number; band?: string; stations?: number; future?: boolean }
+  weather?: Weather & {
+    temp_c: number; sky: string; daylight: boolean
+    provider?: string; provider_name?: string; forecast?: boolean; step_hours?: number
+  } // with what the map draws (lib/weather)
+  forecast?: {
+    provider: string; provider_name: string; short: string; tier: string
+    horizon_days?: number; predicted: string[]
+  }
   registers?: { buildings: number }
-  // Live mobility (now only: the strip leaves them out at a past moment).
+  // Live mobility (now only: the strip leaves them out at a past or future moment).
   buses?: { running: number; lines?: number; late?: number }
   slowest_road?: { id: string; name: string; segment: string; speed_kmh: number; free_flow_kmh: number | null; state: string }
+}
+export type ForecastMeta = {
+  id: string; name: string; short: string; tier: string; horizonDays: number; predicted: string[]
 }
 export type Track = {
   status: string; message?: string
@@ -61,6 +74,8 @@ export type Track = {
   events: { t: number; full_bins: number; air: number; faults: number }[]
   earliest: number | null
   weatherFrom: number | null // the oldest hour of weather the memory holds (it can be years back)
+  forecastTo: number | null // the furthest future hour of weather forecast available
+  forecastProvider: ForecastMeta | null
 }
 
 type ClockState = {
@@ -137,13 +152,8 @@ export function fmtTime(t: number) {
   return new Date(t).toLocaleTimeString("en-GB", { timeZone: "Asia/Nicosia", hour: "2-digit", minute: "2-digit" })
 }
 
-export function ago(t: number, now: number) {
-  const min = Math.round((now - t) / 60e3)
-  if (min < 60) return `${min} min ago`
-  const h = Math.round(min / 60)
-  if (h < 36) return `${h} h ago`
-  const d = Math.round(h / 24)
-  return d === 7 ? "a week ago" : `${d} days ago`
+export function isFuture(s = get()) {
+  return isFutureAt(s.at, s.now)
 }
 
 // "last week", "yesterday" or the compared moment itself.
@@ -171,6 +181,12 @@ export function earliest(s = get()) {
   return weather != null && weather < devices ? snap(weather) : devices
 }
 
+// The furthest moment the clock goes to: now, or the active weather forecast horizon.
+export function latest(s = get()) {
+  const forecast = s.track?.forecastTo
+  return forecast != null && forecast > s.now ? snap(forecast) : s.now
+}
+
 export function compareAt(s = get()): number | null {
   if (!s.compare) return null
   const base = s.at ?? s.now
@@ -183,9 +199,18 @@ export function moment(s = get()) {
 
 // -- moving the clock ---------------------------------------------------------------------------
 
-function clampWindow(end: number, span: Span, now: number) {
+function liveWindowEnd(span: Span, now: number, s = get()) {
   const ms = spanMs(span)
-  return Math.min(now, Math.max(end, Math.min(now, earliest() + ms)))
+  const ceil = latest(s)
+  if (ceil > now) return Math.min(ceil, now + ms * 0.35)
+  return now
+}
+
+function clampWindow(end: number, span: Span, now: number, s = get()) {
+  const ms = spanMs(span)
+  const ceil = Math.max(now, latest(s))
+  const floor = Math.min(ceil, earliest(s) + ms)
+  return Math.min(ceil, Math.max(end, floor))
 }
 
 // Keep `t` inside the track's window, moving the window as little as possible (with a tenth of
@@ -195,29 +220,29 @@ function follow(t: number, s = get()) {
   let end = s.windowEnd
   if (t > end - ms * 0.02) end = t + ms * 0.1
   else if (t < end - ms * 0.98) end = t + ms * 0.9
-  return clampWindow(end, s.span, s.now)
+  return clampWindow(end, s.span, s.now, s)
 }
 
-// A moment asked for (a link, the chat) before the track said how far back the weather goes: it is
-// asked for again once the track is in.
+// A moment asked for (a link, the chat) before the track said how far back/ahead it reaches:
+// applied again once the track is in.
 let wanted: number | null = null
 
 export function setAt(t: number | null, opts: { keepPlaying?: boolean } = {}) {
   const s = get()
-  wanted = t !== null && s.track === null && t < earliest(s) ? t : null
+  wanted = t !== null && s.track === null && (t < earliest(s) || t > s.now) ? t : null
   if (t !== null && s.range?.geometry) t = Math.max(s.range.start, Math.min(s.range.end, t))
   else {
-    if (t !== null && t >= s.now - 60e3) t = null
-    if (t !== null) t = Math.max(earliest(s), snap(t))
+    if (t !== null && Math.abs(t - s.now) <= 60e3) t = null
+    if (t !== null) t = Math.max(earliest(s), Math.min(latest(s), snap(t)))
   }
   const playing = opts.keepPlaying ? s.playing : false
   if (playing !== s.playing) stopLoop()
-  set({ at: t, playing, windowEnd: t === null ? s.now : follow(t, s) })
+  set({ at: t, playing, windowEnd: t === null ? liveWindowEnd(s.span, s.now, s) : follow(t, s) })
 }
 
 export function goLive() {
   stopLoop()
-  set((s) => ({ at: null, playing: false, windowEnd: s.now }))
+  set((s) => ({ at: null, playing: false, windowEnd: liveWindowEnd(s.span, s.now, s) }))
 }
 
 export function stepBy(ms: number) {
@@ -230,13 +255,16 @@ export function setSpan(span: Span) {
   const s = get()
   const t = s.at ?? s.now
   const ms = spanMs(span)
-  set({ span, windowEnd: clampWindow(t === s.now ? s.now : t + ms / 2, span, s.now) })
+  set({
+    span,
+    windowEnd: s.at === null ? liveWindowEnd(span, s.now, s) : clampWindow(t + ms / 2, span, s.now, s),
+  })
 }
 
 export function panWindow(direction: -1 | 1) {
   const s = get()
   const ms = spanMs(s.span)
-  set({ windowEnd: clampWindow(s.windowEnd + direction * ms * 0.75, s.span, s.now) })
+  set({ windowEnd: clampWindow(s.windowEnd + direction * ms * 0.75, s.span, s.now, s) })
 }
 
 // Put the keyboard on a part of the city clock (marked data-clock-part) once the page has
@@ -303,7 +331,7 @@ function nextMoment(s = get()): number | null {
   }
   const step = r?.step ?? SPANS.find((x) => x.id === s.span)!.play
   const next = snap(t + step)
-  const end = r ? (r.live ? s.now : r.end) : s.now
+  const end = r ? (r.live ? s.now : r.end) : latest(s)
   return next > end + 1 ? null : next
 }
 
@@ -315,11 +343,14 @@ function stopLoop() {
 
 export function play() {
   const s = get()
-  // At the end (or live), start over from the range's start, or a span back.
+  const step = SPANS.find((x) => x.id === s.span)!.play
+  // At the end (or live), start over from the range's start, forward into forecast, or a span back.
   const atEnd = s.at === null || nextMoment(s) === null
   if (atEnd) {
     if (s.range) setAt(s.range.start)
+    else if (s.at === null && latest(s) > s.now + step) setAt(snap(s.now) + step)
     else if (s.at === null) setAt(s.now - spanMs(s.span) * 0.5)
+    else if (latest(s) > s.now + step) setAt(snap(s.now) + step)
     else return
   }
   set({ playing: true })
@@ -376,7 +407,7 @@ async function tick() {
   if (!s.playing) return
   const next = nextMoment(s)
   if (next === null) {
-    if (!s.range || s.range.live) goLive() // played up to now: the clock is live again
+    if (s.range ? s.range.live : latest(s) <= s.now) goLive() // played up to now: the clock is live again
     else pause()
     return
   }
@@ -422,6 +453,21 @@ function remember<K, V>(m: Map<K, V>, k: K, v: V, limit = 160) {
 // strip, the lamps (when it was dark) and the devices of every kind a layer on the map shows.
 async function loadMoment(t: number, signal: AbortSignal) {
   const q = `at=${encodeURIComponent(toWall(t))}`
+  if (isFutureAt(t, get().now)) {
+    if (!stripCache.has(t)) {
+      const strip = await json<Strip>(`/api/overview?${q}`, signal)
+      if (signal.aborted) return
+      remember(stripCache, t, strip)
+    }
+    putLamps(t, { type: "FeatureCollection", features: [] })
+    for (const kind of clockKinds(t)) {
+      putStates(t, kind, {
+        kind, at: toWall(t), label: fmtMoment(t), known: false, coverage_pct: 0,
+        reason: "not predicted yet", colors: { unknown: "#8798b0" }, devices: {},
+      })
+    }
+    return stripCache.get(t)
+  }
   const jobs: Promise<unknown>[] = []
   if (!stripCache.has(t)) jobs.push(json<Strip>(`/api/overview?${q}`, signal).then((s) => remember(stripCache, t, s)))
   const dark = skyAt(new Date(t)).dark
@@ -468,7 +514,7 @@ function load(immediate: boolean) {
     } else {
       jobs.push(loadLive(mine.signal))
     }
-    if (other !== null && other < s.now - 60e3) {
+    if (other !== null && Math.abs(other - s.now) > 60e3) {
       jobs.push(loadMoment(other, mine.signal).then((strip) => { if (!mine.signal.aborted && strip) set({ compareStrip: strip }) }))
     } else {
       set({ compareStrip: null })
@@ -496,18 +542,39 @@ export async function loadTrack() {
   try {
     const t = await json<any>("/api/clock?days=31", new AbortController().signal) // eslint-disable-line @typescript-eslint/no-explicit-any
     const start = fromWall(t.coverage.start)
-    set({
-      track: {
-        status: t.status, message: t.message, start, coverage: t.coverage.all, kinds: t.coverage.kinds,
-        events: (t.events as { t: string; full_bins: number; air: number; faults: number }[]).map((e) => ({ ...e, t: fromWall(e.t) })),
-        earliest: t.earliest ? fromWall(t.earliest) : null,
-        weatherFrom: t.weather?.from ? fromWall(t.weather.from) : null,
-      },
+    const nextTrack: Track = {
+      status: t.status, message: t.message, start, coverage: t.coverage.all, kinds: t.coverage.kinds,
+      events: (t.events as { t: string; full_bins: number; air: number; faults: number }[]).map((e) => ({ ...e, t: fromWall(e.t) })),
+      earliest: t.earliest ? fromWall(t.earliest) : null,
+      weatherFrom: t.weather?.from ? fromWall(t.weather.from) : null,
+      forecastTo: t.forecast?.to ? fromWall(t.forecast.to) : null,
+      forecastProvider: t.forecast ? {
+        id: t.forecast.provider, name: t.forecast.provider_name, short: t.forecast.short,
+        tier: t.forecast.tier, horizonDays: t.forecast.horizon_days, predicted: t.forecast.predicted ?? ["weather"],
+      } : null,
+    }
+    set((s) => {
+      const nextState = { ...s, track: nextTrack }
+      const keepLiveWindow = s.at === null && s.windowEnd <= s.now + 60e3
+      return {
+        track: nextTrack,
+        windowEnd: keepLiveWindow ? liveWindowEnd(s.span, s.now, nextState) : s.windowEnd,
+      }
     })
     if (wanted !== null) setAt(wanted)
   } catch {
-    set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null, weatherFrom: null } }))
+    set((s) => ({ track: s.track ?? { status: "error", start: s.now - 31 * DAY, coverage: [], kinds: {}, events: [], earliest: null, weatherFrom: null, forecastTo: null, forecastProvider: null } }))
   }
+}
+
+export function clearForecastCaches() {
+  const now = get().now
+  for (const k of [...stripCache.keys()]) {
+    if (isFutureAt(k, now)) stripCache.delete(k)
+  }
+  liveAt = 0
+  void loadTrack()
+  load(true)
 }
 
 // -- wiring -------------------------------------------------------------------------------------
@@ -520,10 +587,10 @@ export function startClock() {
   window.setInterval(() => {
     const s = get()
     const now = Date.now()
-    // The live window follows now; a range that runs to now grows with it.
+    // The live window follows now (showing the forecast zone beside it); a range that runs to now grows with it.
     set({
       now,
-      windowEnd: s.windowEnd >= s.now - 60e3 ? now : s.windowEnd,
+      windowEnd: s.at === null && s.windowEnd <= s.now + spanMs(s.span) * 0.4 ? liveWindowEnd(s.span, now, s) : (s.windowEnd >= s.now - 60e3 && s.windowEnd <= s.now + 60e3 ? liveWindowEnd(s.span, now, s) : s.windowEnd),
       range: s.range?.live ? { ...s.range, end: now } : s.range,
     })
     if (s.at === null) load(true)
@@ -626,6 +693,6 @@ export function clockContext() {
     range: s.range ? [toWall(s.range.start), toWall(s.range.end)] : null,
     playing: s.playing,
     compare: other !== null ? toWall(other) : null,
-    forecast: s.at !== null && !!s.range?.geometry && s.at > s.now,
+    forecast: isFuture(s) || (s.at !== null && !!s.range?.geometry && s.at > s.now),
   }
 }

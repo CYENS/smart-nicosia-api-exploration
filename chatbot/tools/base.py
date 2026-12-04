@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from chatbot.terrain import Terrain
     from chatbot.tonight.service import Tonight
     from chatbot.watch import Watcher
+    from chatbot.weather_forecast import WeatherForecastService
     from chatbot.weather_memory import WeatherMemory
     from chatbot.webplaces import WebPlaces
 
@@ -89,6 +90,8 @@ class ToolContext:
     fabric: Fabric | None = None  # heat, Kontur population, 15-min access & gradients (chatbot/fabric)
     # The weather the memory holds, hour by hour (chatbot/weather_memory.py).
     weather_memory: WeatherMemory | None = None
+    # Pluggable weather forecasting service (chatbot/weather_forecast.py).
+    weather_forecast: WeatherForecastService | None = None
     accommodation: AccommodationService | None = None  # accommodation MCP search (chatbot/accommodation)
 
 

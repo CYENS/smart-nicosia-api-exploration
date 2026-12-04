@@ -47,7 +47,7 @@ const VIEW = new RegExp(`(?:^|/)v/${NUM},${NUM},${NUM}h,${NUM}b,${NUM}p(?:/vn/([
 function moment(wall: string | undefined) {
   if (!wall) return null
   const t = fromWall(wall)
-  return Number.isFinite(t) && t <= Date.now() ? t : null
+  return Number.isFinite(t) && t <= Date.now() + 30 * DAY ? t : null
 }
 
 export function parseHash(hash: string): Link {

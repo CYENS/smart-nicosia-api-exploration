@@ -64,8 +64,9 @@ function workspaceLink(id: string, label: string): TopicLink | null {
 function BusesSummary() {
   const buses = useMobility((s) => s.buses)
   const lines = useMobility((s) => s.summary?.buses)
-  const { past } = useStrip()
+  const { past, future } = useStrip()
   useEffect(() => watchSummary(), [])
+  if (future) return <Lead detail="Return to live for running buses; weather forecasts follow the clock.">Buses are live only.</Lead>
   if (past) return <Lead detail="They come back when the clock returns to now.">Buses are live only.</Lead>
   if (buses.status === "unavailable") {
     return <Lead tone="signal" detail="Stop timetables still work.">The live bus feed isn't answering. Try again in a minute.</Lead>
@@ -113,9 +114,10 @@ registerTopic({
 // -- Parking ------------------------------------------------------------------------------------
 
 function ParkingSummary() {
-  const { strip, past, loading } = useStrip()
+  const { strip, past, future, loading } = useStrip()
   const p = strip?.parking
   if (loading) return <LeadSkeleton />
+  if (future) return <Lead detail="Weather forecasts are shown on the clock. Return to live for current bays.">Parking isn't predicted yet.</Lead>
   if (!p) return <Lead detail="The bay sensors will be back shortly.">Parking isn't reporting just now.</Lead>
   if (p.unknown) return <Lead detail={p.reason ? cap(p.reason) : undefined}>{NO_RECORD}</Lead>
   const word = parkingWord(p)
@@ -157,8 +159,9 @@ function TrafficSummary() {
   const roads = useMobility((s) => s.roads)
   const counts = useMobility((s) => s.counts)
   const summary = useMobility((s) => s.summary?.roads)
-  const { strip, past } = useStrip()
+  const { strip, past, future } = useStrip()
   useEffect(() => watchSummary(), [])
+  if (future) return <Lead detail="Weather forecasts are shown on the clock. Return to live for current road speeds.">Traffic isn't predicted yet.</Lead>
   const roadsPending = roads.status === "idle" || roads.status === "loading"
   const countsPending = counts.status === "idle" || counts.status === "loading"
   if (roadsPending && countsPending) return <LeadSkeleton />
@@ -251,15 +254,23 @@ registerTopic({
 // -- Outside ------------------------------------------------------------------------------------
 
 function OutsideSummary() {
-  const { strip, past, loading } = useStrip()
+  const { strip, past, future, loading } = useStrip()
   const sky = useSky()
   if (loading) return <LeadSkeleton />
   const w = strip?.weather
   const air = strip?.air
   const words = airWords(air)
   const weather = w ? `${skyWord(w)}, ${Math.round(w.temp_c)}°C` : null
-  const lead = [weather, words ? `${past ? "the air was" : "the air is"} ${words.toLowerCase()}` : null].filter(Boolean).join(", ")
   const light = `${sky.dark ? "Light at" : "Dark at"} ${nicosiaTime(sky.next.at)}${sky.dark ? `, ${moonName(sky.moon.phase).toLowerCase()}` : ""}`
+  if (future) {
+    const providerName = strip?.forecast?.provider_name ?? w?.provider_name ?? "the active forecast service"
+    return (
+      <Lead detail={`Predicted by ${providerName}. City air stations are not predicted yet. ${light}.`}>
+        {weather ? `Forecast: ${weather}.` : "The weather forecast isn't available for this moment."}
+      </Lead>
+    )
+  }
+  const lead = [weather, words ? `${past ? "the air was" : "the air is"} ${words.toLowerCase()}` : null].filter(Boolean).join(", ")
   const caqi = air && !air.unknown && air.caqi !== undefined ? `Air quality index ${air.caqi} across ${fmtCount(air.stations)} stations` : null
   return (
     <Lead detail={[caqi, light].filter(Boolean).join(". ")}>

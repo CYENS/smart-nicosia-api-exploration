@@ -151,8 +151,33 @@ def test_the_track_shows_coverage_by_the_hour_and_the_events(m, memory):
 
 @pytest.fixture
 def agent(fake_city, memory, monkeypatch):
+    from chatbot.weather_forecast import ForecastConfig, ForecastConfigStore, WeatherForecastService
+
+    def fake_fetch(url, **kw):
+        if "air-quality" in url:
+            return {"hourly": {"time": ["2026-11-24T00:00"], "dust": [12.0], "aerosol_optical_depth": [0.2]}}
+        return {
+            "hourly": {
+                "time": [(NOW + timedelta(days=1)).astimezone(TZ).strftime("%Y-%m-%dT%H:%M")],
+                "temperature_2m": [18.5], "apparent_temperature": [18.0],
+                "relative_humidity_2m": [55], "precipitation_probability": [20],
+                "uv_index": [0.0], "is_day": [0],
+                "cloud_cover": [30], "cloud_cover_low": [10], "cloud_cover_mid": [20],
+                "cloud_cover_high": [10], "visibility": [20000],
+                "precipitation": [0.0], "rain": [0.0], "showers": [0.0], "snowfall": [0.0],
+                "wind_speed_10m": [10.0], "wind_direction_10m": [280], "weather_code": [2],
+            },
+            "daily": {"time": [], "sunrise": [], "sunset": [], "temperature_2m_max": [],
+                      "temperature_2m_min": [], "uv_index_max": []},
+        }
+
+    wf = WeatherForecastService(
+        Settings(),
+        store=ForecastConfigStore(ForecastConfig(), path=memory.path.with_name("wx.json")),
+        fetch=fake_fetch,
+    )
     a = SimpleNamespace(settings=Settings(), city=fake_city, places=None, router=None,
-                        memory=memory, registers=None,
+                        memory=memory, registers=None, weather_forecast=wf,
                         entities=Entities(fake_city, memory=memory))
     monkeypatch.setattr(server.app.state, "agent", a, raising=False)
     monkeypatch.setattr(overview, "weather_history", lambda s: {
@@ -172,8 +197,11 @@ def test_the_strip_and_the_lamps_at_a_moment(agent):
                                 "dust_ugm3": None, "aod": None, "source": "forecast"}
     lamps = json.loads(live_routes.lamps(REQUEST, at=str(ms(FRI_2000))).body)
     assert lamps["known"] is False and lamps["features"][0]["properties"]["state"] == "unknown"
+    future_strip = live_routes.overview(REQUEST, at=(NOW + timedelta(days=1)).isoformat())
+    assert future_strip["future"] is True and future_strip["parking"]["unknown"] is True
+    assert future_strip["weather"]["temp_c"] == 18.5 and future_strip["weather"]["forecast"] is True
     with pytest.raises(HTTPException) as e:
-        live_routes.overview(REQUEST, at=(NOW + timedelta(days=1)).isoformat())
+        live_routes.overview(REQUEST, at=(NOW + timedelta(days=30)).isoformat())
     assert e.value.status_code == 400 and "future" in e.value.detail
 
 
@@ -308,7 +336,7 @@ def test_set_city_time_ranges_live_and_mistakes(fake_city, memory):
                       ({"from": "2026-11-20T18:00", "to": "2026-11-20T20:00",
                         "at": "2026-11-21T10:00"}, "inside the range"),
                       ({"live": True, "at": "2026-11-20T18:00"}, "not both"),
-                      ({}, "give a past moment"),
+                      ({}, "give a moment"),
                       ({"at": "2026-11-20T18:00", "compare": "2026-08-01T10:00"}, "62 days")):
         res, err = run_tool(ctx, "set_city_time", bad)
         assert err and says in res["error"], (bad, res)

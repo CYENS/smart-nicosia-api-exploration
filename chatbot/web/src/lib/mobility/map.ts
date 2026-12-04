@@ -18,7 +18,7 @@
 import type { GeoJSONSource, Map as MlMap } from "maplibre-gl"
 
 import { clearHoverCameraOnMap, hoverCameraOnMap } from "@/lib/camera-projection"
-import { useClock } from "@/lib/clock"
+import { isFutureAt, useClock } from "@/lib/clock"
 import { useInspector } from "@/lib/inspector"
 import {
   firstLabelLayer, flyToBounds, getMap, onStyleReady, registerLayerRenderer, setSelection, themedPaint, useMapUi,
@@ -601,6 +601,13 @@ async function pollRoads() {
   window.clearTimeout(roadTimer)
   if (!roadDemand()) return
   const map = getMap()
+  const { at, now } = useClock.getState()
+  if (isFutureAt(at, now)) {
+    const src = map?.getSource(ROAD_SRC) as GeoJSONSource | undefined
+    src?.setData({ type: "FeatureCollection", features: [] } as any)
+    setRoadState({ status: "unavailable", error: "Road speeds are not predicted yet" })
+    return
+  }
   if (!document.hidden && map) {
     roadCtrl?.abort()
     const mine = (roadCtrl = new AbortController())
@@ -775,6 +782,13 @@ async function pollTrafficCounts() {
   window.clearTimeout(countsTimer)
   if (!useMobility.getState().counts.on) return
   const map = getMap()
+  const { at, now } = useClock.getState()
+  if (isFutureAt(at, now)) {
+    const src = map?.getSource(COUNTS_SRC) as GeoJSONSource | undefined
+    src?.setData({ type: "FeatureCollection", features: [] } as any)
+    setCountsState({ status: "unavailable", error: "Traffic counts are not predicted yet" })
+    return
+  }
   if (!document.hidden && map) {
     countsCtrl?.abort()
     const mine = (countsCtrl = new AbortController())

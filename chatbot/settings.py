@@ -37,6 +37,8 @@ class Settings:
     overpass_url: str = "https://overpass-api.de/api/interpreter"
     open_meteo_url: str = "https://api.open-meteo.com/v1/forecast"
     air_quality_url: str = "https://air-quality-api.open-meteo.com/v1/air-quality"
+    weather_provider: str = "open_meteo_best"  # CHATBOT_WEATHER_PROVIDER
+    weather_horizon_days: int = 7  # CHATBOT_WEATHER_HORIZON_DAYS
 
     snapshot_ttl_s: float = 300.0  # how long a device type's latest readings are reused
     fetch_concurrency: int = 8  # parallel Smart Nicosia requests when refreshing a device type
@@ -122,6 +124,11 @@ def load_settings() -> Settings:
         port=int(env.get("CHATBOT_PORT") or env.get("PORT") or Settings.port),
         web_search=_flag(env.get("CHATBOT_WEB_SEARCH"), True),
         cache_ttl=_cache_ttl(env.get("CHATBOT_CACHE_TTL"), Settings.cache_ttl),
+        open_meteo_url=env.get("OPEN_METEO_URL", Settings.open_meteo_url),
+        air_quality_url=env.get("AIR_QUALITY_URL", Settings.air_quality_url),
+        weather_provider=(env.get("CHATBOT_WEATHER_PROVIDER") or Settings.weather_provider).strip() or Settings.weather_provider,
+        weather_horizon_days=max(1, min(16, int(env.get("CHATBOT_WEATHER_HORIZON_DAYS") or Settings.weather_horizon_days))),
+        snapshot_ttl_s=Settings.snapshot_ttl_s,
         memory_path=memory_path(),
         record=_flag(env.get("CHATBOT_RECORD"), True),
         collect=_flag(env.get("CHATBOT_COLLECT"), False),

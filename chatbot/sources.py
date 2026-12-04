@@ -193,13 +193,43 @@ SOURCES: tuple[Source, ...] = (
         credit="Scooter zones: Bolt, CC BY 4.0"),
     Source(
         "open_meteo", "Open-Meteo", "Open-Meteo", "Open-Meteo",
-        "The weather now and by the hour, sunrise and sunset, modelled air quality and dust (CAMS "
-        "Europe, under the air surfaces between the stations), the wind over the city, and the "
-        "weather at past moments of the city clock",
+        "The weather now and by the hour, multi-model forecasts up to 16 days ahead (Best match, "
+        "DWD ICON-EU, ECMWF IFS, Meteo-France ARPEGE, NOAA GFS), sunrise and sunset, modelled air "
+        "quality and dust (CAMS Europe), the wind over the city, and past moments of the city clock",
         "Weather", url="https://open-meteo.com",
         licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
-        refresh="Every 15 minutes",
+        refresh="Every 15 to 30 minutes",
         credit="Weather: Open-Meteo"),
+    Source(
+        "met_norway", "MET Norway (Locationforecast 2.0)", "MET Norway",
+        "Norwegian Meteorological Institute",
+        "Free, commercially usable ECMWF-based hourly and 6-hourly weather forecasts up to 9 days "
+        "ahead, switchable from the admin page",
+        "Weather", url="https://api.met.no/weatherapi/locationforecast/2.0/documentation",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="Every 30 minutes when active",
+        credit="Weather: MET Norway"),
+    Source(
+        "openweather", "OpenWeather (One Call 3.0)", "OpenWeather", "OpenWeather",
+        "Optional freemium weather forecast (48 hours hourly, 8 days daily) when "
+        "OPENWEATHER_API_KEY is configured on the server",
+        "Weather", url="https://openweathermap.org/api/one-call-3",
+        refresh="Every 30 minutes when active",
+        credit="Weather: OpenWeather"),
+    Source(
+        "weatherapi", "WeatherAPI.com", "WeatherAPI", "WeatherAPI.com",
+        "Optional freemium hourly weather forecast (3 days free, up to 14 days on paid plans) "
+        "when WEATHERAPI_API_KEY is configured on the server",
+        "Weather", url="https://www.weatherapi.com/docs/",
+        refresh="Every 30 minutes when active",
+        credit="Weather: WeatherAPI.com"),
+    Source(
+        "tomorrow_io", "Tomorrow.io", "Tomorrow.io", "Tomorrow.io",
+        "Optional paid weather intelligence forecast (up to 14 days) when TOMORROW_IO_API_KEY "
+        "is configured on the server",
+        "Weather", url="https://docs.tomorrow.io/reference/weather-forecast",
+        refresh="Every 30 minutes when active",
+        credit="Weather: Tomorrow.io"),
     Source(
         "weather_history", "Past weather (Open-Meteo and ERA5)", "the weather archive",
         "Open-Meteo, with the ECMWF ERA5 reanalysis from the Copernicus Climate Change Service",

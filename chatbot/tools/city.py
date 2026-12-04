@@ -450,7 +450,51 @@ def h_get_speed(ctx: ToolContext, a: dict) -> dict:
       "air-quality model including Saharan dust.",
       obj({}))
 def h_get_weather(ctx: ToolContext, a: dict) -> dict:
-    res = context.weather(ctx.settings)
+    wf = getattr(ctx, "weather_forecast", None)
+    spec = wf.active_spec() if wf is not None else None
+    if wf is not None and spec is not None and spec.id != "open_meteo_best":
+        now = ctx.city.now() if ctx.city is not None else datetime.now(context.TZ)
+        data = wf.hours(now, limit_hours=24)
+        hrs = data.get("hours") or []
+        if hrs:
+            cur = hrs[0]
+            air_cur = data.get("air_current") or {}
+            res = {
+                "source": f"{spec.name} (forecast for central Nicosia)",
+                "provider": spec.id,
+                "provider_name": spec.name,
+                "horizon_days": data["horizon_days"],
+                "now": {k: v for k, v in cur.items() if k != "time"},
+                "next_12_hours": [
+                    {
+                        "time": h["time"],
+                        "temp_c": h.get("temp_c"),
+                        "feels_like_c": h.get("feels_like_c"),
+                        "rain_chance_pct": h.get("rain_chance_pct"),
+                        "uv": h.get("uv"),
+                        "sky": h.get("sky"),
+                    }
+                    for h in hrs[:12]
+                ],
+                "days": data.get("daily") or [],
+                "air_model": {
+                    "european_aqi": air_cur.get("european_aqi"),
+                    "pm10": air_cur.get("pm10"),
+                    "pm2_5": air_cur.get("pm2_5"),
+                    "dust_ugm3": air_cur.get("dust"),
+                    "ozone": air_cur.get("ozone"),
+                    "no2": air_cur.get("nitrogen_dioxide"),
+                    "note": "regional model (CAMS); the city's own stations are in find_devices(air_station)",
+                },
+            }
+        else:
+            res = context.weather(ctx.settings)
+    else:
+        res = context.weather(ctx.settings)
+        if spec is not None:
+            res["provider"] = spec.id
+            res["provider_name"] = spec.name
+            res["horizon_days"] = wf.config().horizon_days
     res["data_ref"] = ctx.store.add_dataset("weather", res["next_12_hours"], title="Next 12 hours")
     res["_summary"] = f"{res['now']['temp_c']} °C, {res['now']['sky']}"
     # What the Met Department's thermometers and the official air stations measure, beside the

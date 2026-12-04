@@ -439,11 +439,27 @@ def _fabric_bundle(agent, part: str) -> dict:
     return status("live", built_at, f"release {s.get('overture_release') or 'local'}")
 
 
+def _forecast_source(agent, source_id: str) -> dict:
+    wf = getattr(agent, "weather_forecast", None)
+    if wf is None:
+        return _cached("weather") if source_id == "open_meteo" else status("waiting")
+    st = wf.status_of(source_id)
+    if source_id == "open_meteo" and st and st.get("state") == "waiting":
+        cached_hit = last_read("weather")
+        if cached_hit is not None:
+            return _cached("weather")
+    return st or status("waiting")
+
+
 PROBES: dict[str, Callable] = {
     "met_stations": lambda a: _station_feed(a, "met"),
     "eea_air": lambda a: _station_feed(a, "eea"),
     "smart_nicosia": lambda a: _cached("city"),
-    "open_meteo": lambda a: _cached("weather"),
+    "open_meteo": lambda a: _forecast_source(a, "open_meteo"),
+    "met_norway": lambda a: _forecast_source(a, "met_norway"),
+    "openweather": lambda a: _forecast_source(a, "openweather"),
+    "weatherapi": lambda a: _forecast_source(a, "weatherapi"),
+    "tomorrow_io": lambda a: _forecast_source(a, "tomorrow_io"),
     "weather_history": _weather_history,
     "bus_live": _bus_live,
     "bus_timetable": _timetable,

@@ -12,7 +12,7 @@ from collector.interpret import caqi_band
 
 from chatbot.city import KINDS
 from chatbot.moments import (CLOCK_KINDS, MAX_DAYS, NOTHING, OutOfRange, Moments, frame_of,
-                             label, local_iso, parse_at)
+                             is_future, label, local_iso, parse_at)
 from chatbot.store import STATE_COLORS, legend_for, point
 from chatbot.tools.base import ToolContext, ToolError, ToolSet, obj
 
@@ -39,9 +39,9 @@ def moments(ctx: ToolContext) -> Moments:
     return ctx.moments
 
 
-def _when(ctx: ToolContext, text: str, what: str) -> datetime | None:
+def _when(ctx: ToolContext, text: str, what: str, *, allow_future: bool = True) -> datetime | None:
     try:
-        return parse_at(text, ctx.city.now())
+        return parse_at(text, ctx.city.now(), allow_future=allow_future)
     except OutOfRange as e:
         raise ToolError(f"{what}: {e}") from None
 
@@ -94,31 +94,33 @@ WEATHER_KEYS = ("temp_c", "sky", "cloud_pct", "rain_mm", "snow_cm", "wind_kmh", 
 
 
 def weather_then(ctx: ToolContext, at: datetime) -> dict | None:
-    """The modelled weather of the hour holding a past moment, compactly: from the memory, which
-    can hold it years back (chatbot/weather_memory.py). None: not known."""
+    """The modelled weather of the hour holding a past or future moment, compactly."""
+    now = ctx.city.now()
+    if is_future(at, now):
+        wf = getattr(ctx, "weather_forecast", None)
+        if wf is None:
+            from chatbot.weather_forecast import WeatherForecastService
+            wf = WeatherForecastService(ctx.settings)
+        w = wf.at(at, now)
+        return {k: w.get(k) for k in WEATHER_KEYS if w.get(k) is not None} if w else None
     from chatbot.overview import past_weather
 
-    w = past_weather(ctx.weather_memory, ctx.settings, ctx.city.now(), at)
+    w = past_weather(ctx.weather_memory, ctx.settings, now, at)
     return {k: w.get(k) for k in WEATHER_KEYS if w.get(k) is not None} if w else None
 
 
 @tool("set_city_time",
       "Set the city clock: the one time control the whole twin follows (the night lamps, the "
       "layers on the map, the strip of readouts, the sky and base map, the inspector and the "
-      "time line of every chart). `at` shows the city at a past moment ('2026-11-21T21:00', "
-      "local time); `from` and `to` put a range on the clock to play (with play and speed); "
-      "`compare` swipes the map between the clock's moment and another ('last_week', "
-      "'yesterday', or a local time), with the strip showing both; `live` true goes back to "
-      "now. It reads the twin's memory at the moment (and at the compared one) and returns the "
-      "strip's readouts there: lamps lit, free parking bays, full bins and the median CAQI, "
-      "each with how much of it the memory covers (null: no record then, never a guess), and "
-      "the events logged in the hour before. Returns a data_ref with one row per readout "
-      "(value at the moment, and then at the compared moment). With `kind`, also a layer_ref of "
-      "those devices as they were (with then_state and changed when comparing) and a data_ref "
-      "of them, linked by id, and the modelled weather of the hour (`weather`: temperature, sky, "
-      "cloud, rain, wind, visibility, dust; `source` era5 is the coarser reanalysis). The clock "
-      "reaches back 62 days for the devices, and years back where the memory holds the weather: "
-      "there only the weather is known and the devices show as unknown.",
+      "time line of every chart). `at` shows the city at a past or future moment "
+      "('2026-11-21T21:00', local time); `from` and `to` put a range on the clock to play (with "
+      "play and speed); `compare` swipes the map between the clock's moment and another "
+      "('last_week', 'yesterday', or a local time), with the strip showing both; `live` true goes "
+      "back to now. For past moments it reads the twin's memory and returns the strip's readouts "
+      "(null: no record then, never a guess) and the events logged in the hour before. For future "
+      "moments (up to the active weather forecast horizon) it shows the weather forecast and marks "
+      "city sensors as not predicted yet. Returns a data_ref with one row per readout, and with "
+      "`kind` also a layer_ref and devices_data_ref for past moments.",
       obj({
           "at": {"type": "string",
                  "description": "The moment to show, local time ('2026-11-21T21:00'). Inside a "
@@ -153,7 +155,9 @@ def h_set_city_time(ctx: ToolContext, a: dict) -> dict:
     rng = None
     if a.get("from"):
         if start is None:
-            raise ToolError("from is now: a range starts in the past")
+            if end is None or not is_future(end, now):
+                raise ToolError("from is now: a range starts in the past or ends in the future")
+            start = now
         stop = end or now
         if stop <= start:
             raise ToolError("the range is empty: from must be before to")
@@ -168,7 +172,7 @@ def h_set_city_time(ctx: ToolContext, a: dict) -> dict:
     if rng and at is not None and not (start <= at <= (end or now)):
         raise ToolError("at must fall inside the range")
     if at is None and not a.get("compare"):
-        raise ToolError("give a past moment (at), a range (from, to), compare, or live true")
+        raise ToolError("give a moment (at), a range (from, to), compare, or live true")
     moment = at or now  # comparing now with another moment
 
     then = None
@@ -191,20 +195,32 @@ def h_set_city_time(ctx: ToolContext, a: dict) -> dict:
               "compare_offset_min": -int(COMPARE[compare].total_seconds() // 60)
               if compare in COMPARE else None})
 
-    here = readouts(m, at, ctx)
-    there = readouts(m, then) if then else None
+    future_mode = is_future(at, now)
+    if future_mode:
+        unknown = {"value": None, "coverage_pct": 0.0, "future": True}
+        here = {key: dict(unknown) for key, _, _, _ in READOUTS}
+        events_before = []
+    else:
+        here = readouts(m, at, ctx)
+        events_before = m.events_near(at or now)
+    there = readouts(m, then) if (then and not is_future(then, now)) else None
     res: dict = {"ok": True, "clock": label(frame_of(at)) if at else "live (now)"}
+    if future_mode:
+        res["future"] = True
+        wf = getattr(ctx, "weather_forecast", None)
+        if wf is not None:
+            res["forecast_provider"] = wf.active_spec().name
     if rng:
         res["range"] = rng["label"]
         res["playing"] = bool(a.get("play", True))
     res["readouts"] = here
     if at is not None:
         res["weather"] = weather_then(ctx, at)
-    res["events_in_the_hour_before"] = m.events_near(at or now)
+    res["events_in_the_hour_before"] = events_before
     if then is not None:
         res["compare"] = {"at": label(frame_of(then)), "readouts": there,
                           "weather": weather_then(ctx, then),
-                          "events_in_the_hour_before": m.events_near(then)}
+                          "events_in_the_hour_before": [] if is_future(then, now) else m.events_near(then)}
     rows = []
     for key, lab, unit, _ in READOUTS:
         row = {"readout": lab, "key": key, "unit": unit,
@@ -215,14 +231,18 @@ def h_set_city_time(ctx: ToolContext, a: dict) -> dict:
             row["then_at"] = label(frame_of(then))
         rows.append(row)
     res["data_ref"] = ctx.store.add_dataset("city_time", rows, title=f"The city at {res['clock']}")
-    if a.get("kind"):
+    if a.get("kind") and not future_mode:
         res.update(_kind_layer(ctx, m, a["kind"], at, then))
-    gaps = [k for k, v in here.items() if v["value"] is None]
-    if gaps:
-        res["notes"] = [f"{NOTHING} for: {', '.join(gaps)}; say so, don't guess"]
+    if future_mode:
+        res["notes"] = ["city sensors are not predicted yet; showing the weather forecast"]
+    else:
+        gaps = [k for k, v in here.items() if v["value"] is None]
+        if gaps:
+            res["notes"] = [f"{NOTHING} for: {', '.join(gaps)}; say so, don't guess"]
     res["page"] = ("the map, the strip, the lamps and the charts now follow this moment; the user "
                    "can drag the clock or press L to go back to live")
-    res["_summary"] = f"clock: {res['clock']}" + (f" vs {res['compare']['at']}" if then else "")
+    res["_summary"] = (f"forecast: {res['clock']}" if future_mode else f"clock: {res['clock']}") + (
+        f" vs {res['compare']['at']}" if then else "")
     return res
 
 

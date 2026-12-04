@@ -5,13 +5,14 @@
    A replay from the chat is a range on it with play, pause and speed. Compare holds a second
    moment and splits the map with a swipe. */
 import {
-  CalendarIcon, ChevronUpIcon, ColumnsIcon, EllipsisIcon, FilmIcon, HistoryIcon, PauseIcon, PlayIcon,
-  RadioIcon, XIcon,
+  CalendarIcon, ChevronUpIcon, CloudSunIcon, ColumnsIcon, EllipsisIcon, FilmIcon, HistoryIcon,
+  PauseIcon, PlayIcon, RadioIcon, XIcon,
 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { ClockTrack } from "@/components/clock/track"
 import { CLOCK_ID } from "@/components/shell/now-line"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
@@ -24,8 +25,9 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
-  SPANS, ago, clearRange, compareAt, compareName, cycleSpeed, devicesFrom, earliest, fmtMoment, focusClock, fromWall,
-  goLive, setAt, setCompare, setExpanded, setSpan, toWall, togglePlay, useClock, type Compare, type Span,
+  SPANS, clearRange, compareAt, compareName, cycleSpeed, devicesFrom, earliest, fmtMoment, focusClock,
+  fromWall, goLive, isFutureAt, latest, relativeMoment, setAt, setCompare, setExpanded, setSpan, toWall,
+  togglePlay, useClock, type Compare, type Span,
 } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { CLOCK_H } from "@/lib/layout"
@@ -42,10 +44,11 @@ function nothingRecorded(strip: ReturnType<typeof useClock.getState>["strip"]) {
 function MomentLabel() {
   const at = useClock((s) => s.at)
   const now = useClock((s) => s.now)
-  const forecast = useClock((s) => !!s.range?.geometry && s.range.end > s.now)
+  const rangeForecast = useClock((s) => !!s.range?.geometry && s.range.end > s.now)
+  const future = isFutureAt(at, now)
   const loading = useClock((s) => s.loading)
   const strip = useClock((s) => s.strip)
-  const empty = at !== null && !loading && nothingRecorded(strip)
+  const empty = at !== null && !future && !loading && nothingRecorded(strip)
   const weatherOnly = empty && !!strip?.weather // years back, the memory may hold only the weather
   return (
     <div className="flex min-w-0 flex-col justify-center gap-0.5 leading-none">
@@ -54,13 +57,18 @@ function MomentLabel() {
           <span className="live-dot size-2 rounded-full bg-sodium" aria-hidden="true" />
           Live
         </span>
+      ) : future ? (
+        <span className="flex items-center gap-1 truncate text-[12px] text-forecast">
+          <CloudSunIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          {loading ? "Reading the forecast" : `Forecast, ${relativeMoment(at, now)}`}
+        </span>
       ) : (
         <span className={cn("flex items-center gap-1 truncate text-[12px]", empty && !weatherOnly ? "text-signal" : "text-muted-foreground")}>
           <HistoryIcon className="size-3.5 shrink-0" aria-hidden="true" />
-          {forecast ? "Forecast" : weatherOnly ? "Only the weather is held" : empty ? "No record of this moment" : loading ? "Reading the twin's memory" : ago(at, now)}
+          {rangeForecast ? "Forecast" : weatherOnly ? "Only the weather is held" : empty ? "No record of this moment" : loading ? "Reading the twin's memory" : relativeMoment(at, now)}
         </span>
       )}
-      <span className={cn("truncate font-readout text-[17px] font-semibold", at !== null && "text-sodium")}>
+      <span className={cn("truncate font-readout text-[17px] font-semibold", future ? "text-forecast" : at !== null && "text-sodium")}>
         {fmtMoment(at ?? now)}
       </span>
     </div>
@@ -165,27 +173,45 @@ const dayLabel = (t: number) =>
   new Date(t).toLocaleDateString("en-GB", { timeZone: "Asia/Nicosia", day: "numeric", month: "short", year: "numeric" })
 
 // Go to a day, at the same time of day as the clock shows: back to the oldest weather the memory
-// holds, which can be years before the devices' 62 days.
+// holds, or ahead to the active weather forecast horizon.
 function GoToDay() {
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState("")
   const now = useClock((s) => s.now)
   const floor = useClock((s) => earliest(s))
+  const ceiling = useClock((s) => latest(s))
   const devices = useClock((s) => devicesFrom(s))
   const geometry = useClock((s) => !!s.range?.geometry)
   if (geometry) return null
   const min = toWall(floor).slice(0, 10)
-  const max = toWall(now).slice(0, 10)
-  const bad = !value ? "Choose a day." : value < min ? `The clock goes back to ${dayLabel(floor)}.` : value > max ? "That day hasn't come yet." : null
+  const max = toWall(ceiling).slice(0, 10)
+  const hasForecast = ceiling > now + 3600e3
+  const quickDays = [
+    { label: "Today", day: toWall(now).slice(0, 10) },
+    { label: "Tomorrow", day: toWall(now + DAY).slice(0, 10) },
+    { label: "+3 days", day: toWall(now + 3 * DAY).slice(0, 10) },
+    { label: "+7 days", day: toWall(now + 7 * DAY).slice(0, 10) },
+  ].filter((q) => q.day <= max)
+  const bad = !value
+    ? "Choose a day."
+    : value < min
+      ? `The clock goes back to ${dayLabel(floor)}.`
+      : value > max
+        ? (hasForecast ? `The weather forecast reaches to ${dayLabel(ceiling)}.` : "That day hasn't come yet.")
+        : null
+
+  function jumpTo(dayStr: string) {
+    const s = useClock.getState()
+    setAt(fromWall(`${dayStr}T${toWall(s.at ?? s.now).slice(11)}`))
+    setOpen(false)
+    if (!s.expanded) setExpanded(true)
+    focusClock("track")
+  }
 
   function go(e: FormEvent) {
     e.preventDefault()
     if (bad) return
-    const s = useClock.getState()
-    setAt(fromWall(`${value}T${toWall(s.at ?? s.now).slice(11)}`))
-    setOpen(false)
-    if (!s.expanded) setExpanded(true)
-    focusClock("track")
+    jumpTo(value)
   }
 
   return (
@@ -200,14 +226,25 @@ function GoToDay() {
         </TooltipTrigger>
         <TooltipContent>Go to a day</TooltipContent>
       </Tooltip>
-      <PopoverContent align="end" className="w-72">
+      <PopoverContent align="end" className="w-76">
         <form onSubmit={go} className="flex flex-col gap-3">
           <PopoverHeader>
             <PopoverTitle>Go to a day</PopoverTitle>
             <PopoverDescription>
-              Back to {dayLabel(floor)}.{floor < devices ? ` Before ${dayLabel(devices)} only the weather is held.` : ""}
+              Back to {dayLabel(floor)}{hasForecast ? `, or ahead to ${dayLabel(ceiling)} for the weather forecast` : ""}.
+              {floor < devices ? ` Before ${dayLabel(devices)} only the weather is held.` : ""}
             </PopoverDescription>
           </PopoverHeader>
+          {quickDays.length > 1 && (
+            <div className="flex flex-wrap gap-1.5">
+              {quickDays.map((q) => (
+                <Button key={q.label} type="button" variant={value === q.day ? "secondary" : "outline"} size="xs"
+                  onClick={() => jumpTo(q.day)}>
+                  {q.label}
+                </Button>
+              ))}
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="clock-day">Day</Label>
             <Input id="clock-day" type="date" min={min} max={max} value={value} aria-invalid={!!value && !!bad}
@@ -259,9 +296,10 @@ function LiveButton() {
   if (live) return null
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button size="sm" className="h-7 gap-1.5 px-2.5" onClick={() => { goLive(); focusClock(useClock.getState().expanded ? "track" : "toggle") }} />}>
+      <TooltipTrigger render={<Button size="sm" className="h-7 gap-1.5 px-2 @[460px]:px-2.5" onClick={() => { goLive(); focusClock(useClock.getState().expanded ? "track" : "toggle") }} />}>
         <RadioIcon data-icon="inline-start" />
-        Back to live
+        <span className="hidden @[460px]:inline">Back to live</span>
+        <span className="@[460px]:hidden">Live</span>
       </TooltipTrigger>
       <TooltipContent>Back to now <Kbd>L</Kbd></TooltipContent>
     </Tooltip>
@@ -297,6 +335,12 @@ function PlayButton() {
 export function CityClock() {
   const g = useGeometry()
   const expanded = useClock((s) => s.expanded)
+  const at = useClock((s) => s.at)
+  const now = useClock((s) => s.now)
+  const future = isFutureAt(at, now)
+  const strip = useClock((s) => s.strip)
+  const forecastProvider = useClock((s) => s.track?.forecastProvider)
+  const providerShort = strip?.forecast?.short ?? forecastProvider?.short
   const range = useClock((s) => s.range)
   const speed = useClock((s) => s.speed)
   const playing = useClock((s) => s.playing)
@@ -313,7 +357,10 @@ export function CityClock() {
       <section
         id={CLOCK_ID}
         aria-label="City clock"
-        className="@container panel-float pointer-events-auto flex w-full max-w-[860px] flex-col justify-between rounded-xl px-2.5 pt-2 pb-1.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1"
+        className={cn(
+          "@container panel-float pointer-events-auto flex w-full max-w-[860px] flex-col justify-between rounded-xl px-2.5 pt-2 pb-1.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1",
+          future && "border-forecast/50",
+        )}
         style={{ height: CLOCK_H }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && !e.defaultPrevented && !(e.target as HTMLElement).closest("[role=menu]")) {
@@ -325,8 +372,13 @@ export function CityClock() {
       >
         <div className="flex h-[34px] min-w-0 items-center gap-1.5">
           <PlayButton />
-          <div className="min-w-0 shrink pl-1"><MomentLabel /></div>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+          <div className="min-w-0 flex-1 pl-1"><MomentLabel /></div>
+          <div className="flex shrink-0 items-center justify-end gap-1">
+            {future && providerShort && (
+              <Badge variant="outline" className="hidden h-6 border-forecast/40 bg-forecast/10 text-forecast @[760px]:inline-flex">
+                {providerShort}
+              </Badge>
+            )}
             {range && (
               <span className="hidden min-w-0 @[560px]:flex">
                 <Chip icon={FilmIcon} onClose={() => { clearRange(); goLive(); focusClock("play") }} closeLabel="Close the replay">

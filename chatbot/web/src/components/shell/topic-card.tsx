@@ -10,16 +10,20 @@ import { FromSources } from "@/components/sources/from-sources"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { send, useChat } from "@/lib/chat"
-import { useClock } from "@/lib/clock"
+import { isFutureAt, useClock } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { PHONE_GAP, setChatOpen, useLayout } from "@/lib/layout"
 import { selectTopic, useTopics } from "@/lib/registries/topics"
+import { cn } from "@/lib/utils"
 
 export function TopicCard() {
   const topic = useTopics((s) => s.list.find((t) => t.id === s.active) ?? null)
   const sections = useTopics((s) => s.sections)
   const busy = useChat((s) => s.busy)
-  const past = useClock((s) => s.at !== null)
+  const at = useClock((s) => s.at)
+  const now = useClock((s) => s.now)
+  const future = isFutureAt(at, now)
+  const past = at !== null && !future
   const g = useGeometry()
   const box = useRef<HTMLElement>(null)
   const shown = !!topic && g.cardShown
@@ -38,8 +42,8 @@ export function TopicCard() {
   const close = () => { selectTopic(null); focusChips() }
   const deeper = topic.deeper?.() ?? null
   const question = topic.ask?.()
-  // "Parking now", or at the clock's moment "Parking then".
-  const title = topic.title ?? `${topic.label} ${past ? "then" : "now"}`
+  // "Parking now", "Parking then", or "Parking forecast".
+  const title = topic.title ?? `${topic.label} ${future ? "forecast" : past ? "then" : "now"}`
   const style = g.desktop
     ? { left: g.left, bottom: g.cardBottom, width: g.sideW }
     : { left: PHONE_GAP, right: PHONE_GAP, bottom: PHONE_GAP, maxHeight: "50%" }
@@ -48,12 +52,15 @@ export function TopicCard() {
     <section
       ref={box}
       aria-labelledby="topic-card-title"
-      className="panel-float absolute z-20 flex flex-col overflow-hidden rounded-xl motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
+      className={cn(
+        "panel-float absolute z-20 flex flex-col overflow-hidden rounded-xl motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2",
+        future && "border-forecast/40",
+      )}
       style={style}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close() } }}
     >
       <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line pr-2 pl-4">
-        <topic.icon className="size-4 shrink-0 text-sodium" aria-hidden="true" />
+        <topic.icon className={cn("size-4 shrink-0", future ? "text-forecast" : "text-sodium")} aria-hidden="true" />
         <h2 id="topic-card-title" className="min-w-0 flex-1 truncate text-[14px] font-semibold">{title}</h2>
         <Tooltip>
           <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Close ${title.toLowerCase()}`} onClick={close} />}>

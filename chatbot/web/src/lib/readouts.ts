@@ -3,7 +3,7 @@
    all say it the same way. */
 import { useMemo } from "react"
 
-import { useClock, type Strip } from "@/lib/clock"
+import { isFutureAt, useClock, type Strip } from "@/lib/clock"
 import { skyAt } from "@/lib/map/sky"
 import { weatherWord, type Weather } from "@/lib/weather/look"
 
@@ -16,11 +16,14 @@ export const AIR_BANDS = ["very_low", "low", "medium", "high", "very_high"] as c
 
 export const cap = (s: string) => s.replace(/^./, (c) => c.toUpperCase())
 
-// The strip at the clock's moment, and whether that moment is now.
+// The strip at the clock's moment, and whether that moment is now, past, or future.
 export function useStrip() {
   const strip = useClock((s) => s.strip)
-  const past = useClock((s) => s.at !== null)
-  return { strip, past, loading: strip === null }
+  const at = useClock((s) => s.at)
+  const now = useClock((s) => s.now)
+  const future = isFutureAt(at, now)
+  const past = at !== null && !future
+  return { strip, past, future, live: at === null, loading: strip === null }
 }
 
 // The real sky at the clock's moment: when it gets dark (or light) next.

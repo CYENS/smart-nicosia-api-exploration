@@ -95,6 +95,8 @@ class Environment:
     def stations(self, at: datetime | None) -> tuple[list[dict], str | None]:
         """Each air station's readings at a moment (None: now), by the live rules: a station
         that had gone quiet by then is left out. Returns (stations, a note when none)."""
+        if at is not None and at > self.now() + timedelta(minutes=1):
+            return [], "future moment: stations are not predicted yet"
         if self.city is None:
             return [], "the city's stations are not connected"
         if at is None:
@@ -154,7 +156,8 @@ class Environment:
         rows, note = self.stations(at)
         notes = [note] if note else []
         used, left, extras, city_note = [], [], {}, None
-        if metric in REFERENCE_METRICS:
+        future = at is not None and at > self.now() + timedelta(minutes=1)
+        if not future and metric in REFERENCE_METRICS:
             try:
                 used, left = self.measured.for_surface(metric, at)
             except Exception as e:  # noqa: BLE001 - the city sensors and the model still stand

@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from chatbot.environment.service import SOURCES, TZ
 from chatbot.environment.surfaces import METRICS
+from chatbot.moments import is_future
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
 from chatbot.web import WebError
@@ -59,8 +60,13 @@ def stations(request: Request, at: str | None = AT) -> dict:
     network's reference stations) with their readings at a moment, from what the twin has read
     and recorded (never asking the services), the rain of the last hour at each Met station, and
     where it comes from."""
+    agent = agent_of(request)
     when = moment(request, at)
-    m = agent_of(request).environment.measured
+    m = agent.environment.measured
+    if is_future(when, agent.city.now()):
+        return {"at": when.astimezone(TZ).strftime("%Y-%m-%dT%H:%M"), "future": True,
+                "stations": [], "feeds": {"met": _feed(m.met_status), "eea": _feed(m.eea_status)},
+                "sources": [SOURCES["met_stations"], SOURCES["eea_air"]]}
     rows = m.readings_at(when)
     rain = m.rain_last_hour(when)
     for r in rows:
@@ -83,7 +89,10 @@ def compare(request: Request, sensor: str | None = Query(None, max_length=60),
     """How the city's air sensors compare with the reference stations over the past days: one
     sensor's (sensor=), those compared with one station (station=), or all."""
     when = moment(request, at)
-    env = agent_of(request).environment
+    agent = agent_of(request)
+    if is_future(when, agent.city.now()):
+        return {"days": days, "rows": []}
+    env = agent.environment
     rows = env.measured.compare(env.city_sensors(), days=days, end=when)
     if sensor:
         rows = [r for r in rows if r["sensor_id"].lower() == sensor.lower()]

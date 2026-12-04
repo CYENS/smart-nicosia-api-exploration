@@ -1,0 +1,74 @@
+{
+  "type": "Feature",
+  "geometry": { "type": "Point", "coordinates": [33.3615, 35.1725, 150] },
+  "properties": {
+    "meta": { "updated_at": "2026-11-23T00:00:00Z" },
+    "timeseries": [
+      {
+        "time": "2026-11-23T10:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 21.3,
+              "cloud_area_fraction": 20.0,
+              "cloud_area_fraction_low": 5.0,
+              "cloud_area_fraction_medium": 10.0,
+              "cloud_area_fraction_high": 10.0,
+              "fog_area_fraction": 0.0,
+              "relative_humidity": 46.0,
+              "ultraviolet_index_clear_sky": 4.1,
+              "wind_from_direction": 280.0,
+              "wind_speed": 4.5
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "fair_day" },
+            "details": { "precipitation_amount": 0.0, "probability_of_precipitation": 5.0 }
+          }
+        }
+      },
+      {
+        "time": "2026-11-24T10:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 18.7,
+              "cloud_area_fraction": 88.0,
+              "cloud_area_fraction_low": 70.0,
+              "cloud_area_fraction_medium": 40.0,
+              "cloud_area_fraction_high": 20.0,
+              "fog_area_fraction": 65.0,
+              "relative_humidity": 82.0,
+              "ultraviolet_index_clear_sky": 3.0,
+              "wind_from_direction": 240.0,
+              "wind_speed": 6.0
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "heavyrainandthunder" },
+            "details": { "precipitation_amount": 4.2, "probability_of_precipitation": 85.0 }
+          }
+        }
+      },
+      {
+        "time": "2026-11-27T12:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 19.5,
+              "cloud_area_fraction": 50.0,
+              "fog_area_fraction": 0.0,
+              "relative_humidity": 55.0,
+              "wind_from_direction": 300.0,
+              "wind_speed": 3.0
+            }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "rain" },
+            "details": { "precipitation_amount": 3.0, "probability_of_precipitation": 60.0 }
+          }
+        }
+      }
+    ]
+  }
+}

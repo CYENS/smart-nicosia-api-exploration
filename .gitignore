@@ -11,6 +11,7 @@ data/*.lock
 data/*.log*
 data/collector_controls.json
 data/voice_settings.json
+data/weather_settings.json
 data/archive/
 collector.toml
 

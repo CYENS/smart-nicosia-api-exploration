@@ -1,0 +1,50 @@
+{
+  "lat": 35.1725,
+  "lon": 33.3615,
+  "timezone": "Asia/Nicosia",
+  "hourly": [
+    {
+      "dt": 1795428000,
+      "temp": 20.4,
+      "feels_like": 19.9,
+      "humidity": 48,
+      "uvi": 3.8,
+      "clouds": 15,
+      "visibility": 10000,
+      "wind_speed": 4.0,
+      "wind_deg": 275,
+      "pop": 0.1,
+      "weather": [{ "id": 801, "main": "Clouds", "description": "few clouds" }]
+    },
+    {
+      "dt": 1795514400,
+      "temp": 17.8,
+      "feels_like": 17.2,
+      "humidity": 76,
+      "uvi": 2.4,
+      "clouds": 90,
+      "visibility": 5500,
+      "wind_speed": 6.5,
+      "wind_deg": 230,
+      "pop": 0.75,
+      "rain": { "1h": 2.1 },
+      "weather": [{ "id": 501, "main": "Rain", "description": "moderate rain" }]
+    }
+  ],
+  "daily": [
+    {
+      "dt": 1795773600,
+      "sunrise": 1795753740,
+      "sunset": 1795790160,
+      "temp": { "day": 21.0, "min": 12.2, "max": 22.1 },
+      "feels_like": { "day": 20.5 },
+      "humidity": 52,
+      "wind_speed": 3.5,
+      "wind_deg": 295,
+      "clouds": 30,
+      "pop": 0.2,
+      "uvi": 3.9,
+      "weather": [{ "id": 802, "main": "Clouds", "description": "scattered clouds" }]
+    }
+  ]
+}

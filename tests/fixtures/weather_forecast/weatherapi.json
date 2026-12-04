@@ -1,0 +1,53 @@
+{
+  "location": { "name": "Nicosia", "tz_id": "Asia/Nicosia" },
+  "forecast": {
+    "forecastday": [
+      {
+        "date": "2026-11-23",
+        "day": { "maxtemp_c": 22.4, "mintemp_c": 12.1, "uv": 4.5 },
+        "astro": { "sunrise": "06:28 AM", "sunset": "04:36 PM" },
+        "hour": [
+          {
+            "time": "2026-11-23 12:00",
+            "temp_c": 21.8,
+            "feelslike_c": 21.2,
+            "is_day": 1,
+            "condition": { "code": 1003, "text": "Partly cloudy" },
+            "wind_kph": 15.1,
+            "wind_degree": 285,
+            "precip_mm": 0.0,
+            "snow_cm": 0.0,
+            "humidity": 44,
+            "cloud": 25,
+            "vis_km": 10.0,
+            "chance_of_rain": 10,
+            "uv": 4.2
+          }
+        ]
+      },
+      {
+        "date": "2026-11-24",
+        "day": { "maxtemp_c": 19.2, "mintemp_c": 13.0, "uv": 3.0 },
+        "astro": { "sunrise": "06:29 AM", "sunset": "04:36 PM" },
+        "hour": [
+          {
+            "time": "2026-11-24 12:00",
+            "temp_c": 18.6,
+            "feelslike_c": 18.0,
+            "is_day": 1,
+            "condition": { "code": 1189, "text": "Moderate rain" },
+            "wind_kph": 21.6,
+            "wind_degree": 240,
+            "precip_mm": 2.4,
+            "snow_cm": 0.0,
+            "humidity": 79,
+            "cloud": 88,
+            "vis_km": 6.0,
+            "chance_of_rain": 80,
+            "uv": 2.5
+          }
+        ]
+      }
+    ]
+  }
+}

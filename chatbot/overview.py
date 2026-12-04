@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 from collector.interpret import caqi_band
 
 from chatbot.context import MAP_KEYS, WEATHER_PAST_DAYS, dust_history, weather, weather_history
-from chatbot.moments import Moments
+from chatbot.moments import Moments, frame_of, is_future, label, local_iso
+from chatbot.weather_forecast import WeatherForecastService
 from chatbot.weather_memory import WeatherMemory, weather_of
 from chatbot.settings import TIMEZONE
 from chatbot.store import point
@@ -57,6 +58,24 @@ def cached(key: str, ttl_s: float, fn: Callable[[], Any],
         if keep is None or keep(value):
             _cache[key] = (time.time(), value)
     return value
+
+
+def invalidate_weather_cache() -> None:
+    """Drop cached live/history weather after an admin provider switch."""
+    with _lock:
+        for k in ("weather", "weather_history", "dust_history"):
+            _cache.pop(k, None)
+
+
+def forecast_of(agent) -> WeatherForecastService:
+    """The agent's weather forecast service (created on first use)."""
+    wf = getattr(agent, "weather_forecast", None)
+    if wf is None:
+        wf = WeatherForecastService(agent.settings, on_change=invalidate_weather_cache)
+        agent.weather_forecast = wf
+    elif wf.on_change is None:
+        wf.on_change = invalidate_weather_cache
+    return wf
 
 
 def last_read(key: str) -> tuple[float, bool] | None:
@@ -99,11 +118,24 @@ def live_strip(agent: Agent) -> dict:
         median = statistics.median(stations)
         out["air"] = {"caqi": round(median), "band": caqi_band(median), "stations": len(stations)}
 
-    sky = cached("weather", WEATHER_TTL_S, lambda: weather(agent.settings))
-    if sky:
-        now = sky["now"]
-        out["weather"] = {"temp_c": now["temp_c"], "sky": now["sky"], "daylight": now["daylight"],
-                          **{k: now.get(k) for k in MAP_KEYS}}
+    wf = forecast_of(agent)
+    spec = wf.active_spec()
+    if spec.id != "open_meteo_best":
+        now_dt = agent.city.now()
+        fnow = wf.at(now_dt, now_dt)
+        if fnow is not None:
+            out["weather"] = {
+                "temp_c": fnow["temp_c"], "sky": fnow["sky"], "daylight": fnow["daylight"],
+                **{k: fnow.get(k) for k in MAP_KEYS},
+                "provider": spec.id, "provider_name": spec.name,
+            }
+    if "weather" not in out:
+        sky = cached("weather", WEATHER_TTL_S, lambda: weather(agent.settings))
+        if sky:
+            now = sky["now"]
+            out["weather"] = {"temp_c": now["temp_c"], "sky": now["sky"], "daylight": now["daylight"],
+                              **{k: now.get(k) for k in MAP_KEYS},
+                              "provider": "open_meteo_best", "provider_name": spec.name if spec.id == "open_meteo_best" else "Open-Meteo (Best match)"}
 
     if agent.registers.ready:
         out["registers"] = {"buildings": len(agent.registers.records())}
@@ -150,12 +182,52 @@ def past_weather(memory: WeatherMemory | None, settings, now: datetime,
     return sky
 
 
+def future_weather(agent: Agent, at: datetime, now: datetime) -> dict | None:
+    """The forecasted weather at a future moment from the active forecast provider."""
+    return forecast_of(agent).at(at, now)
+
+
 def strip_at(agent: Agent, at: datetime) -> dict:
-    """The strip as it was at a past moment, from the twin's memory: lamps lit, free parking,
-    full bins, air and the modelled weather of that hour. Registers have no history, so they
-    read as they are now."""
+    """The strip as it was at a past moment (from memory), or at a future moment (forecast
+    weather; sensors are marked not predicted yet)."""
+    now = agent.city.now()
+    if is_future(at, now):
+        frame = frame_of(at)
+        wf = forecast_of(agent)
+        spec = wf.active_spec()
+        cfg = wf.config()
+        unknown = {"unknown": True, "future": True, "reason": "not predicted yet"}
+        out: dict = {
+            "at": local_iso(frame),
+            "label": label(frame),
+            "live": False,
+            "future": True,
+            "lights": dict(unknown),
+            "parking": dict(unknown),
+            "bins": dict(unknown),
+            "air": dict(unknown),
+            "forecast": {
+                "provider": spec.id,
+                "provider_name": spec.name,
+                "short": spec.short,
+                "tier": spec.tier,
+                "horizon_days": cfg.horizon_days,
+                "predicted": ["weather"],
+            },
+        }
+        w = future_weather(agent, at, now)
+        if w:
+            out["weather"] = {
+                "temp_c": w["temp_c"], "sky": w["sky"], "daylight": w["daylight"],
+                **{k: w.get(k) for k in MAP_KEYS},
+                "provider": w.get("provider"), "provider_name": w.get("provider_name"),
+                "forecast": True, "step_hours": w.get("step_hours", 1),
+            }
+        if agent.registers and agent.registers.ready:
+            out["registers"] = {"buildings": len(agent.registers.records())}
+        return out
     out = moments_of(agent).strip_at(
-        at, past_weather(weather_of(agent), agent.settings, agent.city.now(), at))
+        at, past_weather(weather_of(agent), agent.settings, now, at))
     if agent.registers and agent.registers.ready:
         out["registers"] = {"buildings": len(agent.registers.records())}
     return out

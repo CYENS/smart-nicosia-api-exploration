@@ -56,6 +56,10 @@ class OutOfRange(ValueError):
 # clock reaches that far, past MAX_DAYS, to show the weather of any day it holds. Devices there
 # read as unknown, by the memory's rule.
 WEATHER_REACH: Callable[[], datetime | None] | None = None
+# How far into the future the active weather forecast reaches (chatbot/weather_forecast.py), set by
+# the server.
+FORECAST_REACH: Callable[[datetime], datetime | None] | None = None
+DEFAULT_FORECAST_DAYS = 7
 
 
 def reach(now: datetime) -> datetime:
@@ -71,7 +75,25 @@ def reach(now: datetime) -> datetime:
     return min(floor, oldest) if oldest is not None else floor
 
 
-def parse_at(value: str | int | float | None, now: datetime) -> datetime | None:
+def forecast_reach(now: datetime) -> datetime:
+    """The furthest future moment the clock reaches for weather forecasts."""
+    fallback = now + timedelta(days=DEFAULT_FORECAST_DAYS)
+    if FORECAST_REACH is not None:
+        try:
+            ceiling = FORECAST_REACH(now)
+            if ceiling is not None:
+                return ceiling
+        except Exception:  # noqa: BLE001 - fallback horizon stands
+            log.debug("forecast reach unknown", exc_info=True)
+    return fallback
+
+
+def is_future(at: datetime | None, now: datetime) -> bool:
+    """True when `at` lies beyond the 1-minute live window in the future."""
+    return at is not None and at > now + timedelta(minutes=1)
+
+
+def parse_at(value: str | int | float | None, now: datetime, *, allow_future: bool = False) -> datetime | None:
     """A moment from the page or a tool: epoch milliseconds, or ISO local time (Nicosia) or with
     an offset. None (or a moment within a minute of now) means live. Raises OutOfRange."""
     if value is None or value == "":
@@ -85,7 +107,15 @@ def parse_at(value: str | int | float | None, now: datetime) -> datetime | None:
             raise OutOfRange(f"can't read {value!r} as a moment (use 2026-11-21T21:00)") from None
         t = t.replace(tzinfo=TZ) if t.tzinfo is None else t
     if t > now + timedelta(minutes=1):
-        raise OutOfRange("that moment is in the future; the clock shows the past and now")
+        if not allow_future:
+            raise OutOfRange("that moment is in the future; the clock shows the past and now")
+        ceiling = forecast_reach(now)
+        if t > ceiling + timedelta(minutes=1):
+            raise OutOfRange(
+                f"that moment is too far in the future; the weather forecast reaches to "
+                f"{ceiling.astimezone(TZ):%d %b %Y}"
+            )
+        return t
     if t >= now - timedelta(minutes=1):
         return None
     floor = reach(now)

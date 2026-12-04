@@ -33,6 +33,7 @@ WIND_LATS = (34.92, 35.045, 35.17, 35.295, 35.42)
 WIND_LONS = (33.06, 33.21, 33.36, 33.51, 33.66)
 AIR_VARS = {"pm2_5": "pm2_5", "pm10": "pm10", "no2": "nitrogen_dioxide", "o3": "ozone"}
 PAST_DAYS = 92  # how far back Open-Meteo's forecast archive reaches with start_date
+FORECAST_DAYS = 16  # how far ahead Open-Meteo's forecast grids reach
 TTL_TODAY_S = 3600
 TTL_PAST_S = 24 * 3600
 CACHE_DAYS = 64
@@ -108,7 +109,12 @@ class ModelGrids:
         """The lattice's values at the local hour holding `at`: {"points", "time", <var>:
         [per point]}. None when Open-Meteo has nothing for that hour."""
         local = at.astimezone(TZ)
-        if local.date() < self._now().astimezone(TZ).date() - timedelta(days=PAST_DAYS):
+        today = self._now().astimezone(TZ).date()
+        if local.date() < today - timedelta(days=PAST_DAYS):
+            return None
+        if local.date() > today + timedelta(days=FORECAST_DAYS):
+            return None
+        if which == "air" and local.date() > today + timedelta(days=5):
             return None
         data = self._day(which, local.date())
         stamp = local.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M")

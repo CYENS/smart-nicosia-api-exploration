@@ -91,8 +91,12 @@ async def lifespan(app: FastAPI):
                             record_default=settings.record)
     app.state.collectors = collectors
     # The clock reaches as far back as the memory holds the weather; a weather backfill that
-    # ends shows its hours at once.
+    # ends shows its hours at once. And it reaches into the future up to the forecast horizon.
     moments.WEATHER_REACH = agent.weather_memory.oldest
+    moments.FORECAST_REACH = agent.weather_forecast.horizon
+    from chatbot import overview
+
+    agent.weather_forecast.on_change = overview.invalidate_weather_cache
     collectors.on_weather_change = agent.weather_memory.forget
     collectors.start()
     log.info("twin's memory: %s (recording %s, full collection %s)", memory.path,

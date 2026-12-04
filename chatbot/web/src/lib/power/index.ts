@@ -9,7 +9,7 @@
 import { ZapIcon } from "lucide-react"
 import { create } from "zustand"
 
-import { useClock, toWall } from "@/lib/clock"
+import { isFutureAt, toWall, useClock } from "@/lib/clock"
 import { KINDS } from "@/lib/entities"
 import { setTrackMarks } from "@/lib/registries/track-marks"
 
@@ -79,10 +79,13 @@ export function loadPast(at: number): Promise<void> {
   )
 }
 
-// The snapshot for the clock's moment: live, or the past one once it has loaded.
+// The snapshot for the clock's moment: live, or the past one once it has loaded (null in future).
 export function useGridAt(): Load | null {
-  const past = useClock((s) => s.at !== null)
-  return usePower((s) => (past ? s.past : s.live))
+  const at = useClock((s) => s.at)
+  const now = useClock((s) => s.now)
+  const future = isFutureAt(at, now)
+  const past = at !== null && !future
+  return usePower((s) => (future ? null : past ? s.past : s.live))
 }
 
 export function hm(iso: string) {
@@ -102,6 +105,8 @@ if (typeof window !== "undefined") {
   void loadLive()
   window.setInterval(() => { if (document.visibilityState === "visible") void loadLive() }, REFRESH_MS)
   useClock.subscribe((s, prev) => {
-    if (s.at !== null && (prev.at === null || quarterKey(s.at) !== quarterKey(prev.at))) void loadPast(s.at)
+    if (s.at !== null && !isFutureAt(s.at, s.now) && (prev.at === null || isFutureAt(prev.at, s.now) || quarterKey(s.at) !== quarterKey(prev.at))) {
+      void loadPast(s.at)
+    }
   })
 }

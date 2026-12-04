@@ -7,7 +7,7 @@ import { useId } from "react"
 import { FromSources } from "@/components/sources/from-sources"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ago, useClock } from "@/lib/clock"
+import { ago, isFutureAt, useClock } from "@/lib/clock"
 import type { Entity } from "@/lib/entities"
 import { inspect } from "@/lib/inspector"
 import {
@@ -114,13 +114,17 @@ function Readout({ label, value, unit, hint }: { label: string; value: string; u
 
 function OutsidePower() {
   const load = useGridAt()
-  const past = useClock((s) => s.at !== null)
+  const at = useClock((s) => s.at)
   const clockNow = useClock((s) => s.now)
+  const future = isFutureAt(at, clockNow)
+  const past = at !== null && !future
   const titleId = useId()
   const snap = load?.snap ?? null
   const n = snap?.now ?? null
   let body
-  if (!snap) {
+  if (future) {
+    body = <p className="text-[13px] text-muted-foreground">The island's power isn't predicted yet. Return to live for current grid figures.</p>
+  } else if (!snap) {
     body = load?.status === "error"
       ? <p className="text-[13px] text-signal">The grid's figures can't be read just now. Try again in a few minutes.</p>
       : <div className="flex flex-col gap-2" aria-label="Loading"><Skeleton className="h-5 w-3/4" /><Skeleton className="h-12 w-full" /></div>
@@ -158,7 +162,7 @@ function OutsidePower() {
     <section aria-labelledby={titleId} className="flex flex-col gap-2.5 border-t border-line pt-3">
       <h3 id={titleId} className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
         <ZapIcon className="size-3.5 text-sodium" aria-hidden="true" />
-        The island's power {past ? "then" : "now"}
+        {future ? "The island's power (forecast)" : past ? "The island's power then" : "The island's power now"}
       </h3>
       {body}
       {n && (

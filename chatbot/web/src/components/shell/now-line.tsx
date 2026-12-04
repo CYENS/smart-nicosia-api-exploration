@@ -3,14 +3,14 @@
    the city clock folded up: the time, or the moment the twin shows in sodium with the way back
    to live, and the button that shows the clock's track. The clock's keys live here, so they
    work whether the track shows or not: T puts the keyboard on the track, L goes back to live. */
-import { ChevronDownIcon, ChevronUpIcon, HistoryIcon, RadioIcon, SunIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronUpIcon, CloudSunIcon, HistoryIcon, RadioIcon, SunIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { MoonGlyph } from "@/components/moon-glyph"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { compareAt, compareName, fmtMoment, fmtTime, focusClock, goLive, setExpanded, useClock } from "@/lib/clock"
+import { compareAt, compareName, fmtMoment, fmtTime, focusClock, goLive, isFutureAt, setExpanded, useClock } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { typing } from "@/lib/hooks"
 import { GAP, PHONE_GAP, ROW_H } from "@/lib/layout"
@@ -49,6 +49,7 @@ function useClockKeys() {
 // What the clock says to a screen reader once it settles on a moment.
 function useAnnouncement() {
   const at = useClock((s) => s.at)
+  const now = useClock((s) => s.now)
   const loading = useClock((s) => s.loading)
   const strip = useClock((s) => s.strip)
   const [text, setText] = useState("")
@@ -56,6 +57,11 @@ function useAnnouncement() {
     const t = window.setTimeout(() => {
       if (at === null) setText("Live: the twin shows now")
       else if (!loading) {
+        if (isFutureAt(at, now)) {
+          const provider = strip?.forecast?.short ? ` from ${strip.forecast.short}` : ""
+          setText(`Showing forecast for ${fmtMoment(at, { year: true })}${provider}. Weather is predicted; city sensors are not predicted yet`)
+          return
+        }
         const note = !nothingRecorded(strip) ? "" : strip?.weather
           ? ". The twin's memory holds only the weather for this moment"
           : ". The twin's memory holds nothing for this moment"
@@ -63,7 +69,7 @@ function useAnnouncement() {
       }
     }, 700)
     return () => window.clearTimeout(t)
-  }, [at, loading, strip])
+  }, [at, now, loading, strip])
   return text
 }
 
@@ -74,7 +80,7 @@ function joined(parts: (React.ReactElement | null | undefined | false | "")[]) {
 
 export function NowLine() {
   const g = useGeometry()
-  const { strip, past } = useStrip()
+  const { strip, past, future } = useStrip()
   const sky = useSky()
   const at = useClock((s) => s.at)
   const now = useClock((s) => s.now)
@@ -108,7 +114,10 @@ export function NowLine() {
 
   return (
     <div
-      className="panel-float absolute z-20 flex items-center gap-0.5 rounded-xl p-0.5"
+      className={cn(
+        "panel-float absolute z-20 flex items-center gap-0.5 rounded-xl p-0.5",
+        future && "border-forecast/50",
+      )}
       style={g.desktop ? { top: GAP, right: GAP, height: ROW_H } : { top: g.nowTop, right: PHONE_GAP, height: ROW_H }}
     >
       {hasOutside && (
@@ -118,7 +127,7 @@ export function NowLine() {
               <button
                 type="button"
                 aria-pressed={outsideOpen}
-                aria-label={`${past ? "Outside then" : "Outside now"}: ${outsideLabel}. ${outsideOpen ? "Close" : "Open"} the Outside card`}
+                aria-label={`${future ? "Outside forecast" : past ? "Outside then" : "Outside now"}: ${outsideLabel}. ${outsideOpen ? "Close" : "Open"} the Outside card`}
                 onClick={() => selectTopic(outsideOpen ? null : "outside")}
                 className={cn(
                   "flex h-full items-center gap-2 rounded-[10px] px-2.5 text-[13.5px] whitespace-nowrap transition-colors outline-none",
@@ -157,7 +166,7 @@ export function NowLine() {
               data-clock-part={expanded ? undefined : "toggle"}
               aria-expanded={expanded}
               aria-controls={expanded ? CLOCK_ID : undefined}
-              aria-label={`${at === null ? `Live, ${fmtMoment(now)}` : `Showing ${fmtMoment(at)}`}. ${expanded ? "Hide" : "Show"} the city clock`}
+              aria-label={`${at === null ? `Live, ${fmtMoment(now)}` : `${future ? "Forecast, " : "Showing "}${fmtMoment(at)}`}. ${expanded ? "Hide" : "Show"} the city clock`}
               onClick={toggleClock}
               className={cn(
                 "flex h-full items-center gap-1.5 rounded-[10px] pr-1.5 pl-2.5 whitespace-nowrap transition-colors outline-none",
@@ -168,16 +177,23 @@ export function NowLine() {
         >
           {at === null ? (
             <span className="live-dot size-2 shrink-0 rounded-full bg-sodium" aria-hidden="true" />
+          ) : future ? (
+            <CloudSunIcon className="size-4 shrink-0 text-forecast" aria-hidden="true" />
           ) : (
             <HistoryIcon className="size-4 shrink-0 text-sodium" aria-hidden="true" />
           )}
-          <span className={cn("font-readout text-[15px] font-semibold", at !== null && "text-sodium")}>
+          <span className={cn("font-readout text-[15px] font-semibold", future ? "text-forecast" : at !== null && "text-sodium")}>
             {at === null ? fmtTime(now) : fmtMoment(at, { weekday: g.desktop })}
           </span>
+          {future && (
+            <span className="rounded bg-forecast/15 px-1.5 py-0.5 text-[11px] font-medium text-forecast">
+              Forecast
+            </span>
+          )}
           {vs && g.desktop && <span className="text-[12.5px] text-muted-foreground">vs {vs}</span>}
           {expanded ? <ChevronUpIcon className="size-4 text-muted-foreground" /> : <ChevronDownIcon className="size-4 text-muted-foreground" />}
         </TooltipTrigger>
-        <TooltipContent side="bottom">{expanded ? "Hide the city clock" : "Go back in time with the city clock"} <Kbd>T</Kbd></TooltipContent>
+        <TooltipContent side="bottom">{expanded ? "Hide the city clock" : "Explore past history or future weather forecasts"} <Kbd>T</Kbd></TooltipContent>
       </Tooltip>
 
       {at !== null && (

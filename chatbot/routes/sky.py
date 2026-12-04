@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from chatbot.moments import is_future, local_iso
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
 from chatbot.sky.bus_archive import archive_status
@@ -21,6 +22,9 @@ def sky_aircraft(request: Request, at: str | None = AT,
     agent = agent_of(request)
     when = moment(request, at)
     if when is not None:
+        if is_future(when, agent.city.now()):
+            return JSONResponse({"at": local_iso(when), "status": "future", "aircraft": [], "count": 0},
+                                headers={"Cache-Control": "max-age=300"})
         body = agent.sky.aircraft.at(when)
         return JSONResponse(body, headers={"Cache-Control": "max-age=300"})
     body = agent.sky.aircraft.with_followed(agent.sky.aircraft.snapshot(), follow)

@@ -32,7 +32,7 @@ def hazards(request: Request, at: str | None = Query(None, max_length=40),
     next two days' forecast, live), with the map features and legend."""
     agent = agent_of(request)
     try:
-        moment = parse_at(at, agent.city.now())
+        moment = parse_at(at, agent.city.now(), allow_future=True)
     except OutOfRange as e:
         raise HTTPException(400, str(e)) from None
     return _layer(agent, agent.hazards.moment(moment, days=days))

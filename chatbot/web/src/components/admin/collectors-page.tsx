@@ -17,6 +17,7 @@ import { Dot, JobRow, type Tone } from "@/components/admin/job-row"
 import { SourceLink } from "@/components/admin/source-link"
 import { UnlockButton } from "@/components/admin/unlock"
 import { VoiceSection } from "@/components/admin/voice-section"
+import { WeatherForecastSection } from "@/components/admin/weather-forecast-section"
 import { WeatherSection } from "@/components/admin/weather-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -426,6 +427,7 @@ export function CollectorsPage() {
                     onDismiss={() => setDismissedRunAt(runKey)}
                     onContinue={(opts) => openBackfillDialog(opts)}
                   />
+                  <WeatherForecastSection unlocked={report.admin.unlocked} />
                   <WeatherSection r={report} />
                   <VoiceSection unlocked={report.admin.unlocked} />
                   <Jobs r={report} />

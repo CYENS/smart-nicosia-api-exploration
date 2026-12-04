@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from chatbot.mobility.reports import (KIND_COLORS, KINDS, LEGEND, OLD, RECENT, SOURCE_NAMES, RoadReport,
                                       age_words, count_words, counts, features, local_text, sort_key,
                                       when_text)
-from chatbot.moments import label
+from chatbot.moments import is_future, label
 from chatbot.routes import agent_of
 from chatbot.routes.live import AT, moment
 
@@ -66,6 +66,16 @@ def road_reports(request: Request, at: str | None = AT) -> JSONResponse:
     if m is None or getattr(m, "reports", None) is None:
         raise HTTPException(404, "road reports aren't available in this deployment")
     when = moment(request, at)
+    if is_future(when, agent.city.now()):
+        kinds_meta = {k: {"label": v[0], "one": v[1], "many": v[2], "color": KIND_COLORS[k]} for k, v in KINDS.items()}
+        return JSONResponse(
+            {"type": "FeatureCollection", "features": [],
+             "meta": {"status": "unknown", "future": True, "at": local_text(when),
+                      "label": label(when), "feeds": {}, "legend": LEGEND, "kinds": kinds_meta,
+                      "counts": {}, "in_words": None, "total": 0, "recent": {}, "recent_words": None,
+                      "newest_jam": None, "long_closures": 0, "planned": 0, "list": []}},
+            headers={"Cache-Control": "max-age=300"},
+        )
     got = m.reports.at(when) if when is not None else m.reports.current()
     now = when or got["at"]
     reports = got["reports"]

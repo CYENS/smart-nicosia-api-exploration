@@ -10,8 +10,8 @@ import SunCalc from "suncalc"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import {
-  STEP_MS, compareAt, earliest, fmtMoment, fmtTime, goLive, setAt, spanMs, stepBy,
-  togglePlay, useClock, type Track,
+  STEP_MS, compareAt, earliest, fmtMoment, fmtTime, goLive, isFutureAt, latest, setAt, spanMs,
+  stepBy, togglePlay, useClock, type Track,
 } from "@/lib/clock"
 import { allTrackMarks, useTrackMarks, type TrackMark } from "@/lib/registries/track-marks"
 import { cn } from "@/lib/utils"
@@ -117,9 +117,14 @@ export function ClockTrack({ className }: { className?: string }) {
   const start = range?.start ?? end - spanMs(s.span)
   const ms = end - start
   const floor = range ? start : earliest(s)
+  const ceiling = range ? end : latest(s)
   const x = (t: number) => ((t - start) / ms) * width
   const at = s.at ?? s.now
+  const future = !range && isFutureAt(at, s.now)
   const other = compareAt(s)
+  const hasNow = !range && s.now > start && s.now < end
+  const futureStart = Math.max(start, s.now)
+  const futureEnd = Math.min(end, ceiling)
 
   const sky = useMemo(() => nights(start, end), [start, end])
   const marks = useMemo(() => ticks(start, end, ms), [start, end, ms])
@@ -162,8 +167,9 @@ export function ClockTrack({ className }: { className?: string }) {
     setHover(Math.max(start, Math.min(end, t)))
   }
 
-  const hoverInfo = hover !== null ? describe(hover, s.track, s.pins, flags, ms / width) : null
+  const hoverInfo = hover !== null ? describe(hover, s.track, s.pins, flags, ms / width, s.now) : null
   const live = s.at === null
+  const nowX = hasNow ? x(s.now) : null
 
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
@@ -174,6 +180,10 @@ export function ClockTrack({ className }: { className?: string }) {
               <rect width="6" height="6" fill="var(--night)" />
               <line x1="0" y1="0" x2="0" y2="6" stroke="rgb(135 152 176 / 0.22)" strokeWidth="2" />
             </pattern>
+            <pattern id="clock-forecast" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+              <rect width="8" height="8" fill="rgb(108 180 255 / 0.08)" />
+              <line x1="0" y1="0" x2="0" y2="8" stroke="rgb(108 180 255 / 0.2)" strokeWidth="2" />
+            </pattern>
             <clipPath id="clock-clip"><rect width={width} height={BAR_H} rx="6" /></clipPath>
           </defs>
           <g clipPath="url(#clock-clip)">
@@ -182,15 +192,25 @@ export function ClockTrack({ className }: { className?: string }) {
             {sky.map((n) => (
               <rect key={n.from} x={x(n.from)} width={Math.max(0, x(n.to) - x(n.from))} height={BAR_H} fill="#0c1526" />
             ))}
-            {/* Where the memory holds nothing, hatched; where it holds part, a thinner bar below. */}
-            {cover.filter((c) => c.pct < 3).map((c) => (
-              <rect key={`u${c.from}`} x={x(c.from)} width={Math.max(0, x(c.to) - x(c.from))} height={BAR_H} fill="url(#clock-hatch)" opacity={0.9} />
-            ))}
-            {cover.filter((c) => c.pct >= 3).map((c) => (
-              <rect key={`c${c.from}`} x={x(c.from)} y={BAR_H - 3} width={Math.max(0, x(c.to) - x(c.from))} height={3} fill="#8798b0" opacity={0.25 + 0.55 * (c.pct / 100)} />
-            ))}
-            {/* Before the clock can go: further back than the memory or 62 days. */}
+            {/* Where the memory holds nothing (in the past), hatched; where it holds part, a thinner bar below. */}
+            {cover.filter((c) => c.pct < 3 && c.from < s.now).map((c) => {
+              const cEnd = Math.min(c.to, s.now)
+              return <rect key={`u${c.from}`} x={x(c.from)} width={Math.max(0, x(cEnd) - x(c.from))} height={BAR_H} fill="url(#clock-hatch)" opacity={0.9} />
+            })}
+            {cover.filter((c) => c.pct >= 3 && c.from < s.now).map((c) => {
+              const cEnd = Math.min(c.to, s.now)
+              return <rect key={`c${c.from}`} x={x(c.from)} y={BAR_H - 3} width={Math.max(0, x(cEnd) - x(c.from))} height={3} fill="#8798b0" opacity={0.25 + 0.55 * (c.pct / 100)} />
+            })}
+            {/* Future forecast zone: cool cyan stripes + dashed top border. */}
+            {!range && futureEnd > futureStart && (
+              <>
+                <rect x={x(futureStart)} width={Math.max(0, x(futureEnd) - x(futureStart))} height={BAR_H} fill="url(#clock-forecast)" />
+                <line x1={x(futureStart)} x2={x(futureEnd)} y1={1} y2={1} stroke="var(--forecast)" strokeWidth={1.5} strokeDasharray="4 3" strokeOpacity={0.85} />
+              </>
+            )}
+            {/* Outside what the clock can reach (past floor or past forecast ceiling). */}
             {floor > start && <rect width={Math.max(0, x(floor))} height={BAR_H} fill="var(--night)" opacity={0.55} />}
+            {ceiling < end && <rect x={x(ceiling)} width={Math.max(0, width - x(ceiling))} height={BAR_H} fill="var(--night)" opacity={0.55} />}
             {/* A replay's range. */}
             {s.range && (
               <rect x={x(s.range.start)} width={Math.max(2, x(s.range.end) - x(s.range.start))} y={1} height={BAR_H - 2} rx={4}
@@ -216,8 +236,12 @@ export function ClockTrack({ className }: { className?: string }) {
             <line x1={x(other)} x2={x(other)} y1={-2} y2={BAR_H + 2} stroke="var(--foreground)" strokeWidth={1.5} strokeDasharray="3 2" />
           )}
           {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={0} y2={BAR_H} stroke="var(--foreground)" strokeOpacity={0.35} />}
+          {/* The Now divider when both past and future are in view. */}
+          {nowX !== null && (
+            <line x1={nowX} x2={nowX} y1={-2} y2={BAR_H + 2} stroke="var(--sodium)" strokeWidth={1.5} strokeOpacity={0.9} />
+          )}
           {/* The clock's moment. */}
-          <line x1={x(at)} x2={x(at)} y1={-3} y2={BAR_H + 3} stroke="var(--sodium)" strokeWidth={2} />
+          <line x1={x(at)} x2={x(at)} y1={-3} y2={BAR_H + 3} stroke={future ? "var(--forecast)" : "var(--sodium)"} strokeWidth={2} />
         </svg>
         <SliderPrimitive.Root
           data-clock-part="track"
@@ -234,15 +258,19 @@ export function ClockTrack({ className }: { className?: string }) {
               <SliderPrimitive.Thumb
                 getAriaLabel={() => "City clock"}
                 getAriaValueText={() => {
-                  const text = live ? `Live, ${fmtMoment(s.now)}` : `${fmtMoment(at, { year: true })}${s.playing ? ", playing" : ""}`
+                  const text = live
+                    ? `Live, ${fmtMoment(s.now)}`
+                    : `${future ? "Forecast for " : ""}${fmtMoment(at, { year: true })}${s.playing ? ", playing" : ""}`
                   // A mark at this quarter hour (an incident beginning) is read out with it.
                   const here = live ? [] : flags.filter((m) => Math.abs(m.t - at) < STEP_MS / 2)
                   return here.length ? `${text}. ${here.slice(0, 2).map((m) => m.label).join(". ")}${here.length > 2 ? `, and ${here.length - 2} more` : ""}` : text
                 }}
                 onKeyDown={onKey}
                 className={cn(
-                  "block size-4 rounded-full border-2 border-console bg-sodium shadow-[0_0_0_1px_rgb(255_174_69_/_0.5)] outline-none",
-                  "transition-[box-shadow] has-[:focus-visible]:shadow-[0_0_0_4px_rgb(255_174_69_/_0.45)] hover:shadow-[0_0_0_3px_rgb(255_174_69_/_0.3)] active:shadow-[0_0_0_5px_rgb(255_174_69_/_0.35)]",
+                  "block size-4 rounded-full border-2 border-console outline-none transition-[box-shadow]",
+                  future
+                    ? "bg-forecast shadow-[0_0_0_1px_rgb(108_180_255_/_0.5)] has-[:focus-visible]:shadow-[0_0_0_4px_rgb(108_180_255_/_0.45)] hover:shadow-[0_0_0_3px_rgb(108_180_255_/_0.3)] active:shadow-[0_0_0_5px_rgb(108_180_255_/_0.35)]"
+                    : "bg-sodium shadow-[0_0_0_1px_rgb(255_174_69_/_0.5)] has-[:focus-visible]:shadow-[0_0_0_4px_rgb(255_174_69_/_0.45)] hover:shadow-[0_0_0_3px_rgb(255_174_69_/_0.3)] active:shadow-[0_0_0_5px_rgb(255_174_69_/_0.35)]",
                 )}
                 style={{ top: BAR_H / 2 }}
               />
@@ -262,12 +290,16 @@ export function ClockTrack({ className }: { className?: string }) {
       <div className="relative h-3.5 font-readout text-[11.5px] leading-none text-muted-foreground" aria-hidden="true">
         {marks.map((m) => {
           const left = x(m.t)
-          if (left < 14 || left > width - 30) return null
+          if (left < 14 || left > width - 38) return null
+          if (nowX !== null && Math.abs(left - nowX) < 28) return null
           return <span key={m.t} className={cn("absolute -translate-x-1/2", m.major && "text-foreground/80")} style={{ left }}>{m.label}</span>
         })}
+        {nowX !== null && nowX >= 14 && nowX <= width - 38 && (
+          <span className="absolute -translate-x-1/2 font-medium text-sodium" style={{ left: nowX }}>now</span>
+        )}
         {range && <span className="absolute left-0">{fmtTime(start)}</span>}
-        <span className={cn("absolute right-0", !range && end >= s.now - 60e3 ? "text-sodium" : "")}>
-          {!range && end >= s.now - 60e3 ? "now" : fmtTime(end)}
+        <span className={cn("absolute right-0", !range && end > s.now + 60e3 ? "text-forecast" : !range && end >= s.now - 60e3 ? "text-sodium" : "")}>
+          {!range && Math.abs(end - s.now) <= 60e3 ? "now" : ms > DAY ? dayMonth(end) : fmtTime(end)}
         </span>
       </div>
     </div>
@@ -275,9 +307,16 @@ export function ClockTrack({ className }: { className?: string }) {
 }
 
 // What the track holds at a moment, for its hover label.
-function describe(t: number, track: Track | null, pins: { at: number; label: string }[], flags: TrackMark[] = [], msPerPx = 60e3) {
+function describe(t: number, track: Track | null, pins: { at: number; label: string }[], flags: TrackMark[] = [], msPerPx = 60e3, now = Date.now()) {
   const lines: string[] = []
-  if (track) {
+  if (t > now + 60e3) {
+    if (track?.forecastTo && t > track.forecastTo + 60e3) {
+      lines.push("Beyond the weather forecast horizon")
+    } else {
+      lines.push("Forecast: predicted weather")
+      if (track?.forecastProvider) lines.push(`Source: ${track.forecastProvider.short}`)
+    }
+  } else if (track) {
     const h = Math.floor((t - track.start) / HOUR)
     const pct = h >= 0 && h < track.coverage.length ? track.coverage[h] : 0
     lines.push(pct < 3 ? "Not recorded in the twin's memory" : pct >= 97 ? "Recorded" : `Recorded for ${pct}% of the devices`)
@@ -311,6 +350,7 @@ export function jumpToMark(direction: 1 | -1) {
   const s = useClock.getState()
   const t = s.at ?? s.now
   const floor = earliest(s)
+  const ceiling = latest(s)
   const candidates: number[] = []
   for (const e of s.track?.events ?? []) if (e.full_bins + e.air > 0) candidates.push(e.t)
   for (const p of s.pins) candidates.push(p.at)
@@ -318,8 +358,8 @@ export function jumpToMark(direction: 1 | -1) {
   for (const n of nights(t - 3 * DAY, t + 3 * DAY)) candidates.push(n.from, n.to)
   const next = candidates
     .map((c) => Math.round(c / STEP_MS) * STEP_MS)
-    .filter((c) => c >= floor && c <= s.now && (direction > 0 ? c > t + 1 : c < t - 1))
+    .filter((c) => c >= floor && c <= ceiling && (direction > 0 ? c > t + 1 : c < t - 1))
     .sort((a, b) => (direction > 0 ? a - b : b - a))[0]
   if (next !== undefined) setAt(next)
-  else if (direction > 0) goLive()
+  else if (direction > 0 && t < s.now) goLive()
 }

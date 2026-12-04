@@ -1,0 +1,40 @@
+{
+  "timelines": {
+    "hourly": [
+      {
+        "time": "2026-11-23T10:00:00Z",
+        "values": {
+          "temperature": 21.1,
+          "temperatureApparent": 20.6,
+          "humidity": 47,
+          "uvIndex": 4,
+          "precipitationProbability": 5,
+          "cloudCover": 18,
+          "visibility": 16.0,
+          "rainAccumulation": 0.0,
+          "snowAccumulation": 0.0,
+          "windSpeed": 4.2,
+          "windDirection": 290,
+          "weatherCode": 1100
+        }
+      },
+      {
+        "time": "2026-11-24T10:00:00Z",
+        "values": {
+          "temperature": 18.1,
+          "temperatureApparent": 17.5,
+          "humidity": 81,
+          "uvIndex": 2,
+          "precipitationProbability": 90,
+          "cloudCover": 92,
+          "visibility": 4.5,
+          "rainAccumulation": 3.5,
+          "snowAccumulation": 0.0,
+          "windSpeed": 6.8,
+          "windDirection": 235,
+          "weatherCode": 8000
+        }
+      }
+    ]
+  }
+}
