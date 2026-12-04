@@ -403,6 +403,7 @@ export class ParticleLayer implements CustomLayerInterface {
   private trails: Target[] = []
   private trailSize: [number, number] = [0, 0]
   private trailCur = 0
+  private maxTexture = 0
   private lastMatrix: Float64Array | null = null
   private matrix32 = new Float32Array(16)
 
@@ -828,8 +829,8 @@ export class ParticleLayer implements CustomLayerInterface {
 
   private drawTrails(gl: WebGL2RenderingContext, map: MlMap, C: Float64Array, dt: number) {
     const canvas = map.getCanvas()
-    const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
-    const w = Math.max(1, Math.min(max, gl.drawingBufferWidth, canvas.clientWidth || gl.drawingBufferWidth))
+    const max = (this.maxTexture ||= gl.getParameter(gl.MAX_TEXTURE_SIZE) as number)
+    const w =Math.max(1, Math.min(max, gl.drawingBufferWidth, canvas.clientWidth || gl.drawingBufferWidth))
     const h = Math.max(1, Math.min(max, gl.drawingBufferHeight, canvas.clientHeight || gl.drawingBufferHeight))
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.STENCIL_TEST)
