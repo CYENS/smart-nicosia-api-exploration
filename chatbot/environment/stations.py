@@ -1,10 +1,13 @@
 """Measured weather and reference air: what real instruments say, beside the twin's models.
 
 - The Department of Meteorology's automatic weather stations: one XML file for the island,
-  new readings every 10 minutes (about 10 minutes behind). The five within 15 km of the centre
-  are kept: Lefkosia in the centre, Athalassa and its park's visitor centre, KEPNIC (a rain
-  gauge) and Mammari (the nearest sun meter, 13 km west). Air temperature at 1.2 m and at 5 cm,
-  humidity, rain, wind, sunshine (global radiation) and pressure, by station.
+  new readings every 10 minutes (about 10 minutes behind). All 54 are kept and recorded, so a
+  spot forecast anywhere has a station near it (`island_stations`, `nearest_on_island`); what
+  the city's own readouts read (`stations`, `readings_at`, the surfaces and the comparisons) is
+  still the five within 15 km of the centre: Lefkosia in the centre, Athalassa and its park's
+  visitor centre, KEPNIC (a rain gauge) and Mammari (the nearest sun meter, 13 km west). Air
+  temperature at 1.2 m and at 5 cm, humidity, rain, wind, sunshine (global radiation) and
+  pressure, by station; at the airfields and the port, the wind at the runway or the gate.
 - The national network's two Nicosia air stations through the European Environment Agency's
   up-to-date files: hourly means of NO2, O3 and PM10, one Parquet file per station and
   pollutant, two to three hours behind and not yet verified. CY0004A is the traffic station
@@ -85,6 +88,20 @@ MET_NAMES = {
     "KEPNIC": ("KEPNIC", "A rain gauge in west Nicosia"),
     "MAMMARI": ("Mammari", "13 km west of the centre: the nearest station that measures the sun"),
 }
+# The rest of the island's stations whose code doesn't read as a name.
+MET_ISLAND_NAMES = {
+    "LCLK": ("Larnaca airport", "The Department's station at Larnaca airport"),
+    "LCPH": ("Paphos airport", "The Department's station at Paphos airport"),
+    "CAVO_GRECO": ("Cape Greco", "On the cape, south-east of Ayia Napa"),
+    "PANAGIA_BRIDGE": ("Panagia bridge", "By the bridge below the Panagia tou Araka church"),
+    "KPYRGOS": ("Kato Pyrgos", "On the north-west coast, by Tylliria"),
+    "TEPAK": ("TEPAK, Limassol", "At the Cyprus University of Technology, central Limassol"),
+    "CYTASAT": ("Cytasat", "At CYTA's satellite station"),
+    "LIMASSOL": ("Limassol port", "At the port of Limassol, with the wind at the port gate"),
+    "PAPHOS": ("Paphos", "The Department's station in Paphos"),
+    "TROODOS": ("Troodos", "Near Troodos square, below Mount Olympos"),
+    "PRODROMOS": ("Prodromos", "The highest village of the island, on Troodos"),
+}
 MET_FALLBACK = {  # where the file put them on 27 November 2026, for when it can't be read
     "LEFKOSIA": (35.1643667, 33.3560722), "ATHALASSA": (35.140957, 33.396579),
     "VISITOR": (35.144477, 33.403387), "KEPNIC": (35.1523889, 33.3122806),
@@ -107,6 +124,9 @@ MET_KEYS = {
     "Extreme Day Max. Temp.": "day_max_c",
     "Extreme Day Min. Temp.": "day_min_c",
 }
+# The airfields and the port measure the wind at a runway or a gate rather than on a mast: used
+# where a station has no 10 m wind of its own.
+ALT_WIND = {"Wind Speed (10m) at": "wind_ms", "Wind Direction (10m) at": "wind_from_deg"}
 # The EEA's pollutant codes the twin reads.
 POLLUTANTS = {8: "no2", 7: "o3", 5: "pm10", 6001: "pm2_5"}
 EEA_DEFAULT_FILES = ("SPO-CY0004A_00008_100", "SPO-CY0004A_00007_100", "SPO-CY0004A_00005_100",
@@ -213,9 +233,10 @@ def met_stamp(text: str | None) -> datetime | None:
 
 def parse_met(xml_text: str | bytes, reach_m: float = MET_REACH_M
               ) -> tuple[dict[str, StationInfo], list[Reading]]:
-    """The Met stations within `reach_m` of the centre and their readings, from CyDoM.xml.
-    Wind at 10 m comes in knots and is turned into m/s; a reading the file can't give a number
-    for is left out."""
+    """The Met stations within `reach_m` of the centre (math.inf: the whole island) and their
+    readings, from CyDoM.xml. Wind at 10 m comes in knots and is turned into m/s; a station
+    without a 10 m wind gives its runway's or gate's; a reading the file can't give a number for
+    is left out."""
     root = ET.fromstring(xml_text)
     stations: dict[str, StationInfo] = {}
     for s in root.iterfind("stations/station"):
@@ -225,7 +246,8 @@ def parse_met(xml_text: str | bytes, reach_m: float = MET_REACH_M
             continue
         if haversine_m(CENTRE[0], CENTRE[1], lat, lon) > reach_m:
             continue
-        name, detail = MET_NAMES.get(code, (code.replace("_", " ").title(), "A Department of Meteorology station"))
+        name, detail = MET_NAMES.get(code) or MET_ISLAND_NAMES.get(code) or (
+            code.replace("_", " ").title(), "A Department of Meteorology station")
         stations[code] = StationInfo(met_id(code), "weather_station", code, name, lat, lon, detail, "met_stations")
     readings: list[Reading] = []
     for obs in root.iterfind("observations"):
@@ -233,15 +255,25 @@ def parse_met(xml_text: str | bytes, reach_m: float = MET_REACH_M
         when = met_stamp(obs.findtext("date_time"))
         if code not in stations or when is None:
             continue
+        got: dict[str, float] = {}
+        alt: dict[str, float] = {}
         for o in obs.iterfind("observation"):
-            key = MET_KEYS.get((o.findtext("observation_name") or "").strip())
+            name = (o.findtext("observation_name") or "").strip()
+            key = MET_KEYS.get(name)
+            into = got
+            if key is None:
+                key = next((k for prefix, k in ALT_WIND.items() if name.startswith(prefix)), None)
+                into = alt
             value = _float(o.findtext("observation_value"))
             if key is None or value is None:
                 continue
             unit = (o.findtext("observation_unit") or "").strip().lower()
             if unit in ("knots", "knot", "kt"):
                 value = round(value * KNOT_MS, 2)
-            readings.append((met_id(code), key, _ms(when), value))
+            into.setdefault(key, value)
+        if "wind_ms" not in got:
+            got.update({k: v for k, v in alt.items() if k not in got})
+        readings.extend((met_id(code), key, _ms(when), value) for key, value in got.items())
     return stations, readings
 
 
@@ -359,7 +391,8 @@ class Measured:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
         self._latest = _Latest()
-        self._met: dict[str, StationInfo] = {}
+        self._met: dict[str, StationInfo] = {}  # the five around Nicosia
+        self._island: dict[str, StationInfo] = {}  # all of the island's
         self._pending: list[tuple[Reading, str]] = []
         self._etags: dict[str, str] = {}
         self._eea_files: list[str] = list(EEA_DEFAULT_FILES)
@@ -376,18 +409,42 @@ class Measured:
 
     # -- who they are --------------------------------------------------------------------------
 
-    def stations(self, kind: str | None = None) -> list[StationInfo]:
+    def stations(self, kind: str | None = None, *, island: bool = False) -> list[StationInfo]:
+        """The stations around Nicosia (with `island`, every Met station of the island)."""
         with self._lock:
-            met = dict(self._met)
+            met = dict(self._island if island and self._island else self._met)
         if not met:  # the file not read yet: where they stood
             met = {c: StationInfo(met_id(c), "weather_station", c, MET_NAMES[c][0], la, lo, MET_NAMES[c][1],
                                   "met_stations") for c, (la, lo) in MET_FALLBACK.items()}
         out = list(met.values()) + list(AIR_STATIONS.values())
         return [s for s in out if kind is None or s.kind == kind]
 
+    def island_stations(self) -> list[StationInfo]:
+        return self.stations("weather_station", island=True)
+
     def station(self, sid: str) -> StationInfo | None:
         sid = sid.strip()
-        return next((s for s in self.stations() if s.id.lower() == sid.lower()), None)
+        return next((s for s in self.stations(island=True) if s.id.lower() == sid.lower()), None)
+
+    def nearest_on_island(self, lat: float, lon: float, key: str = "wind_ms") -> tuple[StationInfo, float] | None:
+        """The nearest Met station of the island that has reported `key` (any station before
+        the file has been read), and how far it is in metres."""
+        with self._lock:
+            latest = {sid: set(kv) for sid, kv in self._latest.by_station.items()}
+        best = None
+        for s in self.island_stations():
+            if latest and key not in latest.get(s.id, set()):
+                continue
+            d = haversine_m(lat, lon, s.lat, s.lon)
+            if best is None or d < best[1]:
+                best = (s, d)
+        return best
+
+    def newest_of(self, sid: str) -> int | None:
+        """When a station last reported anything (epoch ms), from what is held here."""
+        with self._lock:
+            vals = self._latest.by_station.get(sid) or {}
+            return max((ts for ts, _ in vals.values()), default=None)
 
     # -- reading the feeds (the poller only) ---------------------------------------------------
 
@@ -403,7 +460,7 @@ class Measured:
             if resp.status == 304:
                 st.ok_at, st.error = time.time(), None
                 return 0
-            stations, readings = parse_met(resp.body)
+            stations, readings = parse_met(resp.body, math.inf)
         except Exception as e:  # noqa: BLE001 - say so; the last readings stand
             st.error = f"{type(e).__name__}: {e}"[:300]
             log.info("met stations: %s", st.error)
@@ -413,7 +470,8 @@ class Measured:
         self._save("met.xml", resp.body)
         with self._lock:
             if stations:
-                self._met = stations
+                self._island = stations
+                self._met = _near(stations)
             self._latest.add(readings)
         st.ok_at, st.error = time.time(), None
         st.newest_ms = max((r[2] for r in readings), default=st.newest_ms)
@@ -470,9 +528,10 @@ class Measured:
         try:
             met = self.cache / "met.xml"
             if met.exists():
-                stations, readings = parse_met(met.read_bytes())
+                stations, readings = parse_met(met.read_bytes(), math.inf)
                 with self._lock:
-                    self._met = stations or self._met
+                    self._island = stations or self._island
+                    self._met = _near(stations) or self._met
                     self._latest.add(readings)
             for name in self._eea_files:
                 p = self.cache / "eea" / f"{name}.parquet"
@@ -592,11 +651,13 @@ class Measured:
 
     # -- what they read --------------------------------------------------------------------------
 
-    def readings_at(self, at: datetime | None, kind: str | None = None) -> list[dict]:
-        """Each station with its readings at a moment (None: now): the newest of each within
-        its lookback, with its time and age. A station with nothing then is listed, unknown."""
+    def readings_at(self, at: datetime | None, kind: str | None = None, *,
+                    only: list[StationInfo] | None = None) -> list[dict]:
+        """Each station (around Nicosia, or `only` these) with its readings at a moment (None:
+        now): the newest of each within its lookback, with its time and age. A station with
+        nothing then is listed, unknown."""
         when = at or self.now()
-        infos = self.stations(kind)
+        infos = only if only is not None else self.stations(kind)
         longest = max(LOOKBACK.values())
         if at is None:
             with self._lock:
@@ -691,10 +752,11 @@ class Measured:
         until = end or self.now()
         return [(ts, v) for _, _, ts, v in self.stored([sid], [key], until - timedelta(hours=hours), until)]
 
-    def rain_last_hour(self, at: datetime | None) -> dict[str, float]:
-        """The rain each Met station measured in the hour up to a moment (its six readings)."""
+    def rain_last_hour(self, at: datetime | None, ids: list[str] | None = None) -> dict[str, float]:
+        """The rain each Met station around Nicosia (or of `ids`) measured in the hour up to a
+        moment (its six readings)."""
         when = at or self.now()
-        ids = [s.id for s in self.stations("weather_station")]
+        ids = ids if ids is not None else [s.id for s in self.stations("weather_station")]
         sums: dict[str, list[float]] = {}
         for sid, _, _, v in self.stored(ids, ["rain_10min_mm"], when - timedelta(minutes=59), when):
             sums.setdefault(sid, []).append(v)
@@ -834,6 +896,10 @@ class Measured:
 
     def health(self, which: str) -> FeedStatus:
         return self.met_status if which == "met" else self.eea_status
+
+
+def _near(stations: dict[str, StationInfo], reach_m: float = MET_REACH_M) -> dict[str, StationInfo]:
+    return {c: s for c, s in stations.items() if haversine_m(CENTRE[0], CENTRE[1], s.lat, s.lon) <= reach_m}
 
 
 def _measures(s: StationInfo, metric: str, latest: dict) -> bool:
