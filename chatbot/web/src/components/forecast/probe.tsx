@@ -77,6 +77,20 @@ export function ForecastProbe() {
   useEffect(() => {
     if (probe?.focus) heading.current?.focus({ preventScroll: true })
   }, [probe?.at, probe?.focus])
+  // Esc on the map (the keyboard is on its canvas after a click) closes the reading too.
+  const open = !!probe
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return
+      const a = document.activeElement
+      if (a && a !== document.body && !a.classList.contains("maplibregl-canvas")) return
+      e.preventDefault()
+      closeProbe()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [open])
 
   if (!probe || !p || !sh) return null
   const map = getMap()

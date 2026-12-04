@@ -608,6 +608,7 @@ export function startForecastMap() {
     set: (key: string) => getSet(key),
     cost: () => field.lastCost,
     layerTime: () => field.time(),
+    layer: field, // for timing frames in a browser check
     ready: () => field.ready(),
   }
 }
