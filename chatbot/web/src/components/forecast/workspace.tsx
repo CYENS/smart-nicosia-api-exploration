@@ -26,8 +26,10 @@ import { fmtMoment, setAt, useClock } from "@/lib/clock"
 import { modelById, type ModelRun } from "@/lib/forecast/catalog"
 import { LAYERS, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
+import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
+import { useOverlays } from "@/lib/forecast/overlays"
 import {
-  loadCatalog, setColourBlind, setLayer, setModel, setOption, setSpeedUnit, setStepH, useForecast, useShown, type Shown,
+  loadCatalog, setColourBlind, setLayer, setModel, setOption, setOverlay, setSpeedUnit, setStepH, useForecast, useShown, type Shown,
 } from "@/lib/forecast/store"
 import { runMarks } from "@/lib/forecast/time"
 import { SPEED_UNITS, type SpeedUnit } from "@/lib/forecast/units"
@@ -96,6 +98,32 @@ function LayerList({ sh }: { sh: Shown | null }) {
     <div ref={ref} role="list" aria-label="Layers, one at a time" onKeyDown={onKeyDown} onFocus={onFocus} className="-mx-1 flex flex-col gap-0.5">
       {LAYERS.map((l) => <LayerRow key={l.id} layer={l} sh={sh} />)}
     </div>
+  )
+}
+
+// -- overlays over the field (registered by later features: lib/forecast/overlays.ts) ------------------------
+
+function OverlaySection({ sh }: { sh: Shown }) {
+  const list = useOverlays((s) => s.list)
+  const choices = useForecast((s) => s.overlays)
+  const mine = list.filter((o) => appliesTo(o, sh.layer.id))
+  if (!mine.length) return null
+  return (
+    <section aria-labelledby="wx-overlays" className="flex flex-col gap-3">
+      <h3 id="wx-overlays" className="text-[13px] font-semibold">Over the {sh.layer.label.toLowerCase()}</h3>
+      {mine.map((o) => {
+        const id = `wx-overlay-${o.id}`
+        return (
+          <Field key={o.id} orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor={id}>{o.label}</FieldLabel>
+              <FieldDescription>{o.hint}</FieldDescription>
+            </FieldContent>
+            <Switch id={id} checked={overlayOn(choices, o, sh.layer.id)} onCheckedChange={(v) => setOverlay(sh.layer.id, o, v)} />
+          </Field>
+        )
+      })}
+    </section>
   )
 }
 
@@ -322,6 +350,7 @@ export function WeatherPanel() {
           )}
           <FieldStatus />
         </section>
+        {sh && catalog && <OverlaySeparated sh={sh} />}
         {sh && catalog && (
           <>
             <Separator />
@@ -371,6 +400,18 @@ export function WeatherPanel() {
         )}
       </div>
     </aside>
+  )
+}
+
+// The overlay switches with their separator, or nothing while no overlay goes over this layer.
+function OverlaySeparated({ sh }: { sh: Shown }) {
+  const any = useOverlays((s) => s.list.some((o) => appliesTo(o, sh.layer.id)))
+  if (!any) return null
+  return (
+    <>
+      <Separator />
+      <OverlaySection sh={sh} />
+    </>
   )
 }
 

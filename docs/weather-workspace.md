@@ -94,8 +94,117 @@ Everything goes through registries: `registerWorkspace` (Alt 7), `registerLayerG
 `registerLayerKey("forecast")` (the legend of a forecast answer's layer, for the chat's pull
 request), `registerActiveSources`, `registerSearchProvider` (Ctrl K), `registerTopicSection` (the
 Outside card), `registerInspectRoute` (`wx-` links), `registerEmptyClickHandler` (the probe) and
-`setTrackMarks`. The track mark registry also takes ribbons now (`setTrackRibbon`), for the spot's
+`setTrackMarks`, and overlays register with `registerForecastOverlay` (below). The track mark registry also takes ribbons now (`setTrackRibbon`), for the spot's
 wind along the clock in a later pull request. `App.tsx` has one line.
+
+## Overlays for wave 2
+
+Streamlines and wave ticks, isobars with H and L, and values printed on the map are overlays: each
+is its own module that registers with `registerForecastOverlay` from `lib/forecast/overlays.ts`
+and never edits the workspace, the store or the map controller. The workspace attaches an overlay
+while the Weather workspace is open, a layer it applies to is on show and its switch is on, and
+detaches it when any of that stops (the layer changes, the switch goes off, the reader leaves).
+While nothing is registered the panel shows no overlay section.
+
+**Registering** (`ForecastOverlay`):
+
+| Field | What it is |
+| --- | --- |
+| `id` | Lower case letters, digits and `_`, starting with a letter (`streamlines`, `wave_ticks`). It goes into the page's link. |
+| `label`, `hint` | The switch in the panel and the muted line under it. |
+| `order` | Lower first in the panel's "Over the wind" section. |
+| `layers` | The layers it goes over: a list of `LayerId`s, a test `(layer) => boolean`, or every layer when left out. |
+| `defaultOn` | Whether it starts on: `true`, `false`, a list of layers or a test. Off when left out. |
+| `attach(ctx)` | Draws it and returns its own cleanup. Called once per attachment, never twice without the cleanup in between. |
+
+**The switches** are kept per layer of the list (Wind, Temperature, Waves...; a layer's sub options
+share them) in the store's `overlays`, remembered on this device. Only what differs from an
+overlay's default is kept, and it is carried in the link: `wx-wind.10m+isobars-streamlines` turns
+isobars on and streamlines off over the wind (`+` arrives percent encoded in the address bar and
+reads back the same). A link that names an overlay before its module has loaded still turns it on
+once it registers. The rules are pure functions in `lib/forecast/overlay-state.ts` and
+`lib/forecast/link.ts`, tested in `tests/forecast-overlays.test.ts`.
+
+**The context** (`OverlayContext`) an overlay gets:
+
+| Member | What it gives |
+| --- | --- |
+| `map` | The MapLibre map. |
+| `beforeId()` | Add your layers before this id: above the colour field, under the coastline and the place labels. |
+| `ownLayers(ids)` | Name the layers you add, so the twin keeps them in that place when the base map is swapped. |
+| `shown()` | The layer, its option, the field's variable and model, the model group, the wind's unit and the colour blind switch. |
+| `catalog()` | The catalogue as the page read it (`lib/forecast/catalog.ts`). |
+| `moment()`, `playing()`, `reducedMotion()` | The clock's moment (ms), whether it plays, and `prefers-reduced-motion` (still symbols instead of particles). |
+| `frames(variable, { model? })` | Frames of any catalogue variable through the field's own strip loader and cache: `wind10m` while temperature is the field on show, `wave_dir` for wave ticks. The model is the one asked for, else the field's when it has the variable, else the server's preferred model for it; null when no model has it. Fetching starts at once, the day around the moment first, and follows the clock; the frames are never freed while the overlay is attached. |
+| `sample(variable, lon, lat, { model? })` | A value at a point at the clock's moment, bilinear in space and blended in time. |
+| `onChange(fn)` | Hear `"moment"` (also every step of the glide while the clock plays), `"field"` (layer, option or model), `"units"`, `"frames"` (frames of a variable you asked for arrived), `"motion"` and `"place"` (the base map was swapped). Returns how to stop; detaching stops it for you. |
+| `repaint()` | Ask the map to draw again (for a custom layer). |
+
+`frames()` returns an `OverlayFrames`: the `variable` (its unit, kind, offset and scale), the
+`model`, the `domain` (box, `nx`, `ny`, row order), the valid `times`, `position()` (the two frames
+either side of the moment and the blend `w` between them; for the field's own run, the same glide
+the field shows), `ready()`, `frame(i)` (raw RGBA bytes, `nx * ny * 4`), `cell(i, cell)` (decoded:
+a scalar's `value`, a vector's speed with its `u` and `v`, east and north, toward), and
+`sample(lon, lat)`.
+
+**A worked example**: arrows on a lattice, moving with the clock. A real wave 2 overlay would draw
+barbs from a sprite, thin by zoom and skip cells the model doesn't cover; the shape is the same.
+
+```ts
+// lib/forecast/arrows.ts, imported once (for example from lib/forecast/index.ts's neighbours).
+import type { GeoJSONSource } from "maplibre-gl"
+
+import { registerForecastOverlay } from "@/lib/forecast/overlays"
+
+registerForecastOverlay({
+  id: "arrows",
+  label: "Wind arrows",
+  hint: "Which way the wind blows, every 10 km",
+  order: 10,
+  layers: ["wind", "temperature", "rain", "clouds"],
+  defaultOn: ["wind"],
+  attach: (ctx) => {
+    const SRC = "forecast-arrows-src", LAYER = "forecast-arrows"
+    ctx.map.addSource(SRC, { type: "geojson", data: { type: "FeatureCollection", features: [] } })
+    ctx.map.addLayer({
+      id: LAYER, type: "symbol", source: SRC,
+      layout: { "text-field": "↑", "text-rotate": ["get", "deg"], "text-allow-overlap": true, "text-rotation-alignment": "map" },
+      paint: { "text-color": "#e4ebf4", "text-opacity": 0.8 },
+    }, ctx.beforeId())
+    ctx.ownLayers([LAYER])
+
+    const draw = () => {
+      const wind = ctx.frames("wind10m") // the wind, whatever the field on show
+      if (!wind?.ready()) return
+      const features = []
+      const [w, s, e, n] = wind.domain.bbox
+      for (let lat = s; lat <= n; lat += 0.1) {
+        for (let lon = w; lon <= e; lon += 0.1) {
+          const v = wind.sample(lon, lat)
+          if (!v?.covered || v.u === undefined || v.v === undefined || v.value < 1) continue
+          const deg = (Math.atan2(v.u, v.v) * 180) / Math.PI // where it blows toward, from north
+          features.push({ type: "Feature", properties: { deg }, geometry: { type: "Point", coordinates: [lon, lat] } })
+        }
+      }
+      ;(ctx.map.getSource(SRC) as GeoJSONSource).setData({ type: "FeatureCollection", features })
+    }
+    draw()
+    const stop = ctx.onChange((what) => {
+      if (what === "moment" || what === "frames" || what === "field") draw()
+    })
+    return () => {
+      stop()
+      ctx.map.removeLayer(LAYER)
+      ctx.map.removeSource(SRC)
+    }
+  },
+})
+```
+
+Checks for an overlay's pull request: it appears in the panel only over the layers it names, its
+switch is a shadcn `Switch` reached by Tab, its layers sit between the field and the coastline after
+a base map swap, it follows the clock while playing (or stays still under reduced motion), and its
+cleanup leaves the map as it found it when the reader switches it off, changes layer or leaves.
 
 ## Known limits
 

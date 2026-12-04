@@ -7,6 +7,7 @@ import { create } from "zustand"
 
 import { modelById, readCatalog, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
 import { LAYERS, layerById, optionOf, variableFor, type ForecastLayer, type LayerId, type LayerOption, type ModelGroup } from "@/lib/forecast/layers"
+import { withChoice, withLinkChoices, type OverlayChoices, type OverlayRule } from "@/lib/forecast/overlay-state"
 import type { SpeedUnit } from "@/lib/forecast/units"
 
 const KEY = "twin.forecast"
@@ -43,6 +44,7 @@ type Remembered = {
   speedUnit: SpeedUnit
   colourBlind: boolean
   stepH: 1 | 3
+  overlays: OverlayChoices // the overlays switched on or off, per layer (lib/forecast/overlay-state.ts)
 }
 
 type ForecastState = Remembered & {
@@ -57,7 +59,7 @@ type ForecastState = Remembered & {
 }
 
 function readRemembered(): Remembered {
-  const fallback: Remembered = { layer: "wind", options: {}, models: {}, speedUnit: "ms", colourBlind: false, stepH: 1 }
+  const fallback: Remembered = { layer: "wind", options: {}, models: {}, speedUnit: "ms", colourBlind: false, stepH: 1, overlays: {} }
   try {
     const o = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Remembered> | null
     if (!o) return fallback
@@ -68,6 +70,7 @@ function readRemembered(): Remembered {
       speedUnit: (["ms", "kn", "bft", "kmh"] as const).includes(o.speedUnit as SpeedUnit) ? (o.speedUnit as SpeedUnit) : "ms",
       colourBlind: !!o.colourBlind,
       stepH: o.stepH === 3 ? 3 : 1,
+      overlays: typeof o.overlays === "object" && o.overlays ? o.overlays : {},
     }
   } catch {
     return fallback
@@ -84,7 +87,7 @@ const get = useForecast.getState
 
 function remember() {
   const s = get()
-  const r: Remembered = { layer: s.layer, options: s.options, models: s.models, speedUnit: s.speedUnit, colourBlind: s.colourBlind, stepH: s.stepH }
+  const r: Remembered = { layer: s.layer, options: s.options, models: s.models, speedUnit: s.speedUnit, colourBlind: s.colourBlind, stepH: s.stepH, overlays: s.overlays }
   try { localStorage.setItem(KEY, JSON.stringify(r)) } catch { /* private mode */ }
 }
 
@@ -121,6 +124,18 @@ export function setColourBlind(colourBlind: boolean) {
 
 export function setStepH(stepH: 1 | 3) {
   set({ stepH })
+  remember()
+}
+
+// An overlay switched on or off over a layer (kept for that layer and its sub options).
+export function setOverlay(layer: LayerId, overlay: OverlayRule, on: boolean) {
+  set((s) => ({ overlays: withChoice(s.overlays, overlay, layer, on) }))
+  remember()
+}
+
+// A link's overlay choices for a layer.
+export function setLinkOverlays(layer: LayerId, fromLink: Record<string, boolean>) {
+  set((s) => ({ overlays: withLinkChoices(s.overlays, layer, fromLink) }))
   remember()
 }
 
