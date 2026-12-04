@@ -424,7 +424,7 @@ class Fields:
             if got is None:
                 why = reasons[0] if reasons else "no model has it"
                 if v.mask == "sea" and land:
-                    why = f"{v.label} is modelled over the sea only, and this point is on land"
+                    why = f"{v.label}: modelled over the sea only, and this point is on land"
                 unknown.append({"var": v.id, "label": v.label, "reason": why})
             else:
                 values.append(got)
