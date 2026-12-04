@@ -315,16 +315,35 @@ def test_many_first_requests_start_one_fetch(now):
     assert calls == ["ecmwf_ifs"] and cache.runs("ecmwf_ifs") == ["2026101900"]
 
 
-def test_a_fetch_another_process_holds_is_left_to_it(fields, tmp_path):
+def exited_pid() -> int:
+    """The id of a process that has just ended (no fixed number: low ids are kernel threads
+    on Linux, which are alive, and System on Windows)."""
+    import subprocess
+    import sys
+
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_a_fetch_another_process_holds_is_left_to_it(fields):
+    import os
+    import time
+
     lock = cache.dataset_dir("ecmwf_ifs") / ".fetching"
     lock.parent.mkdir(parents=True)
-    lock.write_text("4 2026-10-19T00:00Z\n")  # a pid that has exited: the lock is stale
-    assert fields.refresh("ecmwf_ifs")["status"] == "fetched"
-    import os
+    lock.write_text(f"{exited_pid()} {cache.host()} 2026-10-19T00:00Z\n")  # its holder is gone
+    assert not cache.Lock("ecmwf_ifs").busy()
+    assert fields.refresh("ecmwf_ifs")["status"] == "fetched" and not lock.exists()
 
-    lock.write_text(f"{os.getpid()} now\n")
-    held = cache.Lock("ecmwf_ifs")
-    assert not held.acquire() and fields.refresh("ecmwf_ifs")["status"] == "busy"
+    lock.write_text(f"{os.getpid()} {cache.host()} now\n")  # held here, by another fetch
+    assert not cache.Lock("ecmwf_ifs").acquire() and fields.refresh("ecmwf_ifs")["status"] == "busy"
+
+    lock.write_text(f"{exited_pid()} another-container now\n")  # can't be checked: wait it out
+    assert cache.Lock("ecmwf_ifs").busy() and fields.refresh("ecmwf_ifs")["status"] == "busy"
+    old = time.time() - cache.LOCK_STALE_S - 1
+    os.utime(lock, (old, old))
+    assert not cache.Lock("ecmwf_ifs").busy() and fields.refresh("ecmwf_ifs")["status"] == "current"
 
 
 def test_the_last_two_runs_are_kept_and_an_old_one_is_stale(fields, now, monkeypatch):

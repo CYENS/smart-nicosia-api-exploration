@@ -149,9 +149,17 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def host() -> str:
+    import socket
+
+    return socket.gethostname() or "?"
+
+
 class Lock:
     """At most one fetch of a dataset at a time, across processes: a file created exclusively,
-    taken over when its holder has exited, or has been silent for LOCK_STALE_S."""
+    holding its process id and host, taken over when that process has exited, or has been
+    silent for LOCK_STALE_S. A lock from another host (another container sharing the cache)
+    can't be checked for its process, so only its age frees it."""
 
     def __init__(self, dataset: str, base: Path | None = None):
         self.path = dataset_dir(dataset, base) / ".fetching"
@@ -171,7 +179,7 @@ class Lock:
                     pass
                 continue
             with os.fdopen(fd, "w") as f:
-                f.write(f"{os.getpid()} {iso(time.time())}\n")
+                f.write(f"{os.getpid()} {host()} {iso(time.time())}\n")
             self.held = True
             return True
         return False
@@ -179,14 +187,18 @@ class Lock:
     def busy(self) -> bool:
         try:
             age = time.time() - self.path.stat().st_mtime
-            pid = int((self.path.read_text("utf-8").split() or ["0"])[0])
+            words = self.path.read_text("utf-8").split()
+            pid = int(words[0]) if words else 0
         except (FileNotFoundError, ValueError):
             return False
         except OSError:
             return True
-        if pid == os.getpid():
-            return age < LOCK_STALE_S
-        return age < LOCK_STALE_S and _alive(pid)
+        if age >= LOCK_STALE_S:
+            return False
+        other = len(words) > 2 and words[1] != host()  # "pid host time"; older locks "pid time"
+        if other:
+            return True  # another host's process: trust the lock until it is stale
+        return pid == os.getpid() or _alive(pid)
 
     def release(self) -> None:
         if self.held:
