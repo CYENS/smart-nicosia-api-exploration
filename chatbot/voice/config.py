@@ -29,6 +29,9 @@ LISTENING_MODES = {
     "clips": "On this device: the browser finds each question and only that is sent. Nothing "
              "leaves between questions and every second is counted, but a pause of 0.7 s ends a "
              "question, and the first use loads a 17 MB listening model.",
+    "livekit": "LiveKit (WebRTC): full-duplex WebRTC audio with server-side Krisp background "
+               "voice cancellation, automatic reconnection, and adaptive interruption handling. "
+               "Needs a LiveKit server and the local agent worker.",
 }
 LISTENING_MODELS = {
     "scribe_v3": "Scribe v3: the most accurate",
@@ -44,7 +47,7 @@ VOICE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 @dataclass(frozen=True)
 class VoiceConfig:
     enabled: bool
-    listening: str  # "realtime" or "clips"
+    listening: str  # "realtime", "clips", or "livekit"
     voice_id: str
     speaking_model: str
     listening_model: str

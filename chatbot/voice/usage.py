@@ -61,6 +61,12 @@ class DailyCap:
             self._roll()
             self.used_seconds += max(0.0, seconds)
 
+    def add_chars(self, chars: int) -> None:
+        """Characters already said (LiveKit session): counted, never refused mid-turn."""
+        with self._lock:
+            self._roll()
+            self.used_chars += max(0, int(chars))
+
     def seconds_left(self) -> bool:
         with self._lock:
             self._roll()

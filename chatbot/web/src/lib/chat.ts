@@ -304,6 +304,46 @@ export function setSpokenSource(source: (() => Spoken | null) | null) {
   spokenSource = source
 }
 
+export function buildChatContext(opts: { subjects?: readonly ChatSubject[]; spoken?: Spoken | null } = {}) {
+  const { active, list } = useWorkspace.getState()
+  const { basemap, basemapMode } = useMapUi.getState()
+  const { open, local } = useInspector.getState()
+  const subjects = opts.subjects ?? []
+  const spoken = opts.spoken
+  return {
+    ...mapContext(),
+    app_view: {
+      workspace: list.find((workspace) => workspace.id === active)?.label,
+      topic: activeTopic()?.label, basemap, basemap_mode: basemapMode, weather_on: useWeatherMap.getState().on,
+    },
+    enabled_system_layers: enabledSystemLayers(),
+    clock: clockContext(),
+    inspecting: inspectingRef(),
+    inspecting_map_item: open && local ? { name: local.title, kind: local.kind, at: local.center, layer: local.layerRef } : null,
+    subjects,
+    viewing: viewContext(),
+    spoken: spoken ? { language: spoken.language, listened_s: spoken.listened_s ?? 0 } : undefined,
+  }
+}
+
+export function beginRemoteTurn(question: string, spoken: Spoken, subjects: readonly ChatSubject[] = []): string {
+  const turn: Turn = {
+    id: nextId("t"), question: question.trim(), images: [], subjects, parts: [], status: "running",
+    startedAt: performance.now(), usage: { input: 0, output: 0, cacheRead: 0 }, layers: [], spoken,
+  }
+  useChat.setState((s) => ({ busy: true, turns: [...s.turns, turn] }))
+  return turn.id
+}
+
+export function applyRemoteEvent(turnId: string, ev: unknown) {
+  handleEvent(turnId, ev)
+}
+
+export function finishRemoteTurn(turnId: string, status: "done" | "stopped") {
+  updateTurn(turnId, (t) => ({ ...t, status, endedAt: performance.now(), parts: settle(t.parts) }))
+  useChat.setState((s) => ({ busy: s.turns.some((t) => t.status === "running") }))
+}
+
 export async function send(text: string, opts: { subjects?: readonly ChatSubject[]; replace?: Turn; images?: readonly ChatImage[]; spoken?: Spoken | null } = {}) {
   const { busy } = useChat.getState()
   const { replace } = opts
@@ -322,23 +362,7 @@ export async function send(text: string, opts: { subjects?: readonly ChatSubject
   running = { turnId: turn.id, controller }
   useChat.setState((s) => ({ busy: true, turns: [...s.turns.filter((t) => t.id !== replace?.id), turn] }))
   try {
-    const { active, list } = useWorkspace.getState()
-    const { basemap, basemapMode } = useMapUi.getState()
-    const { open, local } = useInspector.getState()
-    const context = {
-      ...mapContext(),
-      app_view: {
-        workspace: list.find((workspace) => workspace.id === active)?.label,
-        topic: activeTopic()?.label, basemap, basemap_mode: basemapMode, weather_on: useWeatherMap.getState().on,
-      },
-      enabled_system_layers: enabledSystemLayers(),
-      clock: clockContext(),
-      inspecting: inspectingRef(),
-      inspecting_map_item: open && local ? { name: local.title, kind: local.kind, at: local.center, layer: local.layerRef } : null,
-      subjects,
-      viewing: viewContext(),
-      spoken: spoken ? { language: spoken.language, listened_s: spoken.listened_s ?? 0 } : undefined,
-    }
+    const context = buildChatContext({ subjects, spoken })
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
