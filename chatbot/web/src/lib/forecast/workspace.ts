@@ -57,7 +57,8 @@ export function enterWeather() {
   if (env.terrain.on) setTerrainOn(false)
   setSpan("week")
   setExpanded(true, { remember: false })
-  if (!overIsland(camera)) fitIsland()
+  // After the panel has opened: its padding change would stop a flight already under way.
+  if (!overIsland(camera)) window.setTimeout(() => requestAnimationFrame(() => fitIsland()), 60)
   showForecastMap(true)
   void loadCatalog()
   window.clearInterval(catalogTimer)

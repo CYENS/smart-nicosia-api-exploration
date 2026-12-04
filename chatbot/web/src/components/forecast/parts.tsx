@@ -65,7 +65,7 @@ export function useBoxes(sh: Shown | null, unit: Unit): Box[] {
 
 export function UnitMenu({ sh, unit, className }: { sh: Shown; unit: Unit; className?: string }) {
   if (sh.option.quantity !== "speed") {
-    return <span className={cn("font-readout text-[12.5px] font-semibold text-foreground/85", className)}>{UNIT_LABEL[unit]}</span>
+    return <span className={cn("rounded-md border border-line bg-console px-1.5 py-0.5 font-readout text-[12.5px] font-semibold text-foreground/85 shadow-sm", className)}>{UNIT_LABEL[unit]}</span>
   }
   return (
     <DropdownMenu>
@@ -127,7 +127,7 @@ export function LegendStack({ sh }: { sh: Shown }) {
     <figure aria-label={`Legend: ${sh.option.title} in ${UNIT_LABEL[unit]}`} className="pointer-events-auto flex flex-col items-end gap-1.5">
       <div className="flex flex-col items-end gap-1">
         <figcaption className="rounded-md bg-console/85 px-2 py-0.5 text-[12.5px] font-semibold shadow-sm backdrop-blur-sm">{sh.option.title}</figcaption>
-        <UnitMenu sh={sh} unit={unit} className="bg-console/90 shadow-sm" />
+        <UnitMenu sh={sh} unit={unit} className="bg-console shadow-sm dark:bg-console dark:hover:bg-accent" />
       </div>
       <ol className="flex w-[46px] flex-col-reverse overflow-hidden rounded-md border border-line shadow-md" aria-label="Colours, lowest at the bottom">
         {boxes.map((b) => (

@@ -325,6 +325,11 @@ export class FieldLayer implements CustomLayerInterface {
     this.textures.delete(key)
   }
 
+  // The frames and mix on show (for browser checks).
+  time() {
+    return this.pos
+  }
+
   // Whether the moment's two frames are on the GPU (the panel says "loading" until they are).
   ready() {
     const spec = this.spec, pos = this.pos

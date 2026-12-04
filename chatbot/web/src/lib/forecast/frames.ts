@@ -223,6 +223,21 @@ export function cellValue(v: Variable, frame: Uint8ClampedArray, i: number): { v
   return { value: v.offset + v.scale * r, covered: g > 127 }
 }
 
+// The largest value the model covers on two frames (for "nothing to show at this moment").
+export function peak(s: FrameSet, a: number, b: number) {
+  let max = -Infinity
+  for (const i of [a, b]) {
+    const f = s.frames[i]
+    if (!f) continue
+    const n = s.domain.nx * s.domain.ny
+    for (let k = 0; k < n; k++) {
+      const c = cellValue(s.variable, f, k)
+      if (c.covered && c.value > max) max = c.value
+    }
+  }
+  return max
+}
+
 // A value at a point and moment, bilinear in space and blended in time, read off the CPU copy
 // (for the fallback and for a readout while the exact number is on its way).
 export function sampleAt(s: FrameSet, a: number, b: number, w: number, lon: number, lat: number) {
