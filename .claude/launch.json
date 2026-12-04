@@ -142,6 +142,15 @@
         "process.env.CHATBOT_URL = 'http://127.0.0.1:8140'; process.argv.push('vite', '--port', '5240', '--strictPort'); process.chdir('chatbot/web'); import('./chatbot/web/node_modules/vite/bin/vite.js')"
       ],
       "port": 5240
+    },
+    {
+      "name": "livekit-agent",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "chatbot-livekit",
+        "dev"
+      ]
     }
   ]
 }

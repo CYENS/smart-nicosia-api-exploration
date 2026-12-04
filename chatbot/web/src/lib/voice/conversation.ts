@@ -5,9 +5,10 @@
 import { create } from "zustand"
 
 import { send, setSpokenSource, stop as stopChat, toolLabel, useChat, useComposer, type Turn } from "@/lib/chat"
-import { unlockAudio } from "@/lib/voice/audio"
+import { outputLevel, unlockAudio } from "@/lib/voice/audio"
 import { playEarcon } from "@/lib/voice/earcons"
 import { makeListener, type Listener, type ListenerKind } from "@/lib/voice/listener"
+import type { LiveKitSession } from "@/lib/voice/livekit"
 import { stopReading } from "@/lib/voice/reader"
 import { initial, phase, step, type Effect, type Event, type Phase, type Problem, type State } from "@/lib/voice/machine"
 import { micProblem } from "@/lib/voice/mic"
@@ -21,6 +22,8 @@ export type Capabilities = {
   reason?: string
   provider?: string
   listener?: ListenerKind
+  livekit_available?: boolean
+  livekit_reason?: string
   voices?: { id: string; name: string; languages: string[]; description: string; preview_url: string | null }[]
   default_voice?: string
   limits?: { max_clip_s: number; max_text: number }
@@ -40,6 +43,12 @@ export const useVoice = create<VoiceView>(() => ({ phase: "off", problem: null, 
 
 let state: State = initial
 let listener: Listener | null = null
+let lkSession: LiveKitSession | null = null
+let lkOn = false
+let lkPtt = false
+let lkStart = 0
+let lkLastActivity = 0
+let lkIdleTimer = 0
 const IDLE_MS = 60_000 // a minute of quiet with nothing going on stops the stream
 const STALL_MS = 4000 // words waiting and nothing new heard for this long: ask what we have
 const SESSION_MS = 20 * 60_000 // one conversation listens for 20 minutes at most
@@ -164,6 +173,11 @@ async function openListener() {
   if (!state.on) return
   if (!caps.available) {
     dispatch({ type: "micFailed", problem: { kind: "unavailable", text: caps.reason ?? "Talking is not set up on this server. Typing works as usual." } })
+    return
+  }
+  if (caps.listener === "livekit") {
+    state = initial
+    void startLiveKit()
     return
   }
   const next = await makeListener(caps.listener ?? "clips")
@@ -331,6 +345,79 @@ function onChat() {
 useChat.subscribe(onChat)
 setSpokenSource(() => (state.on ? { language: state.language, listened_s: listener?.takeListened() ?? 0 } : null))
 
+useVoiceSettings.subscribe((s) => {
+  if (lkOn && lkSession) {
+    void lkSession.syncSettings({ language: s.language, voiceId: s.voice, speed: s.speed, interrupt: s.interrupt })
+  }
+})
+
+async function startLiveKit() {
+  if (lkOn) return
+  lkOn = true
+  lkPtt = false
+  lkStart = lkLastActivity = Date.now()
+  useVoice.setState({ phase: "starting", problem: null, caption: null, heard: "", asked: "", tool: null })
+  const { LiveKitSession: SessionClass } = await import("@/lib/voice/livekit")
+  if (!lkOn) return
+  const next = new SessionClass({
+    onPhase: (nextPhase) => {
+      if (!lkOn) return
+      const prev = useVoice.getState().phase
+      if (nextPhase === "listening" && prev === "starting" && !lkPtt && useVoiceSettings.getState().sounds) {
+        playEarcon("listen")
+      }
+      useVoice.setState({ phase: nextPhase })
+    },
+    onHeard: (heard) => useVoice.setState({ heard }),
+    onAsked: (asked) => useVoice.setState({ asked }),
+    onCaption: (caption) => useVoice.setState({ caption }),
+    onTool: (name) => useVoice.setState({ tool: name ? toolLabel(name) : null }),
+    onProblem: (problem) => useVoice.setState({ problem }),
+    onActivity: () => { lkLastActivity = Date.now() },
+    onDisconnected: (problem) => { void cleanupLiveKit(problem) },
+  })
+  lkSession = next
+  const s = useVoiceSettings.getState()
+  try {
+    await next.open({ language: s.language, voiceId: s.voice, speed: s.speed, interrupt: s.interrupt })
+  } catch (e) {
+    const problem = (e as { problem?: Problem }).problem ?? { kind: "listen_failed", text: (e as Error).message || "Could not start LiveKit voice." }
+    if (useVoiceSettings.getState().sounds) playEarcon("error")
+    await cleanupLiveKit(problem)
+    return
+  }
+  if (!lkOn) {
+    await next.close()
+    return
+  }
+  window.clearInterval(lkIdleTimer)
+  lkIdleTimer = window.setInterval(() => {
+    const now = Date.now()
+    const current = useVoice.getState().phase
+    if ((lkSession?.micLevel() ?? 0) > 0.08) lkLastActivity = now
+    if (current === "listening" && !lkPtt && now - lkLastActivity > IDLE_MS) {
+      void cleanupLiveKit({ kind: "idle", text: "Stopped listening after a minute of quiet. Tap the microphone to talk again." })
+      return
+    }
+    const over = now - lkStart
+    if (over > SESSION_MS && (current !== "speaking" || over > SESSION_MS + SESSION_GRACE_MS)) {
+      void cleanupLiveKit({ kind: "idle", text: "Stopped listening after 20 minutes. Tap the microphone to carry on." })
+    }
+  }, 1000)
+}
+
+async function cleanupLiveKit(problem: Problem | null) {
+  window.clearInterval(lkIdleTimer)
+  const wasOn = lkOn
+  lkOn = false
+  lkPtt = false
+  const closing = lkSession
+  lkSession = null
+  useVoice.setState({ phase: "off", problem, caption: null, heard: "", tool: null })
+  if (wasOn && useVoiceSettings.getState().sounds) playEarcon(problem && problem.kind !== "idle" ? "error" : "end")
+  if (closing) await closing.close()
+}
+
 // -- a sample of the chosen voice (the Voice settings) ---------------------------------------------
 
 export const usePreview = create<{ playing: boolean }>(() => ({ playing: false }))
@@ -364,25 +451,44 @@ export function previewVoice() {
 export function startConversation() {
   unlockAudio() // inside the tap, or the browser keeps the voice silent
   stopReading() // one voice at a time
+  if (lkOn) return
+  if (useVoice.getState().caps?.listener === "livekit") {
+    void startLiveKit()
+    return
+  }
   dispatch({ type: "start" })
 }
 
 export function endConversation() {
+  if (lkOn || lkSession) {
+    void cleanupLiveKit(null)
+    return
+  }
   dispatch({ type: "end" })
 }
 
 export function toggleConversation() {
-  if (state.on) endConversation()
+  if (conversationOn()) endConversation()
   else startConversation()
 }
 
 export function stopSpeaking() {
+  if (lkOn && lkSession) {
+    void lkSession.stopSpeech()
+    return
+  }
   dispatch({ type: "stopSpeech" })
 }
 
 // Esc: the first stops the voice (and keeps the rest of a running answer quiet), the next ends
 // the conversation. True when it was used.
 export function escapeKey() {
+  if (lkOn) {
+    const p = useVoice.getState().phase
+    if (p === "speaking" || p === "thinking") stopSpeaking()
+    else endConversation()
+    return true
+  }
   if (!state.on) return false
   if (state.voice !== "silent" || (state.turn === "running" && !state.silenced)) stopSpeaking()
   else endConversation()
@@ -390,11 +496,26 @@ export function escapeKey() {
 }
 
 export function dismissProblem() {
+  if (!lkOn && useVoice.getState().phase === "off") useVoice.setState({ problem: null })
   dispatch({ type: "dismiss" })
 }
 
 // Push to talk: Space held outside a field.
 export function pushToTalk(down: boolean) {
+  if (lkOn || useVoice.getState().caps?.listener === "livekit") {
+    if (down) {
+      if (lkPtt) return
+      unlockAudio()
+      lkPtt = true
+      if (!lkOn) void startLiveKit()
+      else void lkSession?.pushToTalk(true)
+    } else {
+      if (!lkPtt) return
+      lkPtt = false
+      void lkSession?.pushToTalk(false)
+    }
+    return
+  }
   if (down) {
     if (state.ptt) return
     unlockAudio()
@@ -409,10 +530,15 @@ export function pushToTalk(down: boolean) {
 }
 
 export function conversationOn() {
-  return state.on
+  return state.on || lkOn
 }
 
 // How loud the person is right now (the listening level).
 export function micLevel() {
-  return listener?.level() ?? 0
+  return lkSession ? lkSession.micLevel() : (listener?.level() ?? 0)
+}
+
+// How loud the twin's voice is right now (the speaking level).
+export function voiceOutputLevel() {
+  return lkSession ? lkSession.outputLevel() : outputLevel()
 }
