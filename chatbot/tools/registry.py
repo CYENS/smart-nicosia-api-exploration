@@ -52,6 +52,9 @@ DOMAINS += (fabric,)
 DOMAINS += (geodata,)
 # Accommodation search, room rates, and price trends (Nicosia and worldwide).
 DOMAINS += (accommodation,)
+# The weather forecast over Cyprus: its fields on the map, a spot, and how it does against a station.
+from chatbot.tools import forecast  # noqa: E402
+DOMAINS += (forecast,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]
