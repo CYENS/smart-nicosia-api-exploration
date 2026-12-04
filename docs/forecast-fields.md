@@ -87,8 +87,48 @@ from the model's step table. Nothing invents an hour the model did not produce.
   drawn between the two frames either side as the map draws it (a rain rate is its step's),
   and temperatures are moved to the height of the ground. Variables nobody has there are listed
   in `unknown` with the reason; a model asked for never has its gaps filled from another.
+- `GET /api/fields/{domain}/lines/{var}/{stamp}.json?model=&run=`: one frame's lines as GeoJSON
+  (below, "Lines over the fields"); `stamp` is the frame's valid time in UTC, `20261205T1200Z`.
+  Immutable once `run` is in the URL, `max-age=300` without it; 503 while the model's first run is
+  read, 404 with a plain message for a frame the run doesn't have or a model without the variable
+  ("GFS 13 km has no pressure at sea level; it comes from ECMWF 9 km, ...").
+- `GET /api/fields/{domain}/lines/{var}.json?model=&run=`: the run's index: every frame with the
+  lowest and highest value its lines are drawn from, and for `temp2m` whether the run goes below
+  0 °C anywhere in the box (`crosses_zero`, `frames_crossing`). The catalogue's `lines` entry
+  names both addresses and the variables that have lines.
 - `GET /api/fields/static/{name}`: `cyprus_land.png`, `cyprus_terrain.png`,
   `cyprus_height_<model>.png`, `cyprus_static.json`.
+
+## Lines over the fields
+
+`chatbot/fields/contours.py` draws isolines with `contourpy`, here once rather than in every
+browser (rendering-and-fit.md, section 2.4):
+
+- **Isobars** (`mslp`): the model's own sea level pressure on the lattice, lightly smoothed (two
+  passes of a [1, 2, 1] filter each way, about a 5 km Gaussian, which irons out the creases a 9 to
+  13 km grid leaves on the 0.05 degree lattice), drawn four times finer by cubic interpolation so
+  a line has no corners, at every whole hectopascal, simplified to within 0.004 degree. Each
+  feature is a `MultiLineString` with `{kind: "isobar", level}`. The page shows every 2 hPa, or
+  every 1 when the view is flat. Along a line the pressure the point route reads is within 0.05
+  hPa of its level.
+- **H and L** (`{kind: "high" | "low", mark, value, prominence}` points): a local extreme of the
+  smoothed field, never on the box's edge, that stands at least 1.5 hPa clear of the level where
+  its basin spills over, into a deeper basin or out of the box (a priority flood from the extreme;
+  what lies outside the box is unknown, so the edge counts as a way out). At most four of each,
+  the most prominent first. The position is refined between lattice points with a parabola and
+  the value is the unsmoothed pressure there, as the point reads it.
+- **The freezing line** (`temp2m`, `{kind: "freezing", level: 0}`): 0 °C of the temperature
+  corrected for the height of the ground on the 0.005 degree terrain lattice, exactly as a point
+  is corrected (the lattice drawn bilinearly, then 6.5 °C a kilometre between the model's ground
+  and the real ground, over land), so it sits where the probe reads 0 °C and follows Troodos's
+  valleys rather than the model's cells. Not smoothed; loops shorter than 4 km are left out.
+
+A frame's file is worked out the first time it is asked for, behind one lock per file (eight
+requests at once make it once), written under a temporary name and renamed, then read from disk:
+`<run>/lines-v<VERSION>/<domain>/<var>/<stamp>.json` and `index.json` beside them. `VERSION`
+changes when the drawing does, so files drawn by older code are left behind with their run. A
+frame costs 10 to 70 ms and 2 to 10 KB; the temperature's index (every frame's range on the fine
+lattice) under a second, once a run.
 
 ## The ground
 
