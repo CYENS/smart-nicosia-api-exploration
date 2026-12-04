@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
-  barbLegend, streamlineLegend, streamlineSwitch, waveLegend, waveSwitch, waveVariables, windVariable, STREAMLINE_LAYERS,
+  BARB_SWITCH, barbLegend, streamlineLegend, streamlineSwitch, waveLegend, waveSwitch, waveVariables, windVariable, STREAMLINE_LAYERS,
 } from "../src/lib/forecast/motion/choose.ts"
 import {
   GOVERNOR, WAVE_COUNT, WIND_COUNT, governor, motionOpacity, observe, particleCount, particleTarget, restart, type Governor,
@@ -308,12 +308,12 @@ test("the legend's words say what moves, and name a model that isn't the field's
 })
 
 test("the switches' words are plain, in sentence case, with no dashes", () => {
-  const words = [streamlineSwitch(false), streamlineSwitch(true), waveSwitch(false), waveSwitch(true)]
+  const words = [streamlineSwitch(false), streamlineSwitch(true), waveSwitch(false), waveSwitch(true), BARB_SWITCH]
   for (const w of words) {
     for (const s of [w.label, w.hint]) {
       assert.match(s, /^[A-Z][a-z]/)
-      assert.doesNotMatch(s, /[–—]|--/)
-      assert.equal(s, s[0] + s.slice(1).replace(/\b[A-Z]{2,}\b/g, (x) => x), "no shouting")
+      assert.doesNotMatch(s, /[\u2013\u2014]|--/)
+      assert.doesNotMatch(s.slice(1), /[A-Z]/, `sentence case: ${s}`)
     }
   }
   assert.equal(streamlineSwitch(false).label, "Streamlines")

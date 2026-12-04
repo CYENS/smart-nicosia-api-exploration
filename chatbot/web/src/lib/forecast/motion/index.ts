@@ -55,6 +55,10 @@ const INK_RGB: Record<"night" | "day", [number, number, number]> = {
 
 const baseOf = (): "night" | "day" => (useMapUi.getState().basemap === "day" ? "day" : "night")
 
+// Particles need WebGL2 (transform feedback). A map drawn with WebGL1 gets the still symbols, as
+// under reduced motion.
+const moving = (ctx: OverlayContext) => !ctx.reducedMotion() && ctx.map.getCanvas().getContext("webgl2") !== null
+
 function flowField(f: OverlayFrames): FlowField {
   return {
     key: `${f.variable.id}/${f.model.id}/${f.model.runKey}`, domain: f.domain, times: f.times,
@@ -238,7 +242,7 @@ function attachStreamlines(ctx: OverlayContext) {
 
   // Particles, or still arrows under reduced motion (none while barbs show the wind instead).
   const build = () => {
-    const want = !ctx.reducedMotion() ? "particles" : barbsOn(ctx) ? "none" : "arrows"
+    const want = moving(ctx) ? "particles" : barbsOn(ctx) ? "none" : "arrows"
     if (want === mode) return
     removeParticles(ctx, particles)
     removeSymbols(arrows)
@@ -276,7 +280,7 @@ function attachStreamlines(ctx: OverlayContext) {
     else if (what === "place") { particles?.setInk(INK_RGB[baseOf()]); arrows?.recolour(baseOf()) }
   })
   // The barbs' switch decides whether the still arrows give way.
-  const unsub = useForecast.subscribe((s, p) => { if (s.overlays !== p.overlays && ctx.reducedMotion()) build() })
+  const unsub = useForecast.subscribe((s, p) => { if (s.overlays !== p.overlays && !moving(ctx)) build() })
   return () => {
     gone = true
     stop()
@@ -325,7 +329,7 @@ function attachWaveTicks(ctx: OverlayContext) {
   }
 
   const build = () => {
-    const want = ctx.reducedMotion() ? "still" : "particles"
+    const want = moving(ctx) ? "particles" : "still"
     if (want === mode) return
     removeParticles(ctx, particles)
     removeSymbols(still)

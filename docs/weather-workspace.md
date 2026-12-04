@@ -140,6 +140,15 @@ once it registers. The rules are pure functions in `lib/forecast/overlay-state.t
 | `onChange(fn)` | Hear `"moment"` (also every step of the glide while the clock plays), `"field"` (layer, option or model), `"units"`, `"frames"` (frames of a variable you asked for arrived), `"motion"` and `"place"` (the base map was swapped). Returns how to stop; detaching stops it for you. |
 | `repaint()` | Ask the map to draw again (for a custom layer). |
 
+**Words in the legend**: an attached overlay can add one short line under the legend's quiet line
+with `setOverlayLegend(id, "Lines follow the wind at 10 m")` from `lib/forecast/overlays.ts`, and
+clears it with `setOverlayLegend(id, null)` in its cleanup (unregistering clears it too). The
+legend (`components/forecast/parts.tsx`) shows the lines in the panel's order of the overlays,
+through `useOverlayLegendLines()`; on a phone they join the strip's one line.
+
+The motion overlays (`streamlines`, `wave_ticks`, `barbs`) are described in
+[weather-motion.md](weather-motion.md).
+
 `frames()` returns an `OverlayFrames`: the `variable` (its unit, kind, offset and scale), the
 `model`, the `domain` (box, `nx`, `ny`, row order), the valid `times`, `position()` (the two frames
 either side of the moment and the blend `w` between them; for the field's own run, the same glide
@@ -208,8 +217,8 @@ cleanup leaves the map as it found it when the reader switches it off, changes l
 
 ## Known limits
 
-- Direction (streamlines, wave ticks, barbs), isobars and values on the map are wave 2; until then
-  the wind's colour is its speed only, and the legend says nothing about direction.
+- Direction is drawn by the motion overlays (streamlines, wave ticks, barbs:
+  [weather-motion.md](weather-motion.md)); isobars and values on the map are wave 2.
 - The probe's "Open the forecast" appears only once the spot forecast's `forecast` kind is on the
   page.
 - Rain added up is worked out on the page from the hourly rate, from now (or the clock's range
