@@ -57,6 +57,7 @@ from chatbot.lidar import Flight
 from chatbot.terrain import Terrain
 from chatbot.tonight import Tonight
 from chatbot.tools import TOOL_DEFS, WEB_SEARCH, ToolContext, run_tool
+from chatbot.tools.forecast import context_line as forecast_view
 from chatbot.watch import Watcher
 from chatbot.webplaces import WebPlaces
 
@@ -252,6 +253,8 @@ def format_context(context: dict | None, now: datetime) -> str:
         lines.append(f"asking_about: {subject}")
     if clock := city_clock(context.get("clock")):
         lines.append(f"city_clock: {clock}")
+    if weather := forecast_view(context.get("forecast")):
+        lines.append(f"forecast_view: {weather}")
     if (seen := context.get("viewing")) and isinstance(seen, dict) and seen.get("name"):
         lines.append(f"viewing: from {str(seen['name'])[:80]} ({seen.get('lat', 0):.5f}, "
                      f"{seen.get('lon', 0):.5f}), {seen.get('eye_m', 0):.0f} m above sea level, "
@@ -326,6 +329,17 @@ class Agent:
         self.tools = TOOL_DEFS + ([WEB_SEARCH] if settings.web_search else [])
         self.conversations: dict[str, Conversation] = {}
 
+    def _forecast_parts(self) -> dict:
+        """The forecast fields and the spot forecast the forecast tools read (made on first use)."""
+        from chatbot import spotcast
+        from chatbot.fields import fields_of
+
+        try:
+            return {"fields": fields_of(self), "spotcast": spotcast.of_agent(self)}
+        except Exception:  # noqa: BLE001 - the forecast tools say so; the rest of the turn stands
+            log.exception("the forecast tools' services could not be made")
+            return {}
+
     @property
     def client(self) -> anthropic.AsyncAnthropic:
         if self._client is None:
@@ -379,7 +393,7 @@ class Agent:
                                iss=self.iss, fabric=self.fabric,
                                weather_memory=self.weather_memory,
                                weather_forecast=self.weather_forecast,
-                               accommodation=self.accommodation)
+                               accommodation=self.accommodation, **self._forecast_parts())
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})
