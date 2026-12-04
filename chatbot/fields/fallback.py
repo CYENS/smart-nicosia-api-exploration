@@ -31,9 +31,8 @@ from chatbot.settings import Settings
 ISLAND = Domain("island", "The island", 32.0, 34.4, 34.8, 35.8, 0.05)
 DAILY_CAP = 1500
 DAYS = 7
-HOURLY = ("temperature_2m", "dew_point_2m", "apparent_temperature", "wind_speed_10m",
-          "wind_direction_10m", "wind_gusts_10m", "precipitation", "cloud_cover", "pressure_msl",
-          "cape")
+HOURLY = ("temperature_2m", "dew_point_2m", "wind_speed_10m", "wind_direction_10m",
+          "wind_gusts_10m", "precipitation", "cloud_cover", "pressure_msl", "cape", "visibility")
 LATENCY_S = 7 * 3600  # a run is served about this long after it starts (ECMWF: 6.5 hours)
 _lock = threading.Lock()
 
@@ -151,12 +150,14 @@ class Fallback:
         s = {name: series(name) for name in HOURLY}
         spd, frm = at(s["wind_speed_10m"]), at(s["wind_direction_10m"])
         tu, tv = derive.toward(frm)
+        t2, td = at(s["temperature_2m"]), at(s["dew_point_2m"])
         parts = {
             "wind10m": [tu * spd, tv * spd],
             "gust10m": [at(s["wind_gusts_10m"])],
-            "temp2m": [at(s["temperature_2m"])],
-            "dew2m": [at(s["dew_point_2m"])],
-            "feels2m": [at(s["apparent_temperature"])],
+            "temp2m": [t2],
+            "dew2m": [td],
+            "feels2m": [derive.apparent_temperature(t2, derive.relative_humidity(t2, td), spd)],
+            "visibility": [at(s["visibility"])],
             "precip": [derive.mean_over_steps(s["precipitation"][sel], times, f, 3600)],
             "precip_accum": [derive.accumulated(s["precipitation"][sel], times, f, init)],
             "cloud": [at(s["cloud_cover"])],

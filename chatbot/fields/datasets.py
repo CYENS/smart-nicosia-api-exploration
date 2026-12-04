@@ -75,9 +75,11 @@ def _atmosphere(*, has_100m: bool, has_gusts: bool, has_dew: bool, has_mslp: boo
         _wind(r, "100m")
     r["temp2m"] = direct("temperature_2m")
     humidity = "dew_point_2m" if has_dew else "relative_humidity_2m"
-    sun = ("shortwave_radiation",) if has_sun else ()
+    # Feels like in the shade: Steadman's sunshine term wants the radiation a body absorbs, and
+    # the models' shortwave radiation on the ground (up to 1,000 W/m2) made it 25 degrees too
+    # warm at noon. `has_sun` says which models could feed one, once that is worked out.
     r["feels2m"] = Recipe("feels", ("temperature_2m", humidity, "wind_u_component_10m",
-                                    "wind_v_component_10m", *sun))
+                                    "wind_v_component_10m"))
     r["dew2m"] = direct("dew_point_2m") if has_dew else Recipe(
         "dew_from_rh", ("temperature_2m", "relative_humidity_2m"))
     r["precip"] = Recipe("rate", ("precipitation",))
