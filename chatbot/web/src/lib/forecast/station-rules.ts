@@ -50,6 +50,29 @@ export function whenOf(at: number | null, now: number): When {
   return at > now ? "future" : "past"
 }
 
+export type Look = "full" | "quiet"
+
+// How a mark is drawn. With a measurement: an arrow disc and the figures. With none (the future,
+// or a station that had nothing then): a small quiet dot, so the forecast field and the values
+// on the map stay readable through and around it. Either way the mark is a button at least
+// HIT_PX across, and a focused quiet mark grows back to the disc so its ring has something to sit on.
+export function markLook(m: StationMark, when: When): Look {
+  return when === "future" || (m.temp === null && m.wind === null) ? "quiet" : "full"
+}
+
+export const QUIET_DOT_PX = 6
+export const HIT_PX = 24
+
+// The quiet dot: ink at about 45 % with a hairline night ring, so it reads on a pale field and a
+// dark one, on the Night and the Day base map.
+export const QUIET_DOT = { fill: "rgba(228,235,244,0.45)", ring: "rgba(14,24,40,0.7)" }
+
+// How far apart marks must stand to show: the disc and its figures need more room than a dot,
+// whose hit areas only must not overlap.
+export function crowdGap(looks: Look[]) {
+  return looks.length && looks.every((l) => l === "quiet") ? HIT_PX + 2 : 36
+}
+
 const fmt = (v: number, d: number) => v.toFixed(d).replace("-", "−")
 
 // The figures on the mark: the temperature, and over the wind layer the wind in its unit.
