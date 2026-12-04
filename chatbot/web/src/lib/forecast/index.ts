@@ -12,6 +12,7 @@ import { WeatherPanel, WeatherPanels } from "@/components/forecast/workspace"
 import { useInspector } from "@/lib/inspector"
 import { LAYERS, layerById, type LayerId } from "@/lib/forecast/layers"
 import { openProbe, startForecastMap } from "@/lib/forecast/map"
+import "@/lib/forecast/motion" // streamlines, wave ticks and barbs over the field
 import { forecastLinkId as linkId, parseForecastLink } from "@/lib/forecast/link"
 import { setLayer, setLinkOverlays, setModel, setOption, shown, useForecast } from "@/lib/forecast/store"
 import { WEATHER_WORKSPACE, enterWeather, leaveWeather, openWeather } from "@/lib/forecast/workspace"
