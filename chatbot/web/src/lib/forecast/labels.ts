@@ -22,6 +22,7 @@ import { registerForecastOverlay, type OverlayContext, type OverlayFrames } from
 import { shown, useForecast } from "@/lib/forecast/store"
 import { accumulate } from "@/lib/forecast/time"
 import { baseUnit, convert, type Unit } from "@/lib/forecast/units"
+import { onStyleReady } from "@/lib/map/engine"
 
 const SRC = "wx-values-src"
 const LAYER = "wx-values"
@@ -89,8 +90,9 @@ function attachValues(ctx: OverlayContext): () => void {
   let timer: number | undefined
   let last = 0
 
-  map.addSource(SRC, { type: "geojson", data: { type: "FeatureCollection", features: [] } })
   const addLayer = () => {
+    if (disposed) return
+    if (!map.getSource(SRC)) map.addSource(SRC, { type: "geojson", data: { type: "FeatureCollection", features: [] } })
     if (map.getLayer(LAYER)) return
     map.addLayer({
       id: LAYER, type: "symbol", source: SRC, maxzoom: 14,
@@ -99,7 +101,8 @@ function attachValues(ctx: OverlayContext): () => void {
     }, ctx.beforeId())
     ctx.ownLayers([LAYER])
   }
-  addLayer()
+  // The workspace may attach while a base map is still loading: add to it once it has.
+  onStyleReady(() => { addLayer(); draw() })
   const stopImages = provideImages(map, IMG, valueImage)
 
   // The ground for the model on show (for a temperature's correction), read once.
@@ -184,7 +187,7 @@ function attachValues(ctx: OverlayContext): () => void {
   void fontsReady().then(() => { if (!disposed) draw() })
   map.on("moveend", soon)
   const stop = ctx.onChange((what) => {
-    if (what === "place") { addLayer(); soon() }
+    if (what === "place") onStyleReady(() => { addLayer(); soon() })
     else if (what !== "motion") soon()
   })
 
