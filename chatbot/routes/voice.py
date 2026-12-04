@@ -104,6 +104,51 @@ async def listened(req: Listened, request: Request) -> dict:
     return {"counted_s": voice_of(request).listened(_key(request), req.seconds, exchange=False)}
 
 
+class LiveKitTokenRequest(BaseModel):
+    conversation_id: str | None = Field(default=None, max_length=64)
+    language: str = Field(default="auto", max_length=8)
+    voice_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    interrupt: bool = True
+    hints: list[str] = Field(default_factory=list, max_length=50)
+    initial_context: dict | None = None
+
+
+@router.post("/api/voice/livekit/token")
+async def livekit_token(req: LiveKitTokenRequest, request: Request) -> Response:
+    """Mint a short-lived LiveKit room token and dispatch the agent worker to a fresh room."""
+    user = getattr(getattr(request, "state", None), "user", None) or "local"
+    try:
+        session = voice_of(request).livekit_token(
+            key=_key(request),
+            user=str(user),
+            conversation_id=req.conversation_id,
+            language=req.language,
+            voice_id=req.voice_id,
+            speed=req.speed,
+            interrupt=req.interrupt,
+            hints=[h[:50] for h in req.hints],
+            initial_context=req.initial_context,
+        )
+    except VoiceError as e:
+        return _refusal(e)
+    return JSONResponse(session, headers={"Cache-Control": "no-store"})
+
+
+class LiveKitUsageRequest(BaseModel):
+    heard_s: float = Field(default=0.0, ge=0.0, le=3600.0)
+    said_chars: int = Field(default=0, ge=0, le=100_000)
+    run: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")
+
+
+@router.post("/api/voice/livekit/usage")
+async def livekit_usage(req: LiveKitUsageRequest, request: Request) -> dict:
+    """Record speech-in seconds and TTS characters from a LiveKit session."""
+    return voice_of(request).record_livekit_usage(
+        _key(request), heard_s=req.heard_s, said_chars=req.said_chars, run=req.run
+    )
+
+
 class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)  # the budget's own cap is lower
     voice: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")

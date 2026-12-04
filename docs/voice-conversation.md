@@ -33,13 +33,15 @@ detail on screen.
 Speech goes to [ElevenLabs](https://elevenlabs.io): Scribe hears, a Flash voice speaks. The twin's
 server keeps no audio. An admin chooses how it listens, on `/admin` (Talking, Listening):
 
-| | Live (the default) | On this device |
-| --- | --- | --- |
-| What is sent | the microphone, streamed from the browser to Scribe v3 Live while a conversation is on | only each question, found in the browser by Silero, then sent through the server to batch Scribe |
-| Pauses | waited out (turn prediction) | a 0.7 s pause ends a question (the parts are joined) |
-| Your words on screen as you speak | yes | no |
-| Billed | every second streamed while a conversation is open, quiet included | each question's seconds |
-| First use | instant | loads a 17 MB listening model |
+| | Live (the default) | On this device | LiveKit (WebRTC) |
+| --- | --- | --- | --- |
+| What is sent | the microphone, streamed from the browser to Scribe v3 Live while a conversation is on | only each question, found in the browser by Silero, then sent through the server to batch Scribe | full-duplex WebRTC audio to LiveKit, cleaned with Krisp BVC, then heard by Scribe v3 Live and spoken by Flash in the agent worker |
+| Pauses | waited out (turn prediction) | a 0.7 s pause ends a question (the parts are joined) | multilingual turn detector + Silero VAD |
+| Noisy rooms & speakers | word-overlap echo filter (70%) | stricter VAD threshold while speaking | WebRTC hardware AEC + Krisp BVC + adaptive false-interruption resume |
+| Disconnections | WebSocket drop ends the talk | per-clip HTTP retry | automatic ICE/WebRTC reconnection |
+| Your words on screen as you speak | yes | no | yes |
+| Billed | every second streamed while a conversation is open, quiet included | each question's seconds | every second active in the room |
+| First use | instant | loads a 17 MB listening model | instant (lazy-loads `livekit-client` only when chosen) |
 
 List prices (US dollars, read 1 December 2026, [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
 [ElevenLabs](https://elevenlabs.io/pricing/api)): Claude Sonnet 5.5 $2 a million input tokens,
@@ -79,22 +81,34 @@ every number still comes from a tool.
 - `service.py` holds the provider, the limits (`limits.py`, per request and per person), the
   daily cap and the per-exchange ledger (`usage.py`), the admin's settings (`config.py`, kept in
   `data/voice_settings.json`) and the names to listen for (`hints.py`).
-- Routes: `GET /api/voice` (what talking can do here, and which listener the page uses),
-  `POST /api/voice/listen` (a single-use token for live listening, so the key stays here),
-  `POST /api/voice/transcribe` (one clip), `POST /api/voice/speak` (streamed PCM),
-  `POST /api/voice/listened` (seconds streamed, for the day's count), and `GET`/`PUT
-  /api/admin/voice` (the admin settings, changed with `CHATBOT_ADMIN_PASSWORD`). All behind the
-  same guard as the rest of `/api`.
+- `livekit_agent.py` & `text.py` (optional `livekit` mode): a LiveKit Agents worker (`uv run
+  chatbot-livekit dev` locally, or auto-started by `deploy/entrypoint.sh` in Docker when
+  `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` are set). It uses Krisp BVC,
+  ElevenLabs Scribe v3 Live STT, Silero VAD + LiveKit TurnDetector, adaptive interruption
+  handling with `resume_false_interruption=True`, and ElevenLabs Flash TTS, while wrapping `/api/chat`
+  as a custom `LLM` so Claude keeps all tools, memory, and prompt caching. Right before each turn,
+  it pulls fresh map/inspector/clock context from the browser via LiveKit RPC (`nicosia.getContext`)
+  and streams all structured chat/map/chart events back over the `"nicosia.events"` data channel.
+- Routes: `GET /api/voice` (what talking can do here, which listener the page uses, and whether
+  LiveKit is configured), `POST /api/voice/listen` (a single-use token for live listening, so the
+  key stays here), `POST /api/voice/livekit/token` (short-lived LiveKit room token + agent dispatch),
+  `POST /api/voice/livekit/usage`, `POST /api/voice/transcribe` (one clip), `POST /api/voice/speak`
+  (streamed PCM), `POST /api/voice/listened` (seconds streamed, for the day's count), and
+  `GET`/`PUT /api/admin/voice` (the admin settings, changed with `CHATBOT_ADMIN_PASSWORD`). All
+  behind the same guard as the rest of `/api`.
 - The turn: `format_context` adds one validated `spoken:` line ("yes, your answer is read aloud,
-  so at most three short sentences; they spoke Greek"), and the system prompt ends with a stable
-  "Spoken conversations" section: a few words before the first tool call, a short answer, two
-  numbers at most, pointing at what this turn drew, no screen tips, names resolved with the tools,
-  the language spoken, `<next>` never read and `<choices>` said aloud.
+  so at most three short sentences; they spoke Greek", plus `interrupted_after` when a spoken
+  answer was cut short), and the system prompt ends with a stable "Spoken conversations" section:
+  a few words before the first tool call, a short answer, two numbers at most, pointing at what this
+  turn drew, no screen tips, names resolved with the tools, the language spoken, `<next>` never read
+  and `<choices>` said aloud.
 
 **Page** ([chatbot/web/src/lib/voice/](../chatbot/web/src/lib/voice/), [components/voice/](../chatbot/web/src/components/voice/)):
 
 - `machine.ts` is the conversation as a pure state machine (tested): hands-free turns, talking
-  over the twin, joining, push to talk, every failure. `conversation.ts` runs it, with its effects.
+  over the twin, joining, push to talk, every failure. `conversation.ts` runs it, with its effects,
+  or delegates to the lazily-loaded WebRTC `LiveKitSession` (`livekit.ts` & `livekit-helpers.ts`)
+  when `caps.listener === "livekit"`.
 - `listener.ts` is the listening seam: `realtime.ts` (Scribe v3 Live from the browser, an audio
   worklet at 16 kHz, our own early commit when Scribe is sure the turn is over, echo by words),
   `clips.ts` (Silero and batch Scribe) and `scripted.ts` (no microphone; checks say what was heard
@@ -149,10 +163,15 @@ answered without one). So it stays off. The switch remains for trying again on a
 ```dotenv
 ELEVENLABS_API_KEY=            # talking needs it; unset, the microphone says it isn't set up
 # CHATBOT_VOICE=elevenlabs     # or fake (no key, no cost: tests and checks) or off
-# CHATBOT_VOICE_LISTENING=realtime   # or clips (on this device); admins change it on /admin
+# CHATBOT_VOICE_LISTENING=realtime   # realtime, clips (on this device), or livekit (WebRTC); admins change it on /admin
 # ELEVENLABS_VOICE_ID=Xb7hH8MSUJpSbSDYk0k2   # the default voice ("Alice", premade)
 # ELEVENLABS_TTS_MODEL=eleven_flash_v2_5
 # ELEVENLABS_STT_MODEL=scribe_v3
+# LIVEKIT_URL=                 # wss://your-project.livekit.cloud (needed for livekit mode)
+# LIVEKIT_API_KEY=
+# LIVEKIT_API_SECRET=
+# LIVEKIT_KRISP_ENABLED=true   # defaults to true for LiveKit Cloud URLs
+# LIVEKIT_AGENT_NAME=nicosia-twin
 # CHATBOT_VOICE_CHARS_PER_DAY=100000   # whole server; 0: no cap
 # CHATBOT_VOICE_SECONDS_PER_DAY=7200
 # CHATBOT_VOICE_CLIPS_PER_HOUR=120     # per person

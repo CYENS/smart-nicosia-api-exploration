@@ -21,9 +21,10 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY smart_nicosia_api.py ./
 COPY collector ./collector
 COPY chatbot ./chatbot
+COPY deploy/entrypoint.sh ./deploy/entrypoint.sh
 COPY --from=web /out ./chatbot/static
 COPY data/camera_locations.csv data/eoa_registers_seed.json ./data/
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev && chmod +x /app/deploy/entrypoint.sh
 
 # Fixed UID/GID 1000 owns caches and the twin's memory (DuckDB + collector_controls.json).
 RUN groupadd --system --gid 1000 chatbot \
@@ -39,4 +40,4 @@ ENV CHATBOT_HOST=0.0.0.0 CHATBOT_PORT=8000
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
-CMD ["/app/.venv/bin/chatbot"]
+CMD ["/app/deploy/entrypoint.sh"]

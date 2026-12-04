@@ -66,12 +66,19 @@ class Settings:
     voice_tts_model: str = "eleven_flash_v2_5"  # ELEVENLABS_TTS_MODEL
     voice_stt_model: str = "scribe_v3"  # ELEVENLABS_STT_MODEL
     # How the twin listens (CHATBOT_VOICE_LISTENING): "realtime" streams the microphone to Scribe
-    # v3 Live while a conversation is on; "clips" endpoints on the device and sends each question.
+    # v3 Live while a conversation is on; "clips" endpoints on the device and sends each question;
+    # "livekit" runs full-duplex WebRTC through LiveKit Agents.
     voice_listening: str = "realtime"
     # Effort for spoken turns (CHATBOT_SPOKEN_EFFORT: low, medium, high; unset: the same as
     # every turn). Set per turn with a per-message effort message, which keeps the prompt cache.
     # An experiment: off until the chat check shows quality holds (docs/voice-conversation.md).
     spoken_effort: str = ""
+    # LiveKit Agents (WebRTC) transport settings (optional; needed only for listening="livekit").
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    livekit_krisp_enabled: bool | None = None
+    livekit_agent_name: str = "nicosia-twin"
 
     # Accommodation MCP search (Nicosia-first, worldwide-capable).
     accommodation: bool = True
@@ -104,6 +111,13 @@ def voice_provider(env) -> str:
     if chosen in ("0", "false", "no"):
         return "off"
     return "elevenlabs" if (env.get("ELEVENLABS_API_KEY") or "").strip() else "off"
+
+
+def livekit_krisp(url: str, raw: str | None) -> bool:
+    """Whether Krisp server-side noise cancellation is active for LiveKit rooms."""
+    if raw is not None and raw.strip() != "":
+        return _flag(raw, True)
+    return ".livekit.cloud" in (url or "").strip().lower()
 
 
 def memory_path() -> Path:
@@ -141,6 +155,15 @@ def load_settings() -> Settings:
         voice_listening=env.get("CHATBOT_VOICE_LISTENING") or Settings.voice_listening,
         spoken_effort=(env.get("CHATBOT_SPOKEN_EFFORT") or "").strip().lower()
         if (env.get("CHATBOT_SPOKEN_EFFORT") or "").strip().lower() in ("low", "medium", "high") else "",
+        livekit_url=(env.get("LIVEKIT_URL") or "").strip(),
+        livekit_api_key=(env.get("LIVEKIT_API_KEY") or "").strip(),
+        livekit_api_secret=(env.get("LIVEKIT_API_SECRET") or "").strip(),
+        livekit_krisp_enabled=(
+            _flag(env.get("LIVEKIT_KRISP_ENABLED"), True)
+            if (env.get("LIVEKIT_KRISP_ENABLED") or "").strip() != ""
+            else None
+        ),
+        livekit_agent_name=(env.get("LIVEKIT_AGENT_NAME") or Settings.livekit_agent_name).strip() or Settings.livekit_agent_name,
         flightradar24_airports=tuple(
             c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
         ),

@@ -9,8 +9,7 @@ import { WallsMark } from "@/components/walls-mark"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { cn } from "@/lib/utils"
-import { outputLevel } from "@/lib/voice/audio"
-import { dismissProblem, endConversation, micLevel, startConversation, stopSpeaking, useVoice } from "@/lib/voice/conversation"
+import { dismissProblem, endConversation, micLevel, startConversation, stopSpeaking, useVoice, voiceOutputLevel } from "@/lib/voice/conversation"
 import type { Phase, ProblemKind } from "@/lib/voice/machine"
 
 const TITLES: Record<Exclude<Phase, "off">, string> = {
@@ -20,6 +19,7 @@ const TITLES: Record<Exclude<Phase, "off">, string> = {
   transcribing: "Getting what you said",
   thinking: "Thinking",
   speaking: "Speaking",
+  reconnecting: "Reconnecting",
 }
 
 const PROBLEM_TITLES: Partial<Record<ProblemKind, string>> = {
@@ -71,9 +71,10 @@ export function VoiceStrip({ className }: { className?: string }) {
     )
   }
 
-  const working = phase === "transcribing" || phase === "thinking" || phase === "starting"
+  const working = phase === "transcribing" || phase === "thinking" || phase === "starting" || phase === "reconnecting"
   const title = phase === "thinking" ? (tool ?? TITLES.thinking) : TITLES[phase]
   const detail = phase === "speaking" ? caption
+    : phase === "reconnecting" ? "Connection paused. Trying to reconnect."
     : phase === "transcribing" ? (heard ? `“${heard}”` : asked ? `“${asked}”` : null)
     : phase === "thinking" ? (asked ? `“${asked}”` : null)
     : phase === "hearing" ? (heard ? `“${heard}”` : "Pause when you're done.")
@@ -107,7 +108,7 @@ export function VoiceStrip({ className }: { className?: string }) {
         <span className="flex size-6 shrink-0 items-center justify-center text-sodium">
           {working
             ? <WallsMark working className="size-5" />
-            : <LevelBars level={phase === "speaking" ? outputLevel : micLevel} active={listeningLevel || phase === "speaking"} />}
+            : <LevelBars level={phase === "speaking" ? voiceOutputLevel : micLevel} active={listeningLevel || phase === "speaking"} />}
         </span>
         <p role="status" aria-live="polite" className="min-w-0 flex-1 truncate text-[14px] font-semibold">{title}</p>
         {phase === "speaking" && (
