@@ -60,7 +60,7 @@ def build_forecast(ents, eid: str, near) -> dict | None:
         label = ", ".join(b for b in bits if b) or "Forecast"
         state = {"value": "forecast", "label": label[0].upper() + label[1:], "color": COLOR, "tone": "muted",
                  "stale": False, "reason": f"{MODELS[DEFAULT_MODEL]['label']}, for {fc['columns'][i]['t'][11:16]}",
-                 "local": None, "as_of": fc.get("fetched_at"), "age_s": None}
+                 "local": None, "as_of": None, "age_s": None}  # a forecast, not a report: no "last report" age
     else:
         state = {"value": "unknown", "label": "Forecast unavailable" if error else "No forecast yet", "color": COLOR,
                  "tone": "muted", "stale": True, "reason": error, "local": None, "as_of": None, "age_s": None}
@@ -70,7 +70,7 @@ def build_forecast(ents, eid: str, near) -> dict | None:
                "At sea level" if height is not None else None),
         E.attr(f"Ground in {MODELS[DEFAULT_MODEL]['label']}", f"{fc['model']['ground_m']:,.0f} m"
                if fc and fc["model"].get("ground_m") is not None else None),
-        E.attr("The sea", "At sea" if name["at_sea"] else f"{name['coast_km']:g} km to the coast"
+        E.attr("The sea", "At sea" if name["at_sea"] else f"{name['coast_km']:.1f} km to the coast"
                if name.get("coast_km") is not None else None),
         E.attr("Waves", f"Modelled {fc['sea']['km']:g} km away, in the open sea" if fc and fc.get("sea") else None),
     ]
@@ -148,5 +148,22 @@ def forecast_series(ents, entity: dict, end: datetime | None = None) -> dict | N
             "points": pts, "from": pts[0]["t"], "to": pts[-1]["t"], "summary": E.summary(vals), "source": "forecast"}
 
 
+def forecast_at(ents, entity: dict, at: datetime) -> dict:
+    """The spot at a moment of the city clock: the same forecast, saying where the moment falls."""
+    from chatbot.moments import label
+
+    e = dict(entity)
+    now = datetime.now(at.tzinfo)
+    if at < now - timedelta(minutes=30):
+        note = "This is the forecast from now on; the clock is behind it."
+    elif at > now + timedelta(days=7):
+        note = "That is past the end of this forecast."
+    else:
+        note = "The table marks it with an outline."
+    e["moment"] = {"at": at.isoformat(timespec="minutes"), "label": label(at), "known": True, "applies": True, "note": note}
+    return e
+
+
 E.register_kind(E.Kind("forecast", lambda i: i.lower().startswith("fc-"), build_forecast, ttl_s=TTL_S), first=True)
 E.register_series("forecast", forecast_series)
+E.register_at("forecast", forecast_at)
