@@ -121,8 +121,10 @@ test("numbers print in the reader's unit at the legend's precision, finer when t
   assert.equal(valueText(10, "kn", valueDecimals("kn", 8)), "19")
   assert.equal(valueText(10, "kmh", 0), "36")
   assert.equal(valueText(10, "bft", valueDecimals("bft", 1)), "5")
-  assert.equal(valueText(1.24, "m", valueDecimals("m", 2)), "1.24")
+  assert.equal(valueText(1.24, "m", valueDecimals("m", 2)), "1.2", "waves to a tenth")
   assert.equal(valueText(0.4, "mmh", valueDecimals("mmh", 5)), "0.4")
+  assert.equal(valueText(45.94, "mm", valueDecimals("mm", 40)), "46", "10 mm and more in whole millimetres")
+  assert.equal(valueText(42, "jkg", valueDecimals("jkg", 1)), "42")
 })
 
 test("a printed temperature is moved to the ground's height over land, as the server moves it", () => {

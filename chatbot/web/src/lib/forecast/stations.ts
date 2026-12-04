@@ -11,6 +11,7 @@
    to the westernmost and the easternmost, and Esc gives the keyboard back to the map. Where marks
    crowd at a low zoom, the ones with a reading win and the rest wait for a closer view. */
 import maplibregl from "maplibre-gl"
+import { create } from "zustand"
 
 import { useClock } from "@/lib/clock"
 import { getJson } from "@/lib/environment/store"
@@ -19,7 +20,9 @@ import {
   declutter, markLabel, markOf, markText, nextMark, readingOrder, whenOf, type Direction, type Station, type StationMark,
   type When,
 } from "@/lib/forecast/station-rules"
-import { inspectId } from "@/lib/inspector"
+import { UNIT_LABEL } from "@/lib/forecast/units"
+import { inspectId, useInspector } from "@/lib/inspector"
+import { registerActiveSources } from "@/lib/sources"
 
 type Body = { future?: boolean; stations: (Station & { kind: string })[] }
 
@@ -31,6 +34,10 @@ const KEYS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right"
 const ARROW = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 12.5 13 8 10.4 3.5 13Z" fill="currentColor"/></svg>`
 
 type Item = { mark: StationMark; el: HTMLButtonElement; marker: maplibregl.Marker; visible: boolean }
+
+// Whether the marks are on the map, for its credits (the Department's licence asks to be named).
+const useShowing = create<{ on: boolean }>(() => ({ on: false }))
+registerActiveSources(() => (useShowing.getState().on ? ["met_stations"] : []), (fn) => { useShowing.subscribe(fn) })
 
 function attachStations(ctx: OverlayContext): () => void {
   const map = ctx.map
@@ -81,10 +88,18 @@ function attachStations(ctx: OverlayContext): () => void {
     arrow.style.display = !future && m.toward !== null ? "" : "none"
     arrow.style.transform = `rotate(${(m.toward ?? 0) - map.getBearing()}deg)`
     const figs = el.querySelector<HTMLElement>("[data-figs]")!
-    const text = future ? "" : [t.wind, t.temp].filter(Boolean).join(" ")
-    figs.textContent = text
-    figs.style.display = text ? "" : "none"
+    const wind = figs.querySelector<HTMLElement>("[data-wind]")!
+    const temp = figs.querySelector<HTMLElement>("[data-temp]")!
+    // Over the wind layer the wind in its unit, muted, then the temperature: two figures that
+    // never read as one number.
+    wind.style.display = !future && t.wind ? "" : "none"
+    wind.firstChild!.textContent = t.wind ?? ""
+    wind.lastChild!.textContent = sh.speedUnit === "bft" ? " Bft" : ` ${UNIT_LABEL[sh.speedUnit]}`
+    temp.textContent = future ? "" : t.temp ?? ""
+    temp.style.display = temp.textContent ? "" : "none"
+    figs.style.display = !future && (t.wind || t.temp) ? "" : "none"
     el.dataset.when = when
+    el.style.opacity = future ? "0.45" : "" // where they stand, dimmed: nothing is measured yet
     el.setAttribute("aria-label", markLabel(m, sh.speedUnit, when))
     el.title = markLabel(m, sh.speedUnit, when).replace(/\. Open the station$/, "")
   }
@@ -94,10 +109,10 @@ function attachStations(ctx: OverlayContext): () => void {
     el.type = "button"
     el.className = [
       "wx-station group flex items-center gap-1 rounded-full p-0.5 pr-1.5 outline-none select-none",
-      "cursor-pointer transition-opacity data-[when=future]:opacity-45",
+      "cursor-pointer",
       "focus-visible:ring-2 focus-visible:ring-sodium focus-visible:ring-offset-1 focus-visible:ring-offset-night",
     ].join(" ")
-    el.innerHTML = `<span class="flex size-5 items-center justify-center rounded-full border border-[#8fb8e8] bg-night/85 text-[#cfe2f8] shadow-sm group-hover:border-sodium group-hover:text-sodium"><span data-arrow class="flex">${ARROW}</span></span><span data-figs class="rounded bg-night/85 px-1 font-readout text-[12px] leading-[16px] font-semibold tabular-nums text-foreground shadow-sm"></span>`
+    el.innerHTML = `<span class="flex size-5 items-center justify-center rounded-full border border-[#8fb8e8] bg-night/85 text-[#cfe2f8] shadow-sm group-hover:border-sodium group-hover:text-sodium"><span data-arrow class="flex">${ARROW}</span></span><span data-figs class="flex items-baseline gap-1.5 rounded bg-night/85 px-1 font-readout text-[12px] leading-[16px] font-semibold tabular-nums text-foreground shadow-sm"><span data-wind class="text-[#cfe2f8]"><span></span><span class="text-[10px] font-medium text-muted-foreground"></span></span><span data-temp></span></span>`
     el.tabIndex = -1
     // The map must not take the press as a click on the map (the probe) or a drag.
     for (const type of ["mousedown", "pointerdown", "touchstart", "dblclick", "click", "wheel"] as const) {
@@ -164,6 +179,7 @@ function attachStations(ctx: OverlayContext): () => void {
       const order = readingOrder(vis.map((it) => it.mark))
       to = (e.key === "Home" ? order[0] : order[order.length - 1])?.id ?? null
     } else if (e.key === "Escape") {
+      if (useInspector.getState().open) return // Esc closes the station first; the keyboard stays here
       e.preventDefault()
       map.getCanvas().focus()
       return
@@ -176,6 +192,7 @@ function attachStations(ctx: OverlayContext): () => void {
     items.get(to)?.el.focus()
   }
 
+  useShowing.setState({ on: true })
   const onMove = () => place()
   const onRotate = () => { for (const it of items.values()) figures(it.el, it.mark) }
   map.on("moveend", onMove)
@@ -205,6 +222,7 @@ function attachStations(ctx: OverlayContext): () => void {
     items.clear()
     if (hadFocus) map.getCanvas().focus()
     setOverlayWords(ID, null)
+    useShowing.setState({ on: false })
   }
 }
 

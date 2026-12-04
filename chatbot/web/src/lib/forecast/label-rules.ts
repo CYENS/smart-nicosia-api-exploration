@@ -61,22 +61,22 @@ export function keepPoint(seaOnly: boolean, covered: boolean, land: boolean | nu
   return !seaOnly || land !== true
 }
 
-// The legend's precision, one decimal more where the numbers in view spread over less than 3 of
-// their unit (the sea's temperature reads 19.4 19.8 20.1 rather than 19 20 20). Beaufort and
-// percentages stay whole.
+// The legend's precision: whole degrees and speeds, one decimal more where the numbers in view
+// spread over less than 3 of their unit (the sea's temperature reads 19.4 19.8 20.1 rather than
+// 19 20 20); waves and rain to a tenth. Beaufort, percentages and the rest stay whole.
 export function valueDecimals(unit: Unit, spread: number) {
-  const base: Partial<Record<Unit, number>> = { m: 1 }
-  const d = base[unit] ?? 0
-  if (unit === "bft" || unit === "pct" || unit === "jkg" || unit === "ugm3") return 0
-  if (unit === "mmh" || unit === "mm") return 1
-  return spread < 3 ? d + 1 : d
+  if (unit === "m" || unit === "mm" || unit === "mmh") return 1
+  if (unit === "c" || unit === "ms" || unit === "kn" || unit === "uv") return spread < 3 ? 1 : 0
+  return 0
 }
 
-// A number as printed on the map, in the reader's unit, with a true minus sign.
+// A number as printed on the map, in the reader's unit, with a true minus sign. Rain of 10 mm or
+// more is whole millimetres.
 export function valueText(v: number, unit: Unit, decimals: number) {
   const x = convert(v, unit)
-  const s = x.toFixed(unit === "bft" ? 0 : decimals)
-  const clean = Number(s) === 0 ? (0).toFixed(unit === "bft" ? 0 : decimals) : s
+  const d = unit === "bft" || ((unit === "mm" || unit === "mmh") && Math.abs(x) >= 10) ? 0 : decimals
+  const s = x.toFixed(d)
+  const clean = Number(s) === 0 ? (0).toFixed(d) : s
   return clean.replace("-", "−")
 }
 
