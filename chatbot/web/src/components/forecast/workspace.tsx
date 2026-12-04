@@ -27,7 +27,7 @@ import { modelById, type ModelRun } from "@/lib/forecast/catalog"
 import { LAYERS, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
 import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
-import { useOverlayWords, useOverlays } from "@/lib/forecast/overlays"
+import { useOverlayHints, useOverlays } from "@/lib/forecast/overlays"
 import {
   loadCatalog, setColourBlind, setLayer, setModel, setOption, setOverlay, setSpeedUnit, setStepH, useForecast, useShown, type Shown,
 } from "@/lib/forecast/store"
@@ -106,7 +106,7 @@ function LayerList({ sh }: { sh: Shown | null }) {
 function OverlaySection({ sh }: { sh: Shown }) {
   const list = useOverlays((s) => s.list)
   const choices = useForecast((s) => s.overlays)
-  const words = useOverlayWords()
+  const hints = useOverlayHints()
   const mine = list.filter((o) => appliesTo(o, sh.layer.id))
   if (!mine.length) return null
   return (
@@ -118,7 +118,7 @@ function OverlaySection({ sh }: { sh: Shown }) {
           <Field key={o.id} orientation="horizontal">
             <FieldContent>
               <FieldLabel htmlFor={id}>{o.label}</FieldLabel>
-              <FieldDescription>{words[o.id]?.hint ?? o.hint}</FieldDescription>
+              <FieldDescription>{hints[o.id] ?? o.hint}</FieldDescription>
             </FieldContent>
             <Switch id={id} checked={overlayOn(choices, o, sh.layer.id)} onCheckedChange={(v) => setOverlay(sh.layer.id, o, v)} />
           </Field>
