@@ -938,6 +938,85 @@ class WeatherJob(Job):
         return cfg.open_meteo_air_url if endpoint == "air-quality" else cfg.open_meteo_url
 
 
+# -- forecast fields ---------------------------------------------------------------------------
+
+
+class ForecastGridsJob(Job):
+    """Forecast fields over Cyprus and its sea for the map (chatbot/fields): each run, every
+    dataset's static/meta.json in Open-Meteo's open data bucket on AWS (a few hundred bytes);
+    when a model run has landed that the twin doesn't keep, that run's grids over the box, read
+    in byte ranges and kept on disk (data/chatbot_cache/forecast_grids/), with a row a run in
+    forecast_runs. Neither the city's platform nor the public weather API's daily allowance."""
+
+    name = "forecast_grids"
+    nokia = False
+    calls = ("meta.json",)
+    writes = ("forecast_runs",)
+    settings = ("forecast_grids_url",)
+
+    def fetch(self, client, plan, ctx):
+        from chatbot.fields.job import refresh_all  # the fields live with the chatbot
+
+        results = refresh_all(client, ctx.cfg, ctx.now)
+        errors = [ApiError("meta.json", {"dataset": r["dataset"]}, r.get("error") or "failed")
+                  for r in results if r["status"] == "failed"]
+        return Fetched(results, errors)
+
+    def store(self, con, fetched, ctx):
+        from chatbot.fields import cache
+
+        rows = []
+        for r in fetched.data or []:
+            if r["status"] not in ("fetched", "fallback"):
+                continue
+            m = cache.manifest(r["dataset"], r["run"]) or {}
+            us = lambda iso: int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()  # noqa: E731
+                                 * 1_000_000) if iso else None
+            stats = m.get("stats") or {}
+            rows.append((r["dataset"], us(m.get("run")), us(m.get("available_at")),
+                         us(m.get("fetched_at")), m.get("source"), len(m.get("frames") or []),
+                         len(m.get("variables") or []), int(stats.get("requests") or 0),
+                         int(stats.get("bytes") or 0), float(stats.get("seconds") or 0.0)))
+        db.bulk(
+            con,
+            {"dataset": "VARCHAR", "run": "BIGINT", "available_at": "BIGINT",
+             "fetched_at": "BIGINT", "source": "VARCHAR", "frames": "INTEGER",
+             "variables": "INTEGER", "requests": "INTEGER", "bytes": "BIGINT",
+             "seconds": "DOUBLE"},
+            rows,
+            """INSERT INTO forecast_runs
+                SELECT dataset, make_timestamptz(run), make_timestamptz(available_at),
+                       make_timestamptz(fetched_at), source, frames, variables, requests, bytes,
+                       seconds
+                FROM __SRC__
+                ON CONFLICT (dataset, run) DO UPDATE SET
+                    available_at = excluded.available_at, fetched_at = excluded.fetched_at,
+                    source = excluded.source, frames = excluded.frames,
+                    variables = excluded.variables, requests = excluded.requests,
+                    bytes = excluded.bytes, seconds = excluded.seconds""",
+            inserts_into="forecast_runs", upsert=True,
+        )
+        said = {}
+        for r in fetched.data or []:
+            said.setdefault(r["status"], []).append(r["dataset"])
+        parts = [f"{len(v)} {k}" for k, v in sorted(said.items())]
+        return Stored(len(rows), "Forecast runs: " + ", ".join(parts) if parts else "no datasets")
+
+    def requests_per_run(self, counts, cfg):
+        from chatbot.fields.datasets import DATASETS
+
+        return float(len(DATASETS))
+
+    def cost_note(self, counts, cfg):
+        return ("One small meta.json a dataset from Open-Meteo's open data bucket, never the "
+                "city's platform; when a model run has landed, a few thousand byte ranges for its "
+                "grids, which the open data doesn't charge and the public API's allowance never "
+                "sees.")
+
+    def call_url(self, endpoint, cfg):
+        return f"{cfg.forecast_grids_url}/data/<dataset>/static/meta.json"
+
+
 # -- registry ----------------------------------------------------------------------------------
 
 
@@ -961,6 +1040,7 @@ def build_jobs() -> dict[str, Job]:
         TrafficLinesJob(),
         SpeedJob(),
         WeatherJob(),
+        ForecastGridsJob(),
     ]
     return {j.name: j for j in jobs}
 

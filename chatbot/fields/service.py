@@ -23,7 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
-from chatbot.fields import aio, cache, pack
+from chatbot.fields import aio, cache, grids, pack
+from chatbot.fields.bucket import BASE as BUCKET_BASE
 from chatbot.fields.bucket import BucketError, HttpBucket
 from chatbot.fields.datasets import BY_ID as DATASETS_BY_ID
 from chatbot.fields.datasets import DATASETS, DEFAULT_MODEL, Dataset, models_for
@@ -42,6 +43,11 @@ RETRY_AFTER_FAILURE_S = 120
 STALE_AFTER_INTERVALS = 2
 CREDIT = "Weather data by Open-Meteo.com, CC BY 4.0"
 STRIP_URL = "/api/fields/{domain}/{var}/{day}.png?model={model}&run={run}"
+
+
+def make_bucket(user_agent: str, base: str = BUCKET_BASE):
+    """The bucket reader every fetch uses (the tests put an offline one here)."""
+    return HttpBucket(user_agent, base)
 
 
 class NotReady(Exception):
@@ -63,7 +69,7 @@ class Fields:
 
         self.s = settings
         self._base = base
-        self.bucket_factory = bucket_factory or (lambda: HttpBucket(settings.user_agent))
+        self.bucket_factory = bucket_factory or (lambda: make_bucket(settings.user_agent))
         self.now = now
         self.background = background
         self.datasets = datasets
@@ -131,7 +137,8 @@ class Fields:
             except (FileNotFoundError, BucketError):
                 latest = None
             info = run_info(ds, meta, latest)
-            coords = await self._icon_coords(bucket, ds) if ds.grid_kind == "icon" else None
+            icon = grids.wkt_kind(info.wkt) == "icon" if info.wkt else ds.grid_kind == "icon"
+            coords = await self._icon_coords(bucket, ds) if icon else None
             domain = CYPRUS
             heights = cache.heights(ds.id, domain.id, self.base) if ds.heights else None
             cube = await read_cube(bucket, ds, domain, info, coords=coords, heights=heights)
