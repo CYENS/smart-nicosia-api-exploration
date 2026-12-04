@@ -51,6 +51,9 @@ DEFAULT_JOBS: dict[str, JobConfig] = {
     # The modelled weather of the hours just gone (Open-Meteo, not the city API): what the city
     # clock draws at a past moment. The model's hours settle within the hour.
     "weather": JobConfig(60),
+    # Forecast fields over Cyprus for the map (chatbot/fields): a tiny meta.json a dataset every
+    # 15 minutes, and a model run's grids only when one has landed.
+    "forecast_grids": JobConfig(15),
 }
 
 
@@ -75,6 +78,9 @@ class Config:
     weather_latitude: float = 35.1725
     weather_longitude: float = 33.3615
     weather_catchup_days: int = 30  # after a gap, the weather job catches up this far at most
+    # Open-Meteo's open data on AWS (CC BY 4.0, no account): whole model grids for the map,
+    # read in byte ranges, without spending the public API's daily allowance.
+    forecast_grids_url: str = "https://openmeteo.s3.amazonaws.com"
     # Sent with every request to a public service that isn't the city's platform.
     user_agent: str = (
         "smart-nicosia-chatbot/0.1 (+https://github.com/CYENS/smart-nicosia-api-exploration)"

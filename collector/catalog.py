@@ -61,6 +61,7 @@ SETTING_LABELS: dict[str, str] = {
     "open_meteo_url": "Weather model address",
     "open_meteo_air_url": "Air model address",
     "weather_catchup_days": "Catches up at most (days)",
+    "forecast_grids_url": "Open data bucket address",
     "timeout_s": "Gives up on a request after (seconds)",
     "max_retries": "Retries after a failed request",
     "request_delay_s": "Pause between requests (seconds)",
@@ -230,6 +231,19 @@ JOB_INFO: dict[str, JobInfo] = {
         "is free and needs no key, and it isn't the city's platform, so it costs the budget "
         "nothing.",
         "open_meteo", "Weather"),
+    "forecast_grids": JobInfo(
+        "Forecast maps",
+        "Whole forecast grids over Cyprus and its sea",
+        "Each weather model's newest run over the island and the sea around it, hour by hour for "
+        "up to 15 days: wind, gusts, temperature, rain, cloud, pressure, thunderstorm energy, "
+        "waves, sea temperature, fine dust and Saharan dust. The last two runs of each model are "
+        "kept for the map; the memory notes which runs were read.",
+        "The Weather workspace's maps and the forecast at any point on them.",
+        "Each run, the twin looks at a tiny file each model publishes in Open-Meteo's open data on "
+        "AWS, which says when its newest run landed. Only when a new one has, it reads that run "
+        "over the island's box, in small pieces. The open data is free and needs no key, and it "
+        "doesn't spend the public weather service's daily allowance.",
+        "open_meteo_bucket", "Weather"),
 }
 
 # Live feeds the twin shows but no collector keeps yet: the page lists them so the gap is seen.
