@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from chatbot.accommodation import AccommodationService
     from chatbot.entities import Entities
     from chatbot.environment.service import Environment
+    from chatbot.fields import Fields
     from chatbot.fabric import Fabric
     from chatbot.lidar import Flight
     from chatbot.mobility import Mobility
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from chatbot.scenarios.lab import Lab
     from chatbot.sky.iss import ISSTracker
     from chatbot.sky.service import SkyService
+    from chatbot.spotcast import Spotcast
     from chatbot.streets import Streets
     from chatbot.terrain import Terrain
     from chatbot.tonight.service import Tonight
@@ -93,6 +95,9 @@ class ToolContext:
     # Pluggable weather forecasting service (chatbot/weather_forecast.py).
     weather_forecast: WeatherForecastService | None = None
     accommodation: AccommodationService | None = None  # accommodation MCP search (chatbot/accommodation)
+    # The forecast fields over Cyprus (chatbot/fields) and the spot forecast (chatbot/spotcast).
+    fields: Fields | None = None
+    spotcast: Spotcast | None = None
 
 
 # -- schema helpers -----------------------------------------------------------------------------
