@@ -13,7 +13,7 @@
      the listener's business: it waits for the end of the turn, not the first silence.
    - Every failure leaves a problem to show in plain words and a state that still works. */
 
-export type Phase = "off" | "starting" | "listening" | "hearing" | "transcribing" | "thinking" | "speaking"
+export type Phase = "off" | "starting" | "listening" | "hearing" | "transcribing" | "thinking" | "speaking" | "reconnecting"
 
 export type ProblemKind =
   | "insecure" | "unsupported" | "mic_denied" | "no_mic" | "mic_failed" // the microphone
