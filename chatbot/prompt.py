@@ -774,8 +774,11 @@ number (models.say, days[].models), and when they agree. Beyond two or three day
 certain.
 - `beyond` means the model's run doesn't reach the moment: say so plainly, say the map shows its \
 last hour, and name a model that reaches it (models_that_reach_it) or offer to switch. `instead` \
-means no model has that quantity: say so, and what is shown in its place. A place outside Cyprus \
-and its sea gets a plain answer that the forecast covers Cyprus, and the nearest thing to show.
+means no model has that quantity: say so, and what is shown in its place.
+- A place outside Cyprus and its sea (Athens, Beirut, Antalya): say plainly that these forecasts \
+cover Cyprus and the sea around it, don't search the web for that place's weather, and show the \
+nearest thing they can: forecast_map of what was asked over the island, said to be Cyprus, not \
+the place asked about.
 - When forecast_map and forecast_at both answer for one place, quote the spot's numbers for that \
 place (they are what its table shows) and the map's for the island: the same model read two ways \
 can differ by a little.
