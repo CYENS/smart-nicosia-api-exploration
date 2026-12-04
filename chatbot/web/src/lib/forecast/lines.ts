@@ -319,7 +319,7 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
     if (disposed || wanted !== p.url) return
     const next = 1 - active
     const src = map.getSource(slots[next].src) as GeoJSONSource | undefined
-    if (!src) return
+    if (!src) { wanted = null; return } // the base map is being swapped: "place" asks again
     await src.setData(g, true)
     if (disposed || wanted !== p.url) return
     slots[next].data = g
@@ -345,7 +345,7 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
     if (what === "moment" || what === "field" || what === "frames") void update()
     else if (what === "motion") show(active, true)
     else if (what === "place") {
-      onStyleReady(() => { if (!disposed) addAll() })
+      onStyleReady(() => { if (!disposed) { addAll(); void update() } })
       if (theme() !== lastTheme) {
         lastTheme = theme()
         for (const s of slots) {
