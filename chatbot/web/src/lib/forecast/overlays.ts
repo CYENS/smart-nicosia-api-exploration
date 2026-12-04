@@ -14,6 +14,7 @@
    overlay itself added to the map. docs/weather-workspace.md ("Overlays for wave 2") has a
    worked example. */
 import type { Map as MlMap } from "maplibre-gl"
+import { useMemo } from "react"
 import { create } from "zustand"
 
 import type { Catalog, Domain, ModelRun, Variable } from "@/lib/forecast/catalog"
@@ -106,4 +107,25 @@ export function registerForecastOverlay(o: ForecastOverlay) {
 
 export function unregisterForecastOverlay(id: string) {
   useOverlays.setState((s) => ({ list: s.list.filter((x) => x.id !== id) }))
+  setOverlayLegend(id, null)
+}
+
+// A few words an attached overlay adds under the legend's quiet line ("Lines follow the wind at
+// 10 m"). The overlay sets them while it draws and clears them (null) in its cleanup.
+export const useOverlayLegend = create<{ lines: Record<string, string> }>(() => ({ lines: {} }))
+
+export function setOverlayLegend(id: string, line: string | null) {
+  const have = useOverlayLegend.getState().lines
+  if ((have[id] ?? null) === line) return
+  const lines = { ...have }
+  if (line) lines[id] = line
+  else delete lines[id]
+  useOverlayLegend.setState({ lines })
+}
+
+// The legend's lines, in the panel's order of the overlays.
+export function useOverlayLegendLines(): string[] {
+  const lines = useOverlayLegend((s) => s.lines)
+  const list = useOverlays((s) => s.list)
+  return useMemo(() => list.map((o) => lines[o.id]).filter((x): x is string => !!x), [lines, list])
 }
