@@ -206,7 +206,8 @@ export function moment(s = get()) {
 function liveWindowEnd(span: Span, now: number, s = get()) {
   const ms = spanMs(span)
   const ceil = latest(s)
-  if (ceil > now) return Math.min(ceil, now + ms * 0.35)
+  // A forecast's workspace looks mostly ahead: the days to come, with a little of today behind.
+  if (ceil > now) return Math.min(ceil, now + ms * (s.forecastStep ? 0.9 : 0.35))
   return now
 }
 
@@ -267,6 +268,8 @@ export function stepClock(dir: 1 | -1, big = false) {
 // The Weather workspace's step (null to go back to the clock's own quarter hours).
 export function setForecastStep(ms: number | null) {
   set({ forecastStep: ms })
+  const s = get()
+  if (s.at === null && !s.range) set({ windowEnd: liveWindowEnd(s.span, s.now, s) })
 }
 
 export function setSpan(span: Span) {

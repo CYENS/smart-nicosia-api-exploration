@@ -12,7 +12,7 @@ import type { LayerSpecification, Map as MlMap } from "maplibre-gl"
 import { FRAME_MS, fmtMoment, setForecastStep, useClock } from "@/lib/clock"
 import { modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
 import {
-  frameSet, getSet, hasFrames, onFrames, onFreed, progress, sampleAt, touch, want, type FrameSet,
+  frameSet, getSet, hasFrames, onFrames, onFreed, peak, progress, sampleAt, touch, want, type FrameSet,
 } from "@/lib/forecast/frames"
 import { FIELD_LAYER, FieldLayer, type FieldSpec, type FloatFrame } from "@/lib/forecast/gl/field-layer"
 import { SIMPLE_LAYER, SimpleField } from "@/lib/forecast/gl/simple-field"
@@ -302,9 +302,30 @@ function frame(now: number) {
   else glide = null
 }
 
+// Whether nothing at the moment reaches the ramp's first visible colour (calm air, a dry sky,
+// clean air): the map is rightly empty, and the panel says so.
+function quiet(set: FrameSet): boolean {
+  const cur = current
+  if (!cur) return false
+  const first = cur.ramp.stops.find((s) => (s.a ?? 1) >= 0.15)
+  if (!cur.ramp.stops[0].a && first) {
+    if (cur.total) {
+      const d = floatFrame?.data
+      if (!d) return false
+      for (let i = 0; i < d.length; i += 4) if (d[i] >= first.v) return false
+      return true
+    }
+    const p = framePosition(set.times, moment(), HALF_HOUR)
+    if (!p) return false
+    const k = kFor(set, p)
+    return peak(set, p.a, p.b) * Math.max(k[0], k[1]) < first.v
+  }
+  return false
+}
+
 function status(set: FrameSet, ready: boolean) {
   const p = progress(set)
-  if (ready) setField({ status: "ready", days: p.ready, of: p.of })
+  if (ready) setField({ status: "ready", days: p.ready, of: p.of, quiet: quiet(set) })
   else if (p.fetching) setField({ status: "fetching", message: null })
   else if (p.errors && p.errors + p.ready === p.of) setField({ status: "error", error: [...set.errors.values()][0] ?? "The strips didn't come" })
   else setField({ status: "loading", days: p.ready, of: p.of })
@@ -586,6 +607,7 @@ export function startForecastMap() {
     current: () => current && { key: current.set.key, times: current.set.times.length, spec: { ...current.spec, ramp: undefined } },
     set: (key: string) => getSet(key),
     cost: () => field.lastCost,
+    layerTime: () => field.time(),
     ready: () => field.ready(),
   }
 }

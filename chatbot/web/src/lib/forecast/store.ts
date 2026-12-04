@@ -19,7 +19,7 @@ export type FieldState =
   | { status: "idle" }
   | { status: "loading"; days: number; of: number }
   | { status: "fetching"; message: string | null } // the server is filling its cache
-  | { status: "ready"; days: number; of: number }
+  | { status: "ready"; days: number; of: number; quiet?: boolean } // quiet: nothing reaches the ramp's first colour
   | { status: "outside"; first: number; last: number } // the clock is beyond the model's hours
   | { status: "missing" } // the chosen model doesn't have it
   | { status: "error"; error: string }

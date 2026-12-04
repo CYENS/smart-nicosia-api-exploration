@@ -64,7 +64,7 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
         <Icon className="size-[18px] shrink-0 text-muted-foreground group-aria-pressed/row:text-sodium" aria-hidden="true" />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block text-[14px]">{layer.label}</span>
-          <span className="block truncate text-[12.5px] text-muted-foreground">{active && layer.options.length > 1 ? option.title : layer.hint}</span>
+          <span className="block truncate text-[12.5px] text-muted-foreground">{active && layer.options.length > 1 && option.title !== layer.label ? option.title : layer.hint}</span>
         </span>
       </button>
       {active && layer.options.length > 1 && (
@@ -183,8 +183,24 @@ function Outside({ sh, first, last, catalogModels }: { sh: Shown; first: number;
 
 // -- how the field is getting on --------------------------------------------------------------------
 
+const QUIET: Partial<Record<string, string>> = {
+  wind: "the air is calm everywhere", rain: "it is dry everywhere", rain_total: "no rain adds up to a millimetre",
+  cloud: "the sky is clear everywhere", cloud_low: "no low cloud", cloud_mid: "no middle cloud", cloud_high: "no high cloud",
+  waves: "the sea is calm everywhere", pm2_5: "the air is good everywhere", pm10: "the air is good everywhere",
+  dust: "there is no desert dust", uv: "the sun's UV is low or it is night", cape: "there is no energy for storms",
+}
+
 function FieldStatus() {
   const field = useForecast((s) => s.field)
+  const sh = useShown()
+  const at = useClock((s) => s.at ?? s.now)
+  if (field.status === "ready" && field.quiet && sh) {
+    return (
+      <p className="rounded-lg border border-line bg-night/50 px-3 py-2 text-[12.5px] leading-snug text-muted-foreground" aria-live="polite">
+        Nothing to show for {sh.option.title.toLowerCase()} at {fmtMoment(at)}: {QUIET[sh.option.ramp] ?? "it is below the legend's first step everywhere"}. The map stays clear where nothing is happening; move the clock to look ahead.
+      </p>
+    )
+  }
   if (field.status === "loading") {
     return (
       <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground" aria-live="polite">

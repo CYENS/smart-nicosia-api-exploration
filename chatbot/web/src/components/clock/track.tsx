@@ -316,7 +316,7 @@ export function ClockTrack({ className }: { className?: string }) {
       <div className="relative h-3.5 font-readout text-[11.5px] leading-none text-muted-foreground" aria-hidden="true">
         {marks.map((m) => {
           const left = x(m.t)
-          if (left < 14 || left > width - 38) return null
+          if (left < 14 || left > width - (dayNames ? 64 : 38)) return null
           if (nowX !== null && Math.abs(left - nowX) < 28) return null
           return <span key={m.t} className={cn("absolute -translate-x-1/2", m.major && "text-foreground/80")} style={{ left }}>{m.label}</span>
         })}
