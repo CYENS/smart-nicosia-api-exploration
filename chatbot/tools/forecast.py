@@ -702,6 +702,7 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
     link = f"wx-{f.layer}.{f.option}~{view.ds.id}" + "".join(f"+{k}" for k in sorted(overlays))
     meta = {"field": f.id, "layer": f.layer, "option": f.option, "variable": f.var, "group": f.group,
             "model": view.ds.id, "model_label": view.ds.short, "run": view.init, "overlays": choices,
+            "preferred_model": preferred_model(fields, f.var),
             "link": link, "at": local_iso(shown_at), "unit": units.unit,
             "speed_unit": su if a.get("wind_unit") and units.speed else None,
             "range": ({"from": local_iso(rng[0]), "to": local_iso(rng[1])} if rng else None),
@@ -797,6 +798,13 @@ def marker_features(f: Field, units: Units, st: dict, ranked, place: dict | None
                                      "label": f"{place['name']} {v:g} {units.unit}".strip() if v is not None
                                      else place["name"], "state": "forecast"}})
     return feats
+
+
+def preferred_model(fields, var: str) -> str | None:
+    """The model the workspace shows a variable from when the reader chose none."""
+    from chatbot.fields.datasets import models_for
+
+    return next((m for m in models_for(var) if m in fields.by_id), None)
 
 
 def field_notes(f: Field, view: View) -> list[str]:
