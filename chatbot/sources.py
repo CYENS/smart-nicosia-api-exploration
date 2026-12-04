@@ -201,6 +201,17 @@ SOURCES: tuple[Source, ...] = (
         refresh="Every 15 to 30 minutes",
         credit="Weather: Open-Meteo"),
     Source(
+        "open_meteo_bucket", "Open-Meteo open data (forecast grids)", "Open-Meteo's open data",
+        "Open-Meteo, on the AWS Open Data programme; the models' own publishers: ECMWF, "
+        "Météo-France, DWD, NOAA and the Copernicus services",
+        "Whole forecast grids over Cyprus and its sea for the map: ECMWF IFS 9 km, ARPEGE, "
+        "ICON-EU and GFS weather, DWD EWAM and Météo-France MFWAM waves, Météo-France sea "
+        "temperature, CAMS air quality and dust",
+        "Weather", url="https://registry.opendata.aws/open-meteo/",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="When a model run lands, polled every 15 minutes",
+        credit="Forecast maps: Open-Meteo.com, CC BY 4.0"),
+    Source(
         "met_norway", "MET Norway (Locationforecast 2.0)", "MET Norway",
         "Norwegian Meteorological Institute",
         "Free, commercially usable ECMWF-based hourly and 6-hourly weather forecasts up to 9 days "
