@@ -7,10 +7,13 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import { setAt, useClock, wallMs } from "@/lib/clock"
-import { RAIN_COLOR, WIND, stepColor, withAlpha } from "@/lib/forecast/spot/ramps"
+import { legendBoxes, rampFor } from "@/lib/forecast/ramps"
+import { LINE, stepColor } from "@/lib/forecast/spot/ramps"
 import { compass, downwind, instantOfWallMs, weekdayOf } from "@/lib/forecast/spot/table"
 import type { SpotForecast, Verify } from "@/lib/forecast/spot/types"
-import { unitLabel, windIn, windText, type WindUnit } from "@/lib/forecast/spot/units"
+import { unitLabel, windText, type WindUnit } from "@/lib/forecast/spot/table"
+import { useForecast } from "@/lib/forecast/store"
+import { convert } from "@/lib/forecast/units"
 import { hoverTime, registerTimeChart, unregisterView } from "@/lib/map/engine"
 
 const INK = "#e4ebf4"
@@ -20,6 +23,12 @@ const TEMP = "#ff8a7a"
 const DEW = "#6fdcbf"
 const SODIUM = "var(--sodium)"
 const HOUR = 3600e3
+const RAIN_COLOR = LINE.bar
+
+// A wind in the reader's unit for plotting (Beaufort as its force).
+function windIn(ms: number | null | undefined, unit: WindUnit): number | null {
+  return ms === null || ms === undefined || !Number.isFinite(ms) ? null : convert(ms, unit)
+}
 
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null)
@@ -132,14 +141,15 @@ function useCursor(ts: number[], invert: (px: number) => number) {
 
 // -- the meteogram ----------------------------------------------------------------------------------
 
-export function Meteogram({ spot, unit }: { spot: SpotForecast; unit: WindUnit }) {
+export function Meteogram({ spot, unit, height = 176 }: { spot: SpotForecast; unit: WindUnit; height?: number }) {
   const [box, width] = useWidth()
+  const cb = useForecast((s) => s.colourBlind)
   const now = useClock((s) => s.now)
   const cols = spot.columns
   const ts = useMemo(() => cols.map((c) => c.ms), [cols])
   const min = ts[0], max = ts[ts.length - 1]
   const shared = useSharedTime(min, max)
-  const PAD_L = 30, PAD_R = 26, H = 176
+  const PAD_L = 30, PAD_R = 26, H = height
   const x = (t: number) => PAD_L + ((t - min) / Math.max(1, max - min)) * (width - PAD_L - PAD_R)
   const invert = (px: number) => min + ((px - PAD_L) / Math.max(1, width - PAD_L - PAD_R)) * (max - min)
   const { cursor, setCursor, onKey, handlers } = useCursor(ts, invert)
@@ -185,18 +195,18 @@ export function Meteogram({ spot, unit }: { spot: SpotForecast; unit: WindUnit }
             if (mm === null || mm < 0.1) return null
             const w = Math.max(2, ((c.span_h * HOUR) / (max - min)) * (width - PAD_L - PAD_R) - 1)
             const h = (Math.min(mm, rainMax) / rainMax) * (A1 - A0) * 0.6
-            return <rect key={c.ms} x={x(c.ms) - w} y={A1 - h} width={w} height={h} fill={withAlpha(RAIN_COLOR, 0.55)} />
+            return <rect key={c.ms} x={x(c.ms) - w} y={A1 - h} width={w} height={h} fill={RAIN_COLOR} fillOpacity={0.55} />
           })}
           <path d={path(pts("dew"), x, yT, maxGap)} fill="none" stroke={DEW} strokeWidth={1.5} strokeDasharray="3 2" />
           <path d={path(pts("temp"), x, yT, maxGap)} fill="none" stroke={TEMP} strokeWidth={2} />
           <text x={PAD_L - 4} y={B0 + 4} fontSize={10} fill={MUTED} textAnchor="end">{Math.round(wHi / 1.08)}</text>
           <text x={PAD_L - 4} y={B1} fontSize={9.5} fill={MUTED} textAnchor="end">{unitLabel(unit)}</text>
-          <path d={area(pts("wind", (v) => windIn(v, unit)), x, yW, B1, maxGap)} fill={withAlpha("#2f7fb0", 0.28)} />
+          <path d={area(pts("wind", (v) => windIn(v, unit)), x, yW, B1, maxGap)} fill="#2f63bb" fillOpacity={0.28} />
           <path d={path(pts("gust", (v) => windIn(v, unit)), x, yW, maxGap)} fill="none" stroke={MUTED} strokeWidth={1.2} strokeDasharray="2 2" />
           <path d={path(pts("wind", (v) => windIn(v, unit)), x, yW, maxGap)} fill="none" stroke={INK} strokeWidth={1.6} />
           {cols.map((c, i) => (i % every === 0 && r.wind_dir[i] !== null ? (
             <g key={c.ms} transform={`translate(${x(c.ms)},${B0 - 8}) rotate(${downwind(r.wind_dir[i]!)})`}>
-              <path d="M0,-5 L3.2,3.5 L0,1.8 L-3.2,3.5 Z" fill={stepColor(WIND, r.wind[i]) === "transparent" ? MUTED : stepColor(WIND, r.wind[i])} />
+              <path d="M0,-5 L3.2,3.5 L0,1.8 L-3.2,3.5 Z" fill={stepColor("wind", r.wind[i], cb) ?? MUTED} />
             </g>
           ) : null))}
           {now >= min && now <= max && <line x1={x(now)} x2={x(now)} y1={14} y2={B1} stroke={SODIUM} strokeWidth={2} />}
@@ -246,6 +256,8 @@ function mergeHours(data: Verify): Hour[] {
 
 export function StationChart({ data, unit }: { data: Verify; unit: WindUnit }) {
   const [box, width] = useWidth()
+  const cb = useForecast((s) => s.colourBlind)
+  const bands = legendBoxes(rampFor("wind", cb)) // the measured fill in the map's wind steps
   const now = useClock((s) => s.now)
   const toMs = (wall: string) => data.forecast.find((f) => f.t === wall)?.ms ?? data.hours.find((h) => h.t === wall)?.ms ?? null
   const start = data.hours[0]?.ms ?? data.forecast[0]?.ms ?? now - 24 * HOUR
@@ -291,11 +303,9 @@ export function StationChart({ data, unit }: { data: Verify; unit: WindUnit }) {
         >
           <defs>
             <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={W1} y2={W0}>
-              {WIND.stops.flatMap((s, k) => {
-                const nextAt = WIND.stops[k + 1]?.at ?? wHi * 2
-                const lo = Math.min(1, (windIn(s.at, unit) ?? 0) / wHi), hi = Math.min(1, (windIn(nextAt, unit) ?? 0) / wHi)
-                const color = s.color === "transparent" ? "rgba(0,0,0,0)" : s.color
-                return [<stop key={`${k}a`} offset={lo} stopColor={color} stopOpacity={0.75} />, <stop key={`${k}b`} offset={hi} stopColor={color} stopOpacity={0.75} />]
+              {bands.flatMap((b, k) => {
+                const lo = Math.min(1, (windIn(b.v, unit) ?? 0) / wHi), hi = Math.min(1, (windIn(bands[k + 1]?.v ?? b.v * 4, unit) ?? 0) / wHi)
+                return [<stop key={`${k}a`} offset={lo} stopColor={b.color} stopOpacity={0.8 * b.alpha} />, <stop key={`${k}b`} offset={hi} stopColor={b.color} stopOpacity={0.8 * b.alpha} />]
               })}
             </linearGradient>
           </defs>

@@ -181,7 +181,7 @@ export function ForecastProbe() {
           <Button variant="outline" size="sm" className="self-start"
             onClick={(e) => inspect({ id: forecastId(lat, lon), at: probe.at }, { fly: false, focus: true, opener: e.currentTarget })}>
             <MapPinnedIcon data-icon="inline-start" />
-            Open the forecast
+            Forecast for this point
           </Button>
         )}
       </div>

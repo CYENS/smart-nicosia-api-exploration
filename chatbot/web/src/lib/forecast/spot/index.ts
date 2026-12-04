@@ -8,9 +8,11 @@ import { WindIcon, LocateIcon, MapPinnedIcon, MountainIcon, SailboatIcon, WavesI
 import "@/components/forecast/spot/sections"
 import { KINDS, registerPlaceholder, type Entity } from "@/lib/entities"
 import { forecastId, forecastWhere, inBox, searchPlaces } from "@/lib/forecast/spot/api"
-import { inspect } from "@/lib/inspector"
+import { setWide, useSpotChoices } from "@/lib/forecast/spot/store"
+import { inspect, useInspector } from "@/lib/inspector"
 import { searchOpenerElement } from "@/lib/layout"
 import { getCamera, registerMapMenuItem } from "@/lib/map/engine"
+import { registerInspectRoute } from "@/lib/registries/inspect-routes"
 import { matches, registerSearchProvider, type SearchItem } from "@/lib/registries/search"
 
 KINDS.forecast = { label: "Spot forecast", icon: WindIcon, chip: "place" }
@@ -28,6 +30,34 @@ registerPlaceholder((id): Entity | null => {
 export function openForecast(lat: number, lon: number, opts: { focus?: boolean; fly?: boolean; opener?: HTMLElement | null } = {}) {
   inspect({ id: forecastId(lat, lon), at: [lon, lat] }, opts)
 }
+
+// The wide view's deep link, for a link and for the chat (`inspect` with the id):
+// fcw-34.92391-32.88173 opens the spot in the inspector and its table wide.
+const WIDE_ID = /^fcw-(-?\d{1,2}\.\d{1,6})-(-?\d{1,3}\.\d{1,6})$/i
+
+export function wideId(fcId: string) {
+  return fcId.replace(/^fc-/, "fcw-")
+}
+
+registerInspectRoute({
+  id: "forecast-wide",
+  match: (id) => WIDE_ID.test(id),
+  open: (id, opts) => {
+    const m = WIDE_ID.exec(id)!
+    const lat = Number(m[1]), lon = Number(m[2])
+    const fc = forecastId(lat, lon)
+    setWide(fc)
+    inspect({ id: fc, at: [lon, lat] }, { fly: opts.fly, focus: opts.focus, opener: opts.opener })
+  },
+})
+
+// The wide view closes with its spot: when the inspector closes or shows another thing.
+useInspector.subscribe((s) => {
+  const w = useSpotChoices.getState().wide
+  if (!w) return
+  const id = s.entity?.id ?? s.target?.id
+  if (!s.open || (id && id.toLowerCase() !== w.toLowerCase())) setWide(null)
+})
 
 const canvas = () => document.querySelector<HTMLElement>(".maplibregl-canvas")
 
