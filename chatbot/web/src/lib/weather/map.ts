@@ -170,6 +170,22 @@ function withTrial(w: Weather | null): Weather | null {
   return { ...(w ?? {}), cloud_pct: 100, snow_cm: 0, ...r, wet_mm: Math.max(w?.wet_mm ?? 0, r.rain_mm) }
 }
 
+// Reasons the map's weather is held back for now (the Weather workspace shows the whole island's
+// forecast, which one place's rain and lightning would contradict). Never remembered, so the
+// reader's "Weather on the map" switch is untouched; the now line still says the real weather.
+const suppressed = new Set<string>()
+
+export function setWeatherSuppressed(reason: string, on: boolean) {
+  const had = suppressed.size > 0
+  if (on) suppressed.add(reason)
+  else suppressed.delete(reason)
+  if (had !== suppressed.size > 0) retarget()
+}
+
+export function weatherSuppressed() {
+  return suppressed.size > 0
+}
+
 // For checking a look by hand or in a browser test (there was no Saharan dust in the last 62
 // days to move the clock to): window.__weather.preview({ dust_ugm3: 300, aod: 1.1 }), null to end.
 let preview: Weather | null = null
@@ -184,7 +200,7 @@ let easeRaf = 0
 function retarget() {
   const s = get()
   const weather = preview ?? useClock.getState().strip?.weather ?? null
-  const next = s.on ? conditionsOf(withTrial(weather as Weather | null)) : CLEAR
+  const next = s.on && !suppressed.size ? conditionsOf(withTrial(weather as Weather | null)) : CLEAR
   set({ weather: weather as Weather | null, word: weatherWord(weather as Weather | null) })
   if (same(next, target)) { apply(); return }
   target = next

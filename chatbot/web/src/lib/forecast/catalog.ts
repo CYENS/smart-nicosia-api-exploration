@@ -37,6 +37,7 @@ export type ModelRun = {
   id: string
   name: string // "ECMWF IFS"
   grid: string // "9 km"
+  short: string // what the model select says: "ECMWF 9 km"
   group: ModelGroup
   run: number | null // the run's reference time
   runKey: string // what the strips' URLs carry as run=
@@ -46,6 +47,8 @@ export type ModelRun = {
   status: string | null // "ready", "fetching", "error", "stale"
   message: string | null
   heights: string | null // the model's own ground height (for the temperature's correction)
+  credit: string | null
+  note: string | null // the server's line on the run: "ECMWF 9 km, run of 06:00 UTC, 5 hours old"
 }
 
 export type Catalog = {
@@ -55,8 +58,11 @@ export type Catalog = {
   terrain: string | null // static ground height of the island, for the temperature's correction
   terrainScale: number // metres per byte
   land: string | null // static land mask, for the sea only layers
+  fine: [number, number] | null // the static textures' lattice (nx, ny), over the domain's box
   status: string | null // "fetching" while the server fills its cache for the first time
   message: string | null
+  credit: string | null
+  defaultModel: string | null
 }
 
 const num = (v: any, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : d)
@@ -100,6 +106,8 @@ function readKind(v: any): Variable["kind"] {
 }
 
 const groupOf = (g: any): ModelGroup | null => (g === "weather" || g === "marine" || g === "air" ? g : null)
+// A dataset's kind as the server says it: atmosphere, waves, sea or air.
+const kindGroup = (k: any): ModelGroup | null => (k === "atmosphere" ? "weather" : k === "waves" || k === "sea" || k === "marine" ? "marine" : k === "air" ? "air" : null)
 
 export function readCatalog(raw: any): Catalog {
   const domainsRaw = raw?.domains ?? {}
@@ -124,17 +132,25 @@ export function readCatalog(raw: any): Catalog {
       downscale: v.downscale ? String(v.downscale) : null,
       models: Array.isArray(v.models) ? v.models.map(String) : [],
       domain: String(v.domain ?? firstDomain),
-      group: groupOf(v.group),
+      // The server's own word for a variable's family ("wind", "waves") isn't a model group,
+      // but the sea's and the air's are worth keeping.
+      group: groupOf(v.group) ?? (v.group === "waves" || v.group === "sea" ? "marine" : null),
     }
   })
 
   const runsRaw = raw?.runs ?? raw?.models ?? {}
   const runEntries: [string, any][] = Array.isArray(runsRaw) ? runsRaw.map((r: any) => [String(r.id ?? r.model), r]) : Object.entries(runsRaw)
-  const models: ModelRun[] = runEntries.map(([id, r]) => {
+  const grounds = raw?.static?.model_ground?.urls ?? {}
+  const models: ModelRun[] = runEntries.map(([id, entry]) => {
     const known = MODEL_NAMES[id]
-    const run = instant(r.run ?? r.reference_time ?? r.init)
+    // The run is the entry itself or, as the server writes it, an object under "run".
+    const r = entry.run && typeof entry.run === "object" ? { ...entry, ...entry.run, status: entry.status } : entry
+    const run = instant(typeof r.init === "string" || typeof r.init === "number" ? r.init : r.reference_time ?? (typeof entry.run === "object" ? null : entry.run))
     let times: number[] = []
-    if (Array.isArray(r.times ?? r.valid_times)) times = (r.times ?? r.valid_times).map(instant).filter((t: number | null): t is number => t !== null)
+    const days = Array.isArray(r.days) ? r.days : null
+    if (days && days.some((d: any) => Array.isArray(d?.frames))) {
+      times = days.flatMap((d: any) => (Array.isArray(d.frames) ? d.frames : [])).map(instant).filter((t: number | null): t is number => t !== null)
+    } else if (Array.isArray(r.times ?? r.valid_times)) times = (r.times ?? r.valid_times).map(instant).filter((t: number | null): t is number => t !== null)
     else {
       const last = instant(r.last ?? r.to)
       const steps = (Array.isArray(r.steps) ? r.steps : []).map((s: any) => ({ from: instant(s.from) ?? 0, everyH: num(s.every_h ?? s.hours, 1) })).filter((s: { from: number }) => s.from > 0)
@@ -145,21 +161,28 @@ export function readCatalog(raw: any): Catalog {
     times.sort((a, b) => a - b)
     // Which group a model is in: its own word, a known name, or the variables it serves.
     const served = variables.filter((v) => v.models.includes(id))
-    const group = groupOf(r.group) ?? known?.group ?? served.find((v) => v.group)?.group ?? "weather"
-    const status = r.status ? String(r.status) : null
+    const group = groupOf(entry.group) ?? kindGroup(entry.kind) ?? known?.group ?? served.find((v) => v.group)?.group ?? "weather"
+    const status = entry.status ? String(entry.status) : null
+    // "ECMWF IFS 9 km": the name, and the grid at its end.
+    const label = String(entry.label ?? entry.name ?? (known ? `${known.name} ${known.grid}` : id))
+    const gridMatch = /\s(\d+(?:\.\d+)?\s*km)$/.exec(label)
+    const grid = gridMatch ? gridMatch[1] : typeof entry.grid === "string" && /km/.test(entry.grid) ? entry.grid
+      : entry.native_res_km ? `${Math.round(entry.native_res_km)} km` : known?.grid ?? ""
+    const name = gridMatch ? label.slice(0, gridMatch.index) : label
+    const runId = typeof entry.run === "object" && entry.run ? entry.run.id : entry.run_key ?? entry.key
     return {
-      id,
-      name: String(r.name ?? r.label ?? known?.name ?? id),
-      grid: String(r.grid ?? (r.grid_km ? `${r.grid_km} km` : known?.grid ?? "")),
-      group,
+      id, name, grid, group,
+      short: String(entry.short ?? (grid ? `${name} ${grid}` : name)),
       run,
-      runKey: String(r.run_key ?? r.key ?? (run !== null ? runKeyOf(run) : "")),
+      runKey: String(runId ?? (run !== null ? runKeyOf(run) : "")),
       fetched: instant(r.fetched ?? r.fetched_at),
       times,
-      stale: !!r.stale || status === "stale",
+      stale: !!entry.stale || status === "stale",
       status,
-      message: r.message ? String(r.message) : r.error ? String(r.error) : null,
-      heights: r.heights ?? r.elevation ?? null,
+      message: entry.message ? String(entry.message) : entry.error ? String(entry.error) : null,
+      heights: grounds[id] ?? entry.heights ?? null,
+      credit: entry.credit ? String(entry.credit) : null,
+      note: entry.note ? String(entry.note) : null,
     }
   })
   // A variable that names no models is served by every model in its group (the weather's, or
@@ -171,13 +194,18 @@ export function readCatalog(raw: any): Catalog {
   }
 
   const st = raw?.static ?? {}
+  const fine = st.land?.nx && st.land?.ny ? [num(st.land.nx), num(st.land.ny)] as [number, number] : null
+  const scale = /([\d.]+)\s*m\s*\*\s*byte/.exec(String(st.terrain?.encoding ?? ""))
   return {
     domains, variables, models,
     terrain: st.terrain ? String(typeof st.terrain === "string" ? st.terrain : st.terrain.url) : null,
-    terrainScale: num(st.terrain?.scale ?? st.terrain_scale, 8),
+    terrainScale: num(st.terrain?.scale ?? st.terrain_scale ?? (scale ? scale[1] : undefined), 8),
     land: st.land ? String(typeof st.land === "string" ? st.land : st.land.url) : null,
-    status: raw?.status ? String(raw.status) : null,
+    fine,
+    status: raw?.fetching === true ? "fetching" : raw?.status ? String(raw.status) : null,
     message: raw?.message ? String(raw.message) : null,
+    credit: raw?.credit ? String(raw.credit) : null,
+    defaultModel: raw?.default_model ? String(raw.default_model) : null,
   }
 }
 
@@ -188,6 +216,14 @@ export function modelById(c: Catalog | null, id: string | null | undefined) {
 // "ECMWF IFS 9 km"
 export function modelLabel(m: Pick<ModelRun, "name" | "grid">) {
   return m.grid ? `${m.name} ${m.grid}` : m.name
+}
+
+// "run of 06:00 UTC on 4 Dec", or what the server says when there is no run yet.
+export function runLine(m: ModelRun) {
+  if (m.run === null) return m.note ?? "no run yet"
+  const d = new Date(m.run)
+  const day = d.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" })
+  return `run of ${d.toISOString().slice(11, 16)} UTC on ${day}`
 }
 
 // The strip of one variable, model run and UTC day.
