@@ -358,10 +358,10 @@ async function loadStatics() {
 let probeAbort: AbortController | null = null
 
 // What the field says at a point: at once from the map's own grid, then exactly from the server.
-export function openProbe(at: [number, number]) {
+export function openProbe(at: [number, number], opts: { focus?: boolean } = {}) {
   const cur = current
   const t = moment()
-  const base: Probe = { at, status: "loading", value: null, exact: false, wind: null, station: null, error: null, moment: t }
+  const base: Probe = { at, status: "loading", value: null, exact: false, wind: null, station: null, error: null, moment: t, focus: !!opts.focus }
   if (!cur) { setProbe({ ...base, status: "error", error: "Choose a layer first" }); return }
   const p = framePosition(cur.set.times, t, HALF_HOUR)
   if (p && !cur.total) {
@@ -486,6 +486,11 @@ async function nearestStation(at: [number, number]) {
   const key = Object.keys(best.s.readings).find((k) => (q === "speed" ? /wind/i : q === "temperature" ? /temp/i : q === "rain_rate" || q === "rain_total" ? /rain/i : /^$/).test(k))
   const r = key ? best.s.readings[key] : null
   setProbe({ ...p, station: { name: best.s.name, km: best.d, ageMin: best.s.age_min, reading: r ? `${r.value} ${r.unit}`.trim() : null } })
+}
+
+// Ask again for what didn't come (a strip that failed).
+export function retryField() {
+  if (current) want(current.set, moment())
 }
 
 export function closeProbe() {
