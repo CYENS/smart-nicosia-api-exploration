@@ -152,7 +152,8 @@ Two more things in `lib/forecast/overlays.ts`, added in wave 2 for the lines and
 
 | Export | What it does |
 | --- | --- |
-| `setOverlayWords(id, { hint, note })` | Replace an overlay's switch hint while it runs (the stations in the future say why they are dimmed), and add one quiet line to the legend's caption, after the model and run ("Isobars every 2 hPa"). `null` clears them; an overlay clears its own words in its cleanup. |
+| `setOverlayLegend(id, line)` | One quiet line under the legend's caption while the overlay draws ("Isobars every 2 hPa"); `null` clears it, in the cleanup. Shared with the motion overlays (the same code in both pull requests). |
+| `setOverlayHint(id, hint)` | Replace the overlay's switch hint while it runs (the stations in the future say why they are dimmed); `null` clears it, in the cleanup. |
 | `refreshForecastOverlays()` | Ask the workspace to read the overlays' `layers` and `defaultOn` tests again, for a test that reads something that changes. The freezing line is on by default only while the run on show goes below 0 °C somewhere; it calls this when the run's index says so. Nothing attached is detached by the call alone. |
 
 An overlay may be attached while a base map is still loading (the base map follows the clock's
@@ -235,7 +236,7 @@ Four overlays from `lib/forecast/lines-and-numbers.ts`, their rules pure and tes
   pressure along each line, and H and L with the pressure under them where a centre is in view.
   Every 2 hPa, or every 1 hPa when 2 would draw two lines or fewer across the view
   (`isobarStep`); while the clock plays the step holds until 2 hPa would draw four, so it never
-  flickers. The legend's caption says the step. From the field's model when it has pressure, else
+  flickers. The legend's line under its caption says the step. From the field's model when it has pressure, else
   the reader's weather model, else the server's preferred one (GFS's dataset has none), and then
   the caption names it: "Isobars every 2 hPa, from ECMWF 9 km".
 - **Freezing line** (`freezing_line`, same module), over the temperature: the 0 °C line, white and

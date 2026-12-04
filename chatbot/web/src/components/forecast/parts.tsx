@@ -17,7 +17,6 @@ import { hexRgb, inkOn, lightness, mixRgb, rgbHex } from "@/lib/forecast/color"
 import type { LayerId } from "@/lib/forecast/layers"
 import { totalSpan } from "@/lib/forecast/map"
 import { useOverlayLegendLines } from "@/lib/forecast/overlays"
-import { overlayNotes, useOverlayWords, useOverlays } from "@/lib/forecast/overlays"
 import { cssGradient, legendBoxes, rampFor, type LegendBox } from "@/lib/forecast/ramps"
 import { setSpeedUnit, useForecast, useShown, type Shown } from "@/lib/forecast/store"
 import {
@@ -107,13 +106,6 @@ export function modelCaption(m: ModelRun | null) {
   return `${m.name}${m.grid ? ` ${m.grid}` : ""}, ${runLine(m)}${stale}`
 }
 
-// The quiet caption: the model, grid and run, and what the overlays on show add ("Isobars every 2 hPa").
-function useCaption(sh: Shown) {
-  const words = useOverlayWords()
-  const list = useOverlays((s) => s.list)
-  return [modelCaption(sh.model), ...overlayNotes(words, list)].filter(Boolean).join(". ") || null
-}
-
 // The footnotes for the layer on show.
 export function useNotes(sh: Shown | null) {
   const at = useClock((s) => s.at)
@@ -138,7 +130,6 @@ export function LegendStack({ sh }: { sh: Shown }) {
   const notes = useNotes(sh)
   const caption = modelCaption(sh.model)
   const overlays = useOverlayLegendLines()
-  const caption = useCaption(sh)
   return (
     <figure aria-label={`Legend: ${sh.option.title} in ${UNIT_LABEL[unit]}`} className="pointer-events-auto flex flex-col items-end gap-1.5">
       <div className="flex flex-col items-end gap-1">
@@ -175,7 +166,6 @@ export function LegendStrip({ sh }: { sh: Shown }) {
   const notes = useNotes(sh)
   const caption = modelCaption(sh.model)
   const overlays = useOverlayLegendLines()
-  const caption = useCaption(sh)
   return (
     <figure aria-label={`Legend: ${sh.option.title} in ${UNIT_LABEL[unit]}`} className="pointer-events-auto flex flex-col gap-1 rounded-lg bg-console/90 p-1.5 shadow-md backdrop-blur-sm">
       <div className="flex items-center gap-1.5">

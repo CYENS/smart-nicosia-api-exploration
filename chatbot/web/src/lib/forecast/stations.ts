@@ -15,7 +15,7 @@ import { create } from "zustand"
 
 import { useClock } from "@/lib/clock"
 import { getJson } from "@/lib/environment/store"
-import { registerForecastOverlay, setOverlayWords, type OverlayContext } from "@/lib/forecast/overlays"
+import { registerForecastOverlay, setOverlayHint, type OverlayContext } from "@/lib/forecast/overlays"
 import {
   declutter, markLabel, markOf, markText, nextMark, readingOrder, whenOf, type Direction, type Station, type StationMark,
   type When,
@@ -74,7 +74,7 @@ function attachStations(ctx: OverlayContext): () => void {
     } catch (e) {
       if (disposed || mine.signal.aborted) return
       askedFor = null
-      setOverlayWords(ID, { hint: `The stations couldn't be read: ${(e as Error).message}. They are asked again in a minute.` })
+      setOverlayHint(ID, `The stations couldn't be read: ${(e as Error).message}. They are asked again in a minute.`)
       window.clearTimeout(again)
       again = window.setTimeout(() => void load(true), 60e3)
     }
@@ -138,9 +138,9 @@ function attachStations(ctx: OverlayContext): () => void {
     for (const [id, it] of items) if (!seen.has(id)) { it.marker.remove(); items.delete(id) }
     place()
     const none = when !== "future" && marks.length > 0 && marks.every((m) => m.temp === null && m.wind === null)
-    setOverlayWords(ID, when === "future"
-      ? { hint: "Not measured yet: the clock is in the future, so the stations only show where they stand." }
-      : none ? { hint: when === "past" ? "The twin holds no measurements for this moment." : "No readings have come in yet." } : null)
+    setOverlayHint(ID, when === "future"
+      ? "Not measured yet: the clock is in the future, so the stations only show where they stand."
+      : none ? (when === "past" ? "The twin holds no measurements for this moment." : "No readings have come in yet.") : null)
   }
 
   // Which marks show at this zoom; the one Tab reaches.
@@ -221,7 +221,7 @@ function attachStations(ctx: OverlayContext): () => void {
     for (const it of items.values()) it.marker.remove()
     items.clear()
     if (hadFocus) map.getCanvas().focus()
-    setOverlayWords(ID, null)
+    setOverlayHint(ID, null)
     useShowing.setState({ on: false })
   }
 }
