@@ -203,7 +203,7 @@ class Spotcast:
         now = self.now()
         end = min(at or now, now)
         try:
-            prev, cached, elevation = verify.previous_runs(self.s, self._fetch, self.cache, st, model, end, self.budget)
+            prev, cached, elevation = verify.previous_runs(self.s, self._fetch, self.cache, st, model, end, self.budget, now)
         except ForecastBusy as e:
             raise SpotError(f"{e}.", 429) from None
         except (WebError, KeyError, TypeError, ValueError, OSError) as e:
