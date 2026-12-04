@@ -247,7 +247,7 @@ function SpotForecastSection({ entity }: SectionProps) {
       <Sheet open={isWide} onOpenChange={(o) => setWide(o ? entity.id : null)}>
         <SheetContent
           side="bottom" showOverlay={false} finalFocus={opener} onKeyDown={onSheetKey} data-spot-wide-view
-          className={cn("panel-float gap-3 overflow-y-auto p-4 pt-3", phone ? "h-[100dvh]" : "h-[min(84vh,860px)] rounded-t-xl")}
+          className={cn("panel-float gap-3 overflow-y-auto p-4 pt-3", phone ? "data-[side=bottom]:h-[100dvh]" : "data-[side=bottom]:h-[min(84vh,860px)] rounded-t-xl")}
         >
           <SheetHeader className="gap-1 p-0 pr-10">
             <SheetTitle className="text-[16px]">{entity.name}: the week ahead</SheetTitle>
