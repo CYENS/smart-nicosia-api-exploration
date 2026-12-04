@@ -35,10 +35,10 @@ import { useMapUi } from "@/lib/map/engine"
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
 
 // The wind: about 4 px a second in calm air, 64 at 10 m/s, 124 at 20; trails fade to a tenth in
-// 0.9 s; lives of 1.5 to 3.5 s.
+// 0.8 s; lives of 1.5 to 3.5 s.
 const WIND_LOOK: FlowLook = {
   mode: "trails", count: WIND_COUNT, speed: [4, 6, 190], life: [1.5, 3.5], drop: 0.08, fade: [0.3, 0.5],
-  trail: 0.9, tick: [0, 0], alpha: [0.42, 0.85], alphaSpeed: [1, 14], sea: false,
+  trail: 0.8, tick: [0, 0], alpha: [0.34, 0.74], alphaSpeed: [1, 14], sea: false,
 }
 
 // The waves: from the period's phase speed, about 14 px a second for a 6 s sea and 22 for a
@@ -169,7 +169,7 @@ function attachBarbs(ctx: OverlayContext) {
   whenStyle(ctx, () => {
     barbs = addSymbols(ctx, {
       id: BARBS_LAYER,
-      spacingPx: 72,
+      spacingPx: 58,
       box: () => boxOf(frames),
       mark: (lon, lat) => {
         const v = frames?.sample(lon, lat)
@@ -252,7 +252,7 @@ function attachStreamlines(ctx: OverlayContext) {
       } else if (want === "arrows") {
         arrows = addSymbols(ctx, {
           id: ARROWS_LAYER,
-          spacingPx: 56,
+          spacingPx: 48,
           box: () => boxOf(frames),
           mark: (lon, lat) => {
             const v = frames?.sample(lon, lat)
@@ -340,7 +340,7 @@ function attachWaveTicks(ctx: OverlayContext) {
       } else {
         still = addSymbols(ctx, {
           id: STILL_TICKS_LAYER,
-          spacingPx: 40,
+          spacingPx: 36,
           box: () => boxOf(dir),
           mark: (lon, lat) => {
             const v = dir?.sample(lon, lat)

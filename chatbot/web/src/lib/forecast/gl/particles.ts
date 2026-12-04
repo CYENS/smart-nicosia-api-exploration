@@ -72,6 +72,7 @@ export type ParticleStats = {
   frozen: boolean
   medianMs: number | null
   frames: number
+  index: number | null // the frame index the flow reads (a + w), eased
   trail: [number, number] | null
 }
 
@@ -509,7 +510,7 @@ export class ParticleLayer implements CustomLayerInterface {
   stats(): ParticleStats {
     return {
       id: this.id, active: this.active, count: this.active ? this.count : 0, target: this.target, cap: this.gov.cap,
-      frozen: this.gov.frozen, medianMs: this.gov.median, frames: this.frameNo,
+      frozen: this.gov.frozen, medianMs: this.gov.median, frames: this.frameNo, index: this.shownIndex,
       trail: this.look.mode === "trails" && this.trailSize[0] ? [...this.trailSize] : null,
     }
   }
