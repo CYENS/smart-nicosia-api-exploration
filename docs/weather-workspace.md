@@ -140,6 +140,17 @@ once it registers. The rules are pure functions in `lib/forecast/overlay-state.t
 | `onChange(fn)` | Hear `"moment"` (also every step of the glide while the clock plays), `"field"` (layer, option or model), `"units"`, `"frames"` (frames of a variable you asked for arrived), `"motion"` and `"place"` (the base map was swapped). Returns how to stop; detaching stops it for you. |
 | `repaint()` | Ask the map to draw again (for a custom layer). |
 
+Two more things in `lib/forecast/overlays.ts`, added in wave 2 for the lines and numbers:
+
+| Export | What it does |
+| --- | --- |
+| `setOverlayWords(id, { hint, note })` | Replace an overlay's switch hint while it runs (the stations in the future say why they are dimmed), and add one quiet line to the legend's caption, after the model and run ("Isobars every 2 hPa"). `null` clears them; an overlay clears its own words in its cleanup. |
+| `refreshForecastOverlays()` | Ask the workspace to read the overlays' `layers` and `defaultOn` tests again, for a test that reads something that changes. The freezing line is on by default only while the run on show goes below 0 °C somewhere; it calls this when the run's index says so. Nothing attached is detached by the call alone. |
+
+An overlay may be attached while a base map is still loading (the base map follows the clock's
+day and night): add sources and layers inside `onStyleReady` from `lib/map/engine.ts`, and again
+on `"place"`.
+
 `frames()` returns an `OverlayFrames`: the `variable` (its unit, kind, offset and scale), the
 `model`, the `domain` (box, `nx`, `ny`, row order), the valid `times`, `position()` (the two frames
 either side of the moment and the blend `w` between them; for the field's own run, the same glide
@@ -206,10 +217,55 @@ switch is a shadcn `Switch` reached by Tab, its layers sit between the field and
 a base map swap, it follows the clock while playing (or stays still under reduced motion), and its
 cleanup leaves the map as it found it when the reader switches it off, changes layer or leaves.
 
+## Lines and numbers over the field (wave 2)
+
+Four overlays from `lib/forecast/lines-and-numbers.ts`, their rules pure and tested in
+`tests/forecast-lines.test.ts`:
+
+- **Isobars** (`isobars`, `lib/forecast/lines.ts`), over every atmospheric layer, off until switched
+  on: the server's lines for the frame nearest the clock's moment, thin ink lines, a pill with the
+  pressure along each line, and H and L with the pressure under them where a centre is in view.
+  Every 2 hPa, or every 1 hPa when 2 would draw two lines or fewer across the view
+  (`isobarStep`); while the clock plays the step holds until 2 hPa would draw four, so it never
+  flickers. The legend's caption says the step. From the field's model when it has pressure, else
+  the reader's weather model, else the server's preferred one (GFS's dataset has none), and then
+  the caption names it: "Isobars every 2 hPa, from ECMWF 9 km".
+- **Freezing line** (`freezing_line`, same module), over the temperature: the 0 °C line, white and
+  dashed on a dark casing so it reads on either side of the ramp's crisp step at 0 °C, labelled
+  "Freezing, 0 °C". On by default while the run on show goes below 0 °C anywhere in the box (the
+  server's index), which in winter means Troodos and the Taurus.
+- Lines belong to a frame: they are never blended or morphed. A new frame's lines come in on the
+  second of two sources and the two cross fade over 280 ms (MapLibre paint transitions); under
+  reduced motion they swap at once.
+- **Values on the map** (`values`, `lib/forecast/labels.ts`), on by default over the sea's
+  temperature: the field's number on a lattice of whole multiples of 2, 1, 0.5, 0.25, 0.2, 0.1 or
+  0.05 degree, the finest that keeps them 80 px apart (100 on a phone). Read from the overlay
+  context's frames at the clock's moment, bilinear and blended as the field is drawn, moved to the
+  ground's height for the temperature (`lib/forecast/ground.ts` reads the same static textures as
+  the shader), added up over the clock's range for rain added up, in the reader's unit; over the
+  sea only for a sea layer. Where a number's four neighbours print the same it is left out on
+  every other point, so a flat field is not wallpaper. The numbers are images drawn in Sofia Sans
+  Condensed with tabular figures and a night halo (`lib/forecast/label-images.ts`: the base map's
+  glyphs are Noto Sans only); their symbol layer sits under the place names, which are placed
+  first, so a number that would cover one is left out.
+- **Stations** (`stations`, `lib/forecast/stations.ts`), off until switched on: every weather
+  station of the Department of Meteorology (`/api/environment/stations?island=1&at=`, the reader
+  the spot forecast uses) as a button on the map with the measured wind as an arrow pointing where
+  the air goes, the temperature, and over the wind layer the wind's speed in the reader's unit. A
+  click or Enter opens the station in the inspector; Tab reaches one mark, the arrow keys move to
+  the nearest mark that way, Home and End to the westernmost and easternmost, Esc back to the map.
+  Live, and at past moments the twin's memory holds; in the future they dim to where they stand
+  and the switch's hint says why. Crowded marks give way to those with a reading.
+
 ## Known limits
 
 - Direction (streamlines, wave ticks, barbs), isobars and values on the map are wave 2; until then
   the wind's colour is its speed only, and the legend says nothing about direction.
+- Values on the map are read from the strips (8 bits a channel), so they agree with the probe's
+  exact number within the strip's step: 0.15 °C for temperature, 0.05 °C for the sea, 0.16 m/s for
+  the wind. A number near a half can round the other way.
+- On cold nights the pressure reduced to sea level bulges up over Troodos and an H can sit on the
+  mountain: it is the model's own sea level pressure, not a weather system.
 - The probe's "Open the forecast" appears only once the spot forecast's `forecast` kind is on the
   page.
 - Rain added up is worked out on the page from the hourly rate, from now (or the clock's range
