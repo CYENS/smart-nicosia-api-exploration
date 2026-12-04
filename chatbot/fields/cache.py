@@ -207,7 +207,11 @@ class Arrays:
         self._size = 0
 
     def get(self, path: Path, key: str) -> np.ndarray | None:
-        k = (str(path), key)
+        try:
+            stamp = path.stat().st_mtime_ns  # a run read again under the same name is new
+        except OSError:
+            return None
+        k = (str(path), stamp, key)
         with self._lock:
             hit = self._items.get(k)
             if hit is not None:

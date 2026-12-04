@@ -240,10 +240,18 @@ async def model_ground(bucket, ds: Dataset, domain: Domain,
     return h
 
 
+def in_units(name: str, a: np.ndarray) -> np.ndarray:
+    """A source variable in the unit our variable has: the bucket keeps sea level pressure in
+    pascals (the API serves hectopascals), so a pressure above 2,000 is divided by 100."""
+    if name == "pressure_msl" and a.size and np.nanmedian(a) > 2000:
+        return (a / 100.0).astype(np.float32)
+    return a
+
+
 def _recipe(ds: Dataset, var: str, series: dict[str, np.ndarray], times: np.ndarray,
             frames: np.ndarray, info: RunInfo) -> list[np.ndarray]:
     r = ds.recipes[var]
-    at = lambda name: derive.at_frames(series[name], times, frames)  # noqa: E731
+    at = lambda name: in_units(name, derive.at_frames(series[name], times, frames))  # noqa: E731
     if r.how == "direct":
         return [at(r.sources[0])]
     if r.how == "vector":
