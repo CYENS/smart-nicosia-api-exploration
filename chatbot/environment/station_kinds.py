@@ -126,7 +126,7 @@ def build_station(ents, eid: str, near, at: datetime | None = None) -> dict | No
     if info is None:
         return None
     now = at or m.now()
-    row = next((r for r in m.readings_at(at, info.kind) if r["id"] == info.id), None)
+    row = next(iter(m.readings_at(at, info.kind, only=[info])), None)
     if row is None:
         return None
     row["_past"] = at is not None
@@ -138,11 +138,12 @@ def build_station(ents, eid: str, near, at: datetime | None = None) -> dict | No
     if wd:
         attributes.append(E.attr("Wind from", f"the {compass(wd['value'])} ({wd['value']:g}°)"))
     if info.kind == "weather_station":
-        rain = m.rain_last_hour(at).get(info.id)
+        rain = m.rain_last_hour(at, [info.id]).get(info.id)
         if rain is not None:
             attributes.append(E.attr("Rain in the last hour", f"{rain:g} mm"))
     centre_m = S.haversine_m(S.CENTRE[0], S.CENTRE[1], info.lat, info.lon)
-    attributes.append(E.attr("From Eleftheria Square", S._dist(centre_m)))
+    if centre_m <= S.MET_REACH_M:
+        attributes.append(E.attr("From Eleftheria Square", S._dist(centre_m)))
     try:
         every = comparisons(ents, info.id, at)
     except Exception:  # noqa: BLE001 - the station stands without its comparison
@@ -156,7 +157,7 @@ def build_station(ents, eid: str, near, at: datetime | None = None) -> dict | No
         relations.append({"relation": "compared", "label": f"City sensor, {c['label']}", "id": c["sensor_id"],
                           "kind": "air_station", "name": c["sensor"], "distance_m": c["distance_m"],
                           "detail": c.get("text") or c.get("note")})
-    others = sorted((s for s in m.stations() if s.id != info.id),
+    others = sorted((s for s in m.stations(island=True) if s.id != info.id),
                     key=lambda s: S.haversine_m(info.lat, info.lon, s.lat, s.lon))[:2]
     for o in others:
         relations.append({"relation": "nearest", "label": f"Nearby {E.KIND_LABELS[o.kind].lower()}", "id": o.id,
@@ -258,7 +259,7 @@ def search_items(ents) -> list[dict]:
     if m is None:
         return []
     items = []
-    for s in m.stations():
+    for s in m.stations(island=True):
         group = "Weather stations" if s.kind == "weather_station" else "Air reference stations"
         words = (["weather station", "met", "meteorology", "temperature", "rain", "wind", "thermometer"]
                  if s.kind == "weather_station" else

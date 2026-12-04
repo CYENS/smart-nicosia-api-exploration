@@ -271,6 +271,42 @@ SOURCES: tuple[Source, ...] = (
         refresh="Every 10 minutes (the readings are about 10 minutes behind)",
         credit="Stations: Cyprus Department of Meteorology"),
     Source(
+        "open_meteo_marine", "Open-Meteo marine forecast", "Open-Meteo's marine forecast", "Open-Meteo",
+        "Waves, wind waves and swell (height, direction and period) and the sea's temperature, a week "
+        "ahead, at the sea cell nearest a coastal spot (Météo-France MFWAM and the other wave models "
+        "Open-Meteo blends)",
+        "Weather", url="https://open-meteo.com/en/docs/marine-weather-api",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="When a coastal spot's forecast is opened, at most hourly per spot",
+        credit="Waves: Open-Meteo"),
+    Source(
+        "open_meteo_air", "Open-Meteo air quality forecast (CAMS)", "the CAMS air forecast",
+        "Open-Meteo, from the Copernicus Atmosphere Monitoring Service",
+        "PM2.5, PM10, Saharan dust and the UV index, four to five days ahead, at a spot (CAMS Europe "
+        "at 0.1 degree, CAMS global at 0.4 degree)",
+        "Weather", url="https://open-meteo.com/en/docs/air-quality-api",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="When a spot's forecast is opened, at most hourly per spot",
+        credit="Air: CAMS via Open-Meteo"),
+    Source(
+        "open_meteo_previous_runs", "Open-Meteo Previous Runs", "Open-Meteo's past forecasts", "Open-Meteo",
+        "What each model forecast a day ahead for the hours a station has measured since, to set the "
+        "forecast against the measured wind and temperature",
+        "Weather", url="https://open-meteo.com/en/docs/previous-runs-api",
+        licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
+        refresh="When a station's measured against forecast is opened, at most hourly",
+        credit="Past forecasts: Open-Meteo"),
+    Source(
+        "cyprus_places", "Places of Cyprus (OpenStreetMap)", "OpenStreetMap's places",
+        "OpenStreetMap contributors",
+        "The island's 510 cities, towns and villages (every node tagged place=city, town or village), "
+        "with the peaks, capes, beaches and harbours weather readers ask for, to name a spot and to "
+        "find one by name",
+        "Weather", url="https://www.openstreetmap.org/copyright",
+        licence=ODBL, licence_url="https://opendatacommons.org/licenses/odbl/",
+        refresh="Read once by hand (python -m chatbot.gazetteer build) and committed",
+        credit="Places: OpenStreetMap"),
+    Source(
         "eea_air", "Reference air stations (national network, through the EEA)", "the reference air stations",
         "Department of Labour Inspection's air quality network, published by the European Environment Agency",
         "Hourly NO2, O3 and PM10 at the Nicosia traffic station (Strovolos police station) and the "

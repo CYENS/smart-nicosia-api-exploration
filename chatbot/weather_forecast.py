@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -541,23 +542,196 @@ def _int_opt(v: object) -> int | None:
 
 # -- provider adapters ---------------------------------------------------------------------------
 
+def call_weight(days: int, variables: int, models: int = 1) -> float:
+    """How many calls Open-Meteo counts a request for one point as: one per model, per two weeks
+    and per ten variables, never less than one a model (its `X-RateLimit-Cost`)."""
+    return max(1, models) * max(1.0, days / 14) * max(1.0, variables / 10)
+
+
+class ForecastBusy(Exception):
+    """Over the shared hourly budget of Open-Meteo calls: ask again later."""
+
+
+class CallBudget:
+    """One hourly cap on the calls the twin's point forecasts spend from Open-Meteo's free
+    allowance (600 a minute and 10,000 a day for the machine, shared with everything else), as
+    Open-Meteo weighs them. `spend` raises ForecastBusy past the cap and spends nothing."""
+
+    def __init__(self, per_hour: float, clock: Callable[[], float] = time.time):
+        self.per_hour = per_hour
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._spent: list[tuple[float, float]] = []  # (when, weight)
+
+    def _trim(self, now: float) -> None:
+        while self._spent and now - self._spent[0][0] >= 3600:
+            self._spent.pop(0)
+
+    def used(self) -> float:
+        with self._lock:
+            self._trim(self._clock())
+            return round(sum(w for _, w in self._spent), 1)
+
+    def spend(self, weight: float) -> None:
+        with self._lock:
+            now = self._clock()
+            self._trim(now)
+            if sum(w for _, w in self._spent) + weight > self.per_hour:
+                raise ForecastBusy("too many forecast requests to Open-Meteo this hour; try again later")
+            self._spent.append((now, weight))
+
+
+SPOT_BUDGET = CallBudget(300.0)  # point forecasts, the sea, the air and past runs: one cap
+SPOT_TTL_S = 3600
+SPOT_DAYS = 7
+SPOT_CELL_DEG = 0.05
+SPOT_MODELS = ("ecmwf_ifs", "icon_eu", "arpege_europe", "gfs_seamless")
+# What a spot's table reads from each model (Open-Meteo's names), hour by hour.
+SPOT_HOURLY = ("temperature_2m", "apparent_temperature", "dew_point_2m", "relative_humidity_2m",
+               "pressure_msl", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m",
+               "cloud_cover", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high",
+               "precipitation", "precipitation_probability", "snowfall", "weather_code", "visibility")
+SPOT_DIR = ROOT / "data" / "chatbot_cache" / "spotcast"
+
+
+def spot_cell(lat: float, lon: float, deg: float = SPOT_CELL_DEG) -> tuple[str, float, float]:
+    """The 0.05 degree cell holding a point: (key, centre lat, centre lon)."""
+    i, j = int(math.floor(lat / deg)), int(math.floor(lon / deg))
+    return f"{i}_{j}", round((i + 0.5) * deg, 4), round((j + 0.5) * deg, 4)
+
+
+def open_meteo_point(url: str, settings: Settings, fetch: Callable[..., dict], lat: float, lon: float,
+                     *, models: tuple[str, ...] | list[str] = (), hourly: tuple[str, ...] | list[str] = (),
+                     daily: tuple[str, ...] | list[str] = (), days: int = 7,
+                     budget: CallBudget | None = None, **params: object) -> dict:
+    """One Open-Meteo request for one point and any number of models (`models=a,b,c`: the
+    columns come back as `<variable>_<model>` when there are several), spending its weight from
+    `budget` first."""
+    q: dict[str, object] = {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": TIMEZONE,
+                            "forecast_days": days}
+    if hourly:
+        q["hourly"] = ",".join(hourly)
+    if daily:
+        q["daily"] = ",".join(daily)
+    if models:
+        q["models"] = ",".join(models)
+    q.update({k: v for k, v in params.items() if v is not None})
+    if "start_date" in q:  # a range of dates instead of days from today
+        q.pop("forecast_days")
+    if budget is not None:
+        budget.spend(call_weight(days + int(params.get("past_days") or 0), len(hourly) + len(daily),
+                                 len(models) or 1))
+    return fetch(url, user_agent=settings.user_agent, params=q, timeout=20)
+
+
+TO_MS = {"m/s": 1.0, "ms": 1.0, "kn": 0.514444, "km/h": 1 / 3.6, "mp/h": 0.44704, "mph": 0.44704}
+SUMMED = ("precipitation", "snowfall")  # what fell in the hour before each time
+HIGHEST = ("wind_gusts_10m", "precipitation_probability", "weather_code")
+
+
+def instants(raw: dict) -> list[int]:
+    """Epoch ms of an Open-Meteo answer's hourly times: Unix seconds (`timeformat=unixtime`), or
+    ISO times at the answer's one fixed UTC offset (which ignores a change to or from summer
+    time inside the range, so spots ask for Unix seconds)."""
+    offset = int(raw.get("utc_offset_seconds") or 0)
+    out = []
+    for t in (raw.get("hourly") or {}).get("time") or []:
+        if isinstance(t, (int, float)):
+            out.append(int(t) * 1000)
+        else:
+            out.append(int((datetime.fromisoformat(str(t)[:16]).replace(tzinfo=timezone.utc).timestamp() - offset) * 1000))
+    return out
+
+
+def wall(ms: int) -> str:
+    """Epoch ms -> Nicosia wall time, '2026-12-04T13:00'."""
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).astimezone(TZ).strftime("%Y-%m-%dT%H:%M")
+
+
+def _spot_payload(raw: dict, models: tuple[str, ...], centre: tuple[float, float], cell: str) -> dict:
+    """Open-Meteo's multi-model answer as one column per variable per model, wind in m/s, with
+    where each model ends."""
+    h = raw["hourly"]
+    units = raw.get("hourly_units") or {}
+    t_ms = instants(raw)
+    times = [wall(t) for t in t_ms]
+    out_models: dict[str, dict] = {}
+    for m in models:
+        cols: dict[str, list] = {}
+        for var in SPOT_HOURLY:
+            k = f"{var}_{m}" if len(models) > 1 else var
+            col = list(h.get(k) or [None] * len(times))
+            if var.startswith("wind_") and var != "wind_direction_10m":
+                f = TO_MS.get(str(units.get(k, "m/s")).strip(), 1.0)
+                col = [round(v * f, 2) if isinstance(v, (int, float)) else None for v in col]
+            cols[var] = col
+        wind = cols["wind_speed_10m"]
+        last = max((i for i, v in enumerate(wind) if v is not None), default=None)
+        out_models[m] = {"cols": cols, "ends": times[last] if last is not None else None,
+                         "hours": sum(v is not None for v in wind)}
+    return {"cell": cell, "centre": list(centre), "grid": [raw.get("latitude"), raw.get("longitude")],
+            "elevation_m": raw.get("elevation"), "times": times, "t_ms": t_ms,
+            "models": out_models, "step": 1,
+            "fetched_at": datetime.now(timezone.utc).astimezone(TZ).isoformat(timespec="seconds")}
+
+
+def _thin(hourly: dict, step: int) -> dict:
+    """Every `step`th hour on the models' UTC steps (00, 03, 06 UTC for 3): rain and snow summed
+    over the hours each column covers, gusts, rain chance and the weather code the highest of
+    them, the rest as at the column's hour."""
+    t_ms = hourly["t_ms"]
+    keep = [i for i, t in enumerate(t_ms) if (t // 3_600_000) % step == 0]
+    models = {}
+    for m, data in hourly["models"].items():
+        cols = {}
+        for var, col in data["cols"].items():
+            vals = []
+            for i in keep:
+                span = [v for v in col[max(0, i - step + 1):i + 1] if isinstance(v, (int, float))]
+                if var in SUMMED:
+                    vals.append(round(sum(span), 2) if span and col[i] is not None else None)
+                elif var in HIGHEST:
+                    vals.append(max(span) if span and col[i] is not None else None)
+                else:
+                    vals.append(col[i])
+            cols[var] = vals
+        models[m] = {**data, "cols": cols}
+    return {"times": [hourly["times"][i] for i in keep], "t_ms": [t_ms[i] for i in keep], "models": models}
+
+
+def _read_saved(path: Path | None, ttl: float) -> dict | None:
+    if path is None:
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return saved if time.time() - float(saved.get("read_at", 0)) < ttl and "value" in saved else None
+
+
+def _write_saved(path: Path | None, now: float, value: dict) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"read_at": now, "value": value}, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:
+        log.info("spot forecast not kept on disk: %s", e)
+
+
 def _fetch_open_meteo(spec: ProviderSpec, settings: Settings, horizon_days: int,
-                      fetch: Callable[..., dict]) -> dict:
-    lat, lon = NICOSIA_CENTER
+                      fetch: Callable[..., dict], point: tuple[float, float] | None = None) -> dict:
+    lat, lon = point or NICOSIA_CENTER
     days = max(1, min(spec.horizon_days, horizon_days))
-    params: dict[str, object] = {
-        "latitude": lat,
-        "longitude": lon,
-        "timezone": TIMEZONE,
-        "forecast_days": days,
-        "past_days": 1,
-        "hourly": "temperature_2m,apparent_temperature,relative_humidity_2m,"
-                  "precipitation_probability,uv_index,is_day," + SKY_FIELDS,
-        "daily": "sunrise,sunset,temperature_2m_max,temperature_2m_min,uv_index_max",
-    }
-    if spec.open_meteo_model:
-        params["models"] = spec.open_meteo_model
-    f = fetch(settings.open_meteo_url, user_agent=settings.user_agent, params=params, timeout=20)
+    f = open_meteo_point(
+        settings.open_meteo_url, settings, fetch, lat, lon,
+        models=(spec.open_meteo_model,) if spec.open_meteo_model else (),
+        hourly=("temperature_2m", "apparent_temperature", "relative_humidity_2m",
+                "precipitation_probability", "uv_index", "is_day", *SKY_FIELDS.split(",")),
+        daily=("sunrise", "sunset", "temperature_2m_max", "temperature_2m_min", "uv_index_max"),
+        days=days, past_days=1)
     air_by_time: dict[str, dict] = {}
     air_current: dict = {}
     try:
@@ -941,6 +1115,8 @@ class WeatherForecastService:
         self.defaults = ForecastConfig(provider=default_provider, horizon_days=default_horizon)
         self.store = store or ForecastConfigStore(self.defaults)
         self._config = self.store.load(env=self._env)
+        self._spots: dict[tuple, tuple[float, dict | None, str | None]] = {}  # spot(): (cell, models, sea, step)
+        self._spot_flight: dict[tuple, threading.Lock] = {}
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, dict | None, str | None]] = {}
 
@@ -1009,6 +1185,74 @@ class WeatherForecastService:
         with self._lock:
             self._cache[pid] = (time.time(), payload, err)
         return payload, err
+
+    # -- spots: any point of the island, several models at once ----------------------------------
+
+    def spot(self, lat: float, lon: float, models: tuple[str, ...] = SPOT_MODELS, step: int = 1, *,
+             sea: bool = False, budget: CallBudget | None = None, cache_dir: Path | None = SPOT_DIR) -> dict:
+        """The forecast at the 0.05 degree cell holding (lat, lon) from several models in one
+        request: hour by hour (`step` 1) or every third hour on the models' own UTC steps (3,
+        thinned here from the hourly answer, rain summed and gusts the highest of the three
+        hours, so one upstream call feeds both). `sea` asks for the model's sea cell, for a
+        point off the coast or on the water's edge (the model's nearest cell, land or sea). Cached an hour per cell, models and step (on disk too, so a restart
+        spends nothing), one request per key however many ask at once, a failure tried again
+        after a minute. Raises ForecastBusy over the shared hourly cap and WebError when
+        Open-Meteo fails."""
+        models = tuple(models)
+        cell, clat, clon = spot_cell(lat, lon)
+        key = (cell, models, sea, step)
+        hit = self._spot_hit(key)
+        if hit is not None:
+            return hit
+        with self._lock:
+            flight = self._spot_flight.setdefault(key, threading.Lock())
+        with flight:
+            hit = self._spot_hit(key)
+            if hit is not None:
+                return hit
+            if step != 1:
+                hourly = self.spot(lat, lon, models, 1, sea=sea, budget=budget, cache_dir=cache_dir)
+                out = {**hourly, **_thin(hourly, step), "step": step}
+                with self._lock:  # it ages with the hourly answer it was thinned from
+                    base = self._spots.get((cell, models, sea, 1))
+                    self._spots[key] = (base[0] if base else time.time(), out, None)
+                return out
+            path = cache_dir / f"om_{cell}_{'-'.join(models)}{'_sea' if sea else ''}.json" if cache_dir else None
+            saved = _read_saved(path, SPOT_TTL_S)
+            if saved is not None:
+                with self._lock:
+                    self._spots[key] = (saved["read_at"], {**saved["value"], "cached": True}, None)
+                return {**saved["value"], "cached": True}
+            try:
+                raw = open_meteo_point(
+                    self.s.open_meteo_url, self.s, self._fetch, clat, clon, models=models, hourly=SPOT_HOURLY,
+                    days=SPOT_DAYS, budget=budget or SPOT_BUDGET, wind_speed_unit="ms", timeformat="unixtime",
+                    cell_selection="nearest" if sea else None)
+                out = _spot_payload(raw, models, (clat, clon), cell)
+            except ForecastBusy:
+                raise
+            except (WebError, ApiError, KeyError, TypeError, ValueError, OSError) as e:
+                log.warning("spot forecast %s failed: %s", cell, e)
+                with self._lock:
+                    self._spots[key] = (time.time(), None, str(e))
+                raise WebError(str(e)) from None
+            now = time.time()
+            with self._lock:
+                self._spots[key] = (now, out, None)
+            _write_saved(path, now, out)
+            return {**out, "cached": False}
+
+    def _spot_hit(self, key: tuple) -> dict | None:
+        with self._lock:
+            hit = self._spots.get(key)
+        if not hit:
+            return None
+        fetched_at, payload, err = hit
+        if time.time() - fetched_at >= (SPOT_TTL_S if payload is not None else FAILED_RETRY_S):
+            return None
+        if payload is None:
+            raise WebError(err or "the forecast could not be read")
+        return {**payload, "cached": True}
 
     def at(self, at: datetime, now: datetime | None = None) -> dict | None:
         """The forecast weather at the hour holding `at`, matching the map & strip shape."""
