@@ -12,10 +12,10 @@ import {
   loadAccessHexes, loadGradients, loadHeatGrid, loadPeopleHexes, patchFabric, useFabric,
   type AccessMode, type SlopeFilter,
 } from "@/lib/fabric/store"
-import type { Basemap } from "@/lib/map/basemap"
+import { mixCss } from "@/lib/map/colour"
 import {
-  firstLabelLayer, getMap, linkHover, onStyleReady, registerLayerRenderer, themedPaint,
-  useMapUi, type LayerData,
+  firstLabelLayer, getMap, linkHover, onSide, onStyleReady, registerLayerRenderer, sideShare, themedPaint,
+  type LayerData,
 } from "@/lib/map/engine"
 import { registerClickHandler } from "@/lib/registries/map-clicks"
 
@@ -34,7 +34,6 @@ const SLOPES_SRC = "fabric::slopes-src"
 const SLOPES_LAYER = "fabric::slopes-dots"
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
-const base = (): Basemap => useMapUi.getState().basemap
 const fab = useFabric.getState
 
 const heatCanvas = document.createElement("canvas")
@@ -63,7 +62,9 @@ function place() {
   }
 }
 
-function paintHeatCanvas(theme: Basemap) {
+// The heat's colours go over between the night and day ramps as the map does (in steps, while
+// the ground is dark): `side` is lib/map/engine.ts `sideShare`.
+function paintHeatCanvas(side: number) {
   const { payload, cells } = fab().heat
   if (!payload || !cells) return null
   const { nx, ny, scale, nodata } = payload
@@ -71,8 +72,8 @@ function paintHeatCanvas(theme: Basemap) {
   heatCanvas.height = ny
   const ctx = heatCanvas.getContext("2d")!
   const img = ctx.createImageData(nx, ny)
-  const palette = HEAT_COLORS[theme].map(hexToRgb)
-  const alpha = theme === "night" ? 185 : 155
+  const palette = HEAT_COLORS.night.map((c, i) => hexToRgb(mixCss(c, HEAT_COLORS.day[i], side)))
+  const alpha = Math.round(185 - 30 * side)
   for (let i = 0; i < cells.length; i++) {
     const raw = cells[i]
     if (raw === nodata) continue
@@ -96,7 +97,7 @@ function syncHeat() {
     drop(map, [HEAT_LAYER], [HEAT_SRC])
     return
   }
-  const coords = paintHeatCanvas(base())
+  const coords = paintHeatCanvas(sideShare())
   if (!coords) return
   const src = map.getSource(HEAT_SRC) as CanvasSource | undefined
   if (src) {
@@ -132,7 +133,6 @@ function syncPeople() {
   if (src) src.setData(data as any)
   else map.addSource(PEOPLE_SRC, { type: "geojson", data: data as any })
 
-  const theme = base()
   if (!map.getLayer(PEOPLE_FILL)) {
     map.addLayer({
       id: PEOPLE_FILL,
@@ -151,7 +151,7 @@ function syncPeople() {
       type: "line",
       source: PEOPLE_SRC,
       paint: {
-        "line-color": theme === "night" ? "#334155" : "#475569",
+        ...themedPaint(PEOPLE_LINE, { "line-color": { night: "#334155", day: "#475569" } }),
         "line-width": 0.7,
         "line-opacity": 0.45,
       },
@@ -235,7 +235,6 @@ function syncSlopes() {
   if (src) src.setData(fc as any)
   else map.addSource(SLOPES_SRC, { type: "geojson", data: fc as any })
 
-  const theme = base()
   if (!map.getLayer(SLOPES_LAYER)) {
     map.addLayer({
       id: SLOPES_LAYER,
@@ -250,12 +249,10 @@ function syncSlopes() {
         "circle-color": ["get", "color"],
         "circle-opacity": ["case", [">", ["coalesce", ["get", "slope_pct"], 0], 5], 0.94, 0.72],
         "circle-stroke-width": 1.25,
-        "circle-stroke-color": theme === "night" ? "#0e1828" : "#ffffff",
+        ...themedPaint(SLOPES_LAYER, { "circle-stroke-color": { night: "#0e1828", day: "#ffffff" } }),
       },
     }, firstLabelLayer())
     bindLayerHover(map, SLOPES_LAYER)
-  } else {
-    map.setPaintProperty(SLOPES_LAYER, "circle-stroke-color", theme === "night" ? "#0e1828" : "#ffffff")
   }
   place()
 }
@@ -316,7 +313,7 @@ registerLayerRenderer({
       type: "fill",
       source: src,
       filter: ["==", ["geometry-type"], "Polygon"],
-      paint: { "fill-color": ["get", "color"], "fill-opacity": base() === "night" ? 0.42 : 0.34 },
+      paint: { "fill-color": ["get", "color"], ...themedPaint(fillId, { "fill-opacity": { night: 0.42, day: 0.34 } }) },
     }, label)
     ids.push(fillId)
     bindLayerHover(map, fillId)
@@ -339,7 +336,7 @@ registerLayerRenderer({
         "circle-radius": ["case", ["==", ["get", "state"], "origin"], 8, 5.5],
         "circle-color": ["get", "color"],
         "circle-stroke-width": 1.5,
-        "circle-stroke-color": base() === "night" ? "#0e1828" : "#ffffff",
+        ...themedPaint(dotsId, { "circle-stroke-color": { night: "#0e1828", day: "#ffffff" } }),
       },
     }, label)
     ids.push(dotsId)
@@ -383,17 +380,9 @@ let started = false
 export function startFabricMap() {
   if (started) return
   started = true
-  let lastBase = base()
-  useMapUi.subscribe((st) => {
-    if (st.basemap === lastBase) return
-    lastBase = st.basemap
-    onStyleReady(() => {
-      syncHeat()
-      syncPeople()
-      syncAccess()
-      syncSlopes()
-    })
-  })
+  // The heat's colours follow the map's switch between night and day (the rest is themed paint,
+  // which the map moves by itself).
+  onSide(() => onStyleReady(() => syncHeat()))
   const hook = () => {
     const map = getMap()
     if (!map) { window.setTimeout(hook, 200); return }

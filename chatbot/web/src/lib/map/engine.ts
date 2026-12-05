@@ -637,6 +637,41 @@ export function mapLightNow() {
   return lightNow
 }
 
+// For features that work out their own colours for night and for day (a canvas, an image, a
+// colour ramp): the colour for now. Letters ("text") and their grounds ("halo") switch as the
+// labels do (lib/map/colour.ts); anything else ("plain") goes over with them, while the ground is
+// dark, in twelfths (`onSide` says when to draw again).
+export const SIDE_STEPS = 12
+export function sideShare() {
+  return Math.round(lightNow.ink * SIDE_STEPS) / SIDE_STEPS
+}
+
+export function sideColour(night: string, day: string, role: "text" | "halo" | "plain" = "plain") {
+  const n = parseColour(night), d = parseColour(day)
+  if (!n || !d) return sideShare() < 0.5 ? night : day
+  const k = sideShare()
+  if (role === "text") return cssColour(inkText(n, d, k))
+  if (role === "halo") return cssColour(inkHalo(n, d, k, lightNow.ground))
+  return cssColour(mix(n, d, k))
+}
+
+const sideSinks = new Set<() => void>()
+let sideShown = -1
+
+// Called whenever `sideShare` moves a step (a dozen times through the switch at dusk and dawn,
+// never otherwise). Returns the call that stops it.
+export function onSide(fn: () => void) {
+  sideSinks.add(fn)
+  return () => { sideSinks.delete(fn) }
+}
+
+function notifySide() {
+  const s = sideShare()
+  if (s === sideShown) return
+  sideShown = s
+  for (const fn of sideSinks) fn()
+}
+
 const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 const GLIDE_MAX_MS = 6 * 3600e3 // a longer jump of the clock is a new scene: set at once
 let glide: { from: number; to: number; start: number; ms: number } | null = null
@@ -681,6 +716,7 @@ function recomputeLight() {
   if (side !== useMapUi.getState().basemap) setUi({ basemap: side })
   applySky()
   for (const fn of lightSinks) fn(lightNow)
+  notifySide()
 }
 
 function applySky() {
