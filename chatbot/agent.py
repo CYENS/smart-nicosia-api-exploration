@@ -59,6 +59,7 @@ from chatbot.terrain import Terrain
 from chatbot.tonight import Tonight
 from chatbot.tools import TOOL_DEFS, WEB_SEARCH, ToolContext, run_tool
 from chatbot.tools.forecast import context_line as forecast_view
+from chatbot.tools.satellite import context_line as satellite_view
 from chatbot.watch import Watcher
 from chatbot.webplaces import WebPlaces
 
@@ -256,6 +257,8 @@ def format_context(context: dict | None, now: datetime) -> str:
         lines.append(f"city_clock: {clock}")
     if weather := forecast_view(context.get("forecast")):
         lines.append(f"forecast_view: {weather}")
+    if sky := satellite_view(context.get("satellite_view")):
+        lines.append(f"satellite_view: {sky}")
     if (seen := context.get("viewing")) and isinstance(seen, dict) and seen.get("name"):
         lines.append(f"viewing: from {str(seen['name'])[:80]} ({seen.get('lat', 0):.5f}, "
                      f"{seen.get('lon', 0):.5f}), {seen.get('eye_m', 0):.0f} m above sea level, "

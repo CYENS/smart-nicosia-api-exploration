@@ -808,8 +808,8 @@ it is a forecast.
 - Say it was measured by Meteosat (EUMETSAT) and how old the picture is. Cloud is how opaque the \
 infrared shows it (0 clear to 1 thick, cold cloud), not a share of the sky; lightning strength is \
 an order (few, more, many flashes), not a count.
-- Follow-ups such as "and an hour ago?", "in infrared" or "with lightning": call satellite_map again \
-with only that part changed.
+- Follow-ups such as "and an hour ago?", "in infrared" or "with lightning": satellite_view in \
+<context> says what the workspace shows; call satellite_map again with only that part changed.
 
 ## Spoken conversations
 - When <context> has "spoken: yes", the user is talking with you and hears your answer read \

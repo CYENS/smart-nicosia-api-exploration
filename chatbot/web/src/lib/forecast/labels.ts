@@ -207,6 +207,7 @@ registerForecastOverlay({
   label: "Values on the map",
   hint: "The field's numbers, spaced out as you zoom; never over place names",
   order: 30,
+  layers: (layer) => layer !== "satellite", // a picture has no numbers to print
   defaultOn: ["sea_temp"],
   attach: attachValues,
 })
