@@ -16,6 +16,7 @@ export type MeasuredParts = {
   RowSummary?: ComponentType // the Layers sheet row's line while it is on show
   RowLegend?: ComponentType // the Layers sheet row's legend and the chat's layer key
   probe?: (at: [number, number], focus: boolean) => void // a click on the map while it is on show
+  Overlay?: ComponentType // over the map while it is on show (the reading of a click)
 }
 
 export const useMeasured = create<{ parts: Partial<Record<LayerId, MeasuredParts>> }>(() => ({ parts: {} }))

@@ -458,6 +458,7 @@ export function WeatherPanels() {
           <LegendStrip sh={sh} />
         </div>
       ))}
+      {measured?.Overlay && <measured.Overlay />}
       <ForecastProbe />
     </>
   )
