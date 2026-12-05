@@ -98,6 +98,43 @@ def coast_km(lat: float, lon: float) -> float | None:
     return round(best, 2)
 
 
+def _landish(lat: float, lon: float) -> bool:
+    """On land by the outline, or by a village (the outline leaves out the Sovereign Base Areas)."""
+    if on_land(lat, lon):
+        return True
+    v = _nearest(lat, lon, gazetteer.places())
+    return bool(v and v[1] <= VILLAGE_LAND_KM)
+
+
+def _ahead(lat: float, lon: float, bearing: float, km: float) -> tuple[float, float]:
+    b = math.radians(bearing)
+    return lat + km * math.cos(b) / 111.2, lon + km * math.sin(b) / (111.2 * math.cos(math.radians(lat)))
+
+
+def facing(lat: float, lon: float, *, km: float = 3.0, bearings: int = 24) -> float | None:
+    """The way a coastal point looks out to sea, degrees from north: the mean of the bearings
+    whose point `km` ahead is at sea, from the island's outline. None when every way (or none)
+    is sea. Good to a few tens of degrees on a straight coast; a tagged beach says its own."""
+    sea = [k * 360 / bearings for k in range(bearings) if not _landish(*_ahead(lat, lon, k * 360 / bearings, km))]
+    if not sea or len(sea) == bearings:
+        return None
+    x = sum(math.sin(math.radians(b)) for b in sea)
+    y = sum(math.cos(math.radians(b)) for b in sea)
+    if math.hypot(x, y) < 1e-6:
+        return None
+    return round(math.degrees(math.atan2(x, y)) % 360)
+
+
+def inland(lat: float, lon: float, faces: float, km: tuple[float, ...] = (8.0, 12.0, 16.0)) -> tuple[float, float] | None:
+    """A point on land behind the shore, the first of `km` away from the sea that is on land."""
+    back = (faces + 180) % 360
+    for d in km:
+        p = _ahead(lat, lon, back, d)
+        if _landish(*p):
+            return round(p[0], 4), round(p[1], 4)
+    return None
+
+
 def describe(lat: float, lon: float) -> dict:
     """{"name", "phrase", "place", "kind", "at_sea", "coast_km", "coastal"}: "Troodos" at a
     named place, "Over Limassol" or "Near Kakopetria" on land, "Off Cape Greco" at sea."""

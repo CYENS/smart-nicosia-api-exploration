@@ -141,6 +141,6 @@ def build(*, name: dict, lat: float, lon: float, model: str, step: int, hourly: 
         place = name.get("place")
         where = f" off {place}" if place and not name.get("at_sea") else " away" if name.get("at_sea") else ""
         notes.append(f"Waves are modelled {sea['km']:g} km{where}, in the open sea; bays and harbours are calmer.")
-    return {"columns": columns, "days": days, "rows": rows, "ends": ends, "notes": notes,
+    return {"columns": columns, "days": days, "rows": rows, "ends": ends, "notes": notes, "shift": shift,
             "has": {"sea": bool(sea and any(v is not None for v in rows["wave_h"])),
                     "air": bool(air and any(v is not None for v in rows["uv"] + rows["dust"]))}}

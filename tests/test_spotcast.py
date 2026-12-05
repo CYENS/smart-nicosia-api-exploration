@@ -53,7 +53,7 @@ class FakeFetch:
         if host == "api":
             return load("paphos_ground.json" if (params or {}).get("elevation") == "nan" else "paphos_forecast.json")
         return load({"marine-api": "paphos_marine.json", "air-quality-api": "paphos_air.json",
-                     "previous-runs-api": "lclk_previous_runs.json"}[host])
+                     "previous-runs-api": "lclk_previous_runs.json", "www": "ioc_leme.json"}[host])
 
     def hosts(self) -> list[str]:
         return [h for h, _ in self.calls]
@@ -279,8 +279,9 @@ def test_the_table_for_paphos(tmp_path):
     fc = sc.forecast(*PAPHOS, "ecmwf_ifs", 3)
     assert fc["id"] == "fc-34.75690-32.41480" and fc["name"] == "Over Paphos" and fc["coastal"]
     assert fc["height_m"] == 5 and fc["model"]["ground_m"] == 110 and fc["model"]["label"] == "ECMWF 9 km"
-    assert sorted(fetch.hosts()) == ["air-quality-api", "api", "api", "marine-api"]
-    assert fc["upstream"]["requests"] == 4 and fc["upstream"]["calls"] == pytest.approx(9.8)
+    # The forecast, the ground, the sea, the air, and the Paphos tide gauge (not Open-Meteo's).
+    assert sorted(fetch.hosts()) == ["air-quality-api", "api", "api", "marine-api", "www"]
+    assert fc["upstream"]["requests"] == 5 and fc["upstream"]["calls"] == pytest.approx(10.7)
     cols, rows = fc["columns"], fc["rows"]
     assert cols[0]["t"] == "2026-12-04T11:00" and all(c["span_h"] == 3 for c in cols)
     assert len(cols) == len(rows["wind"]) == len(rows["wave_h"]) == len(rows["uv"])
@@ -297,7 +298,7 @@ def test_the_table_for_paphos(tmp_path):
     for model, step in (("ecmwf_ifs", 3), ("icon_eu", 1), ("gfs_seamless", 3)):
         again = sc.forecast(*PAPHOS, model, step)
         assert again["upstream"]["requests"] == (1 if model != "ecmwf_ifs" and again["upstream"]["read"] == ["ground"] else 0)
-    assert len([h for h in fetch.hosts() if h != "api"]) == 2
+    assert len([h for h in fetch.hosts() if h != "api"]) == 3
 
 
 def test_the_hourly_table_ends_where_the_shorter_model_ends(tmp_path):
@@ -538,9 +539,11 @@ def test_the_clock_moment_says_where_it_falls(shared):
 
     ents = E.Entities(None)
     e = ents.get("fc-34.75690-32.41480")
-    now = datetime.now(TZ)
-    ahead = forecast_at(ents, e, now + timedelta(days=1))["moment"]
+    now = NOW  # the spot's own clock, never the machine's
+    ahead = forecast_at(ents, e, now + timedelta(days=1, hours=2))["moment"]
     assert ahead["applies"] and ahead["known"] and ahead["note"] == "The table marks it with an outline."
+    assert ahead["label"] == "Sat 5 Dec, 15:00"  # as the clock writes it, not "Sat 05 Dec 2026 15:00"
+    assert forecast_at(ents, e, datetime(2027, 1, 2, 9, 30, tzinfo=TZ))["moment"]["label"] == "Sat 2 Jan 2027, 09:30"
     assert forecast_at(ents, e, now - timedelta(days=1))["moment"]["note"].startswith("This is the forecast from now on")
     assert forecast_at(ents, e, now + timedelta(days=9))["moment"]["note"] == "That is past the end of this forecast."
     assert E.AT_RESOLVERS["forecast"] is forecast_at
