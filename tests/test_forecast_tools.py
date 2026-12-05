@@ -182,8 +182,9 @@ def test_pressure_is_isobars_over_the_wind(ctx):
 def test_a_quantity_no_model_has_shows_the_nearest_and_says_so(ctx):
     res = run(ctx, "forecast_map", {"field": "snow", "at": at(12), "place": "Mount Olympos"})
     assert res["field"] == "temperature" and res["instead"]["asked"] == "snow"
-    assert res["overlays"] == ["freezing_line"]
-    assert ctx.store.layers[res["layer_ref"]]["meta"]["forecast"]["link"].endswith("+freezing_line")
+    # Snow is drawn as falling flakes over the temperature (chatbot/snow), with the 0 °C line.
+    assert res["overlays"] == ["freezing_line", "snowfall"]
+    assert ctx.store.layers[res["layer_ref"]]["meta"]["forecast"]["link"].endswith("+freezing_line+snowfall")
     assert res["spoken"].startswith("There's no forecast map of snow")
 
 
@@ -324,7 +325,9 @@ def test_the_verdict_comes_with_its_numbers_and_opens_the_station(tmp_path, even
 
 
 def test_the_forecast_domain_is_last_and_its_tools_validate():
-    assert DOMAINS[-1] is F
+    from chatbot.tools import snow
+
+    assert DOMAINS[-2] is F and DOMAINS[-1] is snow  # the snow (get_snow) came after it
     for name in ("forecast_map", "forecast_at", "forecast_vs_measured"):
         assert name in HANDLERS and SCHEMAS[name]["additionalProperties"] is False
         assert sources.TOOL_SOURCES[name] and all(s in sources.BY_ID for s in sources.TOOL_SOURCES[name])

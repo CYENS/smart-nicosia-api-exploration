@@ -421,10 +421,9 @@ class Snow:
         measured = [s for s in known_st if s.says]
         snowy = fine is not None and bool(fine.snowing.any())
         top = self._top_snowy(fine) if snowy else None
-        # The stations that speak for the snowy top: near it and not far below it.
-        judges = [s for s in known_st if s.dew_c is not None and top is not None
-                  and _km(s.lat, s.lon, top[1], top[2]) <= VETO_KM and s.ground_m >= top[0] - VETO_BELOW_M]
-        warm = [s for s in judges if rule.too_warm_at(s.air_c, s.dew_c, s.ground_m, top[0])]
+        judges, warm = self._too_warm(known_st, top)
+        # Without the model's snow, the summit is the top that snow could reach.
+        summit_judges, summit_warm = self._too_warm(known_st, self._summit())
         cold_dry = [s for s in known_st if s.says is None and s.air_c <= rule.MEASURED_AIR_C]
         ev = out["evidence"]
         for s in known_st:
@@ -457,21 +456,18 @@ class Snow:
                 words += f"; {s.name} measures {s.air_c:.1f} °C with a dry gauge, which may not catch snow"
             out.update(state="snowing", basis="modelled", basis_words=words)
         elif mm is not None:
-            warm_now = [s for s in known_st if s.dew_c is not None
-                        and rule.too_warm_at(s.air_c, s.dew_c, s.ground_m, self._summit_m())]
-            if warm_now and not future:
-                s = max(warm_now, key=lambda x: x.ground_m)
+            if summit_warm and len(summit_warm) == len(summit_judges) and not future:
+                s = max(summit_warm, key=lambda x: x.ground_m)
                 out.update(state="not_snowing", basis="measured",
                            basis_words=f"{s.name} measures {s.air_c:.1f} °C: too warm for snow even at the summit")
             else:
+                top_st = max(known_st, key=lambda x: x.ground_m) if known_st else None
                 out.update(state="not_snowing", basis="modelled",
                            basis_words=(f"{mm.label} has no snow over the island at this hour"
-                                        + (f"; {lead(known_st[0])}" if known_st else "")))
+                                        + (f"; {lead(top_st)}" if top_st else "")))
         elif known_st:
-            warm_now = [s for s in known_st if s.dew_c is not None
-                        and rule.too_warm_at(s.air_c, s.dew_c, s.ground_m, self._summit_m())]
-            if warm_now:
-                s = max(warm_now, key=lambda x: x.ground_m)
+            if summit_warm and len(summit_warm) == len(summit_judges):
+                s = max(summit_warm, key=lambda x: x.ground_m)
                 out.update(state="not_snowing", basis="measured",
                            basis_words=f"{s.name} measures {s.air_c:.1f} °C: too warm for snow even at the summit")
             else:
@@ -620,9 +616,21 @@ class Snow:
 
     # -- pieces ------------------------------------------------------------------------------------
 
-    def _summit_m(self) -> float:
+    def _summit(self) -> tuple[float, float, float]:
+        """The summit as the twin's terrain has it: height, latitude, longitude."""
         g = self.f.static.ground(OLYMPOS[2], OLYMPOS[3])
-        return float(g) if g is not None else 1900.0
+        return (float(g) if g is not None else 1900.0), OLYMPOS[2], OLYMPOS[3]
+
+    def _too_warm(self, stations: list[Station], top: tuple[float, float, float] | None
+                  ) -> tuple[list[Station], list[Station]]:
+        """The stations that speak for a top (near it and not far below it), and those of them
+        whose air, moved up to it, is too warm for snow there. A low station far off says nothing
+        about the summit: only these may overrule a model or say "not snowing"."""
+        if top is None:
+            return [], []
+        judges = [s for s in stations if s.dew_c is not None
+                  and _km(s.lat, s.lon, top[1], top[2]) <= VETO_KM and s.ground_m >= top[0] - VETO_BELOW_M]
+        return judges, [s for s in judges if rule.too_warm_at(s.air_c, s.dew_c, s.ground_m, top[0])]
 
     def _top_snowy(self, fine: Fine) -> tuple[float, float, float]:
         """The highest snowy ground: its height, latitude and longitude."""
