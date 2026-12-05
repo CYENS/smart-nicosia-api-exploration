@@ -256,6 +256,24 @@ CREATE TABLE IF NOT EXISTS forecast_runs (
     seconds DOUBLE,
     PRIMARY KEY (dataset, run)
 );
+-- The Department of Meteorology's WRF run at its weather stations and the airfields, every
+-- frame (chatbot/fields/dom_wrf.py): the dom_wrf job keeps each run once, about 2,300 rows,
+-- because nobody else archives it. Read bilinearly on the model's own 2.5 km grid.
+CREATE TABLE IF NOT EXISTS wrf_points (
+    run TIMESTAMPTZ,
+    point VARCHAR,                   -- met-<station code>, or airport-<ICAO code>
+    valid TIMESTAMPTZ,
+    lead_h INTEGER,
+    lat DOUBLE,
+    lon DOUBLE,
+    temp_c DOUBLE,                   -- at 2 m, the model's own ground (no height correction)
+    wind_u_ms DOUBLE,                -- at 10 m, toward the east
+    wind_v_ms DOUBLE,                -- toward the north
+    mslp_hpa DOUBLE,                 -- none at the run's first frame (not settled)
+    rain_mm DOUBLE,                  -- over the step ending at valid (3 hours); none at the first
+    rain_total_mm DOUBLE,            -- since the run began
+    PRIMARY KEY (run, point, valid)
+);
 """
 
 LOCK_HINTS = ("lock", "being used by another process", "conflicting lock")

@@ -146,6 +146,8 @@ MODELS = {
     "dwd_icon_eu_native": ("dwd_icon_eu_native", "icon_eu"),
     "gfs": ("ncep_gfs013", "gfs_seamless"), "ncep_gfs013": ("ncep_gfs013", "gfs_seamless"),
     "gfs_seamless": ("ncep_gfs013", "gfs_seamless"),
+    # The Department of Meteorology's own WRF, 2.5 km: on the map only (no point API).
+    "dom_wrf": ("dom_wrf", None), "wrf": ("dom_wrf", None), "cyprus_met": ("dom_wrf", None),
     "ewam": ("dwd_ewam", None), "dwd_ewam": ("dwd_ewam", None),
     "mfwam": ("meteofrance_wave", None), "meteofrance_wave": ("meteofrance_wave", None),
     "meteofrance_sea_surface_temperature": ("meteofrance_sea_surface_temperature", None),
@@ -525,7 +527,8 @@ MODEL_ENUM = sorted(MODELS)
            "play": {"type": "boolean", "description": "Play the range (default true with a range)."},
            "model": {"type": "string", "enum": MODEL_ENUM,
                      "description": "Leave out for the field's usual model (ECMWF 9 km for the weather, EWAM then "
-                                    "MFWAM for waves, CAMS for the air). Name one only when asked."},
+                                    "MFWAM for waves, CAMS for the air). Name one only when asked, or "
+                                    "dom_wrf (Cyprus Met WRF 2.5 km) for detail over the island's land."},
            "overlays": {"type": "array", "uniqueItems": True, "maxItems": 4,
                         "items": {"type": "string", "enum": list(OVERLAYS)},
                         "description": "Overlays to turn on: " + "; ".join(f"{k}, {v}" for k, v in OVERLAYS.items())
@@ -831,7 +834,10 @@ def preferred_model(fields, var: str) -> str | None:
 
 def field_notes(f: Field, view: View) -> list[str]:
     out = ["Drawn smooth between the model's points; a forecast, not a measurement."]
-    if f.var in ("temp2m", "feels2m"):
+    if f.var in ("temp2m", "feels2m") and not view.ds.heights:
+        out.append(f"{view.ds.short} publishes no ground height, so its temperatures are its own at its "
+                   "ground, not adjusted for the height of the real ground.")
+    elif f.var in ("temp2m", "feels2m"):
         out.append("Temperatures are adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, "
                    "clear nights cold air settles in valleys and can be colder than shown.")
     if f.over == "sea":
@@ -849,7 +855,7 @@ def sources_for(view: View) -> list[str]:
     from chatbot.sources import BY_ID
 
     own = f"model_{view.ds.id}"
-    return [s for s in ("open_meteo_bucket", own, "cyprus_places") if s in BY_ID]
+    return [s for s in dict.fromkeys((view.ds.source_id, own, "cyprus_places")) if s in BY_ID]
 
 
 def emit_show(ctx: ToolContext, ref: str, title: str, count: int, sources: list[str]) -> None:

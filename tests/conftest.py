@@ -57,6 +57,20 @@ class FakeApi:
             raise result
         return result if isinstance(result, str) else json.dumps(result)
 
+    def fetch_file(self, url: str, headers: dict, timeout: float):
+        """A binary GET (the Department of Meteorology's forecast files): the handler gets the
+        request's headers and returns bytes, or (status, headers, bytes)."""
+        endpoint = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
+        self.calls.append((endpoint, {}))
+        if endpoint not in self.handlers:
+            raise AssertionError(f"unexpected request {endpoint}")
+        result = self.handlers[endpoint](dict(headers))
+        if isinstance(result, Exception):
+            raise result
+        if isinstance(result, tuple):
+            return result
+        return 200, {"content-length": str(len(result))}, result
+
     def count(self, endpoint: str) -> int:
         return sum(1 for e, _ in self.calls if e == endpoint)
 
@@ -79,18 +93,21 @@ def api() -> FakeApi:
 
 @pytest.fixture
 def client(cfg, api) -> Client:
-    return Client(cfg, fetch=api.fetch, sleep=lambda s: None)
+    return Client(cfg, fetch=api.fetch, fetch_file=api.fetch_file, sleep=lambda s: None)
 
 
 @pytest.fixture(autouse=True)
 def offline_forecast_fields(tmp_path, monkeypatch):
     """Every test keeps its own forecast grid cache, and the fields read an offline bucket
     (tests/fields_fake.py), never Open-Meteo's open data."""
+    import dom_wrf_fake
     import fields_fake
-    from chatbot.fields import cache, service
+    from chatbot.fields import cache, dom_wrf, service
 
     monkeypatch.setattr(cache, "ROOT", tmp_path / "forecast_grids")
     monkeypatch.setattr(service, "make_bucket", lambda user_agent, base=None: fields_fake.bucket())
+    # The Department of Meteorology's WRF files (tests/dom_wrf_fake.py), never its server.
+    monkeypatch.setattr(dom_wrf, "http_fetch", lambda user_agent, timeout=None: dom_wrf_fake.Server())
 
 
 @pytest.fixture(autouse=True)

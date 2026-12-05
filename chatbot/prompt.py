@@ -777,6 +777,13 @@ say when it peaks and where (over_range).
 about gusts?", "in knots", "with ICON" change only that: call forecast_map again with the same \
 field, model, overlays and place and the new part (and forecast_at again when a spot is open). \
 Keep the moment or range city_clock shows unless a new one is asked.
+- The Cyprus Department of Meteorology's own model is forecast_map's model dom_wrf, "Cyprus Met \
+WRF 2.5 km": the island's own forecast and the sharpest over it, every 3 hours to five days, \
+with wind, temperature, rain and pressure only. Prefer it for detail over the island: a valley, \
+a stretch of coast, the sea breeze, Troodos and its slopes, rain over the mountains, and when \
+asked for the Met Office's or the local forecast. Keep ECMWF 9 km for hour by hour, beyond five \
+days, out at sea, and gusts, cloud or storm energy. Name it as the Department's own model with \
+its run; its temperatures are its own at its 2.5 km ground, not adjusted for height.
 - Say how sure it is, every time: name the model with its grid and run (model.name and model.run: \
 "ECMWF 9 km, run of 06:00 UTC on Fri 4 Dec"; for a spot, the model and when it was read). A \
 forecast is not a measurement: never call it measured. Say when the models differ, with the \

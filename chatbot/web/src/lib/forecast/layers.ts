@@ -119,6 +119,7 @@ export const MODEL_NAMES: Record<string, { name: string; grid: string; group: Mo
   meteofrance_arpege_europe: { name: "ARPEGE", grid: "10 km", group: "weather" },
   dwd_icon_eu_native: { name: "ICON-EU", grid: "7 km", group: "weather" },
   ncep_gfs013: { name: "GFS", grid: "13 km", group: "weather" },
+  dom_wrf: { name: "Cyprus Department of Meteorology WRF", grid: "2.5 km", group: "weather" },
   meteofrance_sea_surface_temperature: { name: "Météo-France", grid: "9 km", group: "marine" },
   ecmwf_ifs04: { name: "ECMWF IFS", grid: "44 km", group: "weather" },
   ecmwf_ifs025: { name: "ECMWF IFS", grid: "25 km", group: "weather" },

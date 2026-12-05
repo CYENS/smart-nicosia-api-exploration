@@ -289,12 +289,21 @@ def corrected(temp: np.ndarray, height: np.ndarray | None, land: np.ndarray | No
     return np.where(land, t + lapse * (h - terrain), t)
 
 
+def scaled(domain: Domain) -> tuple[int, int]:
+    """The smoothing passes and the upsampling for a lattice, so that a finer lattice is smoothed
+    over the same distance (about 5 km) and contoured at about the same fineness as the 0.05
+    degree one: a pass of [1, 2, 1] adds half a step squared to the variance."""
+    r = 0.05 / domain.step
+    return max(1, int(round(SMOOTH_PASSES * r * r))), max(1, int(round(UPSAMPLE / r)))
+
+
 def pressure_lines(raw: np.ndarray, domain: Domain, simplify_deg: float) -> tuple[list[dict], float, float]:
     """A frame's isobars (every whole hPa) and centres as GeoJSON features, with the smoothed
     field's lowest and highest pressure."""
-    z = smooth(_filled(raw))
-    fine = finer(z, UPSAMPLE, cubic=True)
-    step = domain.step / UPSAMPLE
+    passes, up = scaled(domain)
+    z = smooth(_filled(raw), passes)
+    fine = finer(z, up, cubic=True)
+    step = domain.step / up
     lons = domain.west + np.arange(fine.shape[1]) * step
     lats = domain.north - np.arange(fine.shape[0]) * step
     lo, hi = float(z.min()), float(z.max())
@@ -376,9 +385,12 @@ class Lines:
         height = self.f._array(ds_id, run, "height")
         return height, land, terrain
 
-    def _field(self, ds_id: str, run: str, var: str, domain: Domain, i: int) -> tuple[list[dict], float, float]:
+    def _field(self, ds_id: str, run: str, var: str, domain: Domain, i: int
+               ) -> tuple[list[dict], float | None, float | None]:
         raw = self.f._array(ds_id, run, var)[i]
         spec = LINES[var]
+        if not np.isfinite(raw).any():  # a frame the model gave nothing for (the WRF's first pressure)
+            return [], None, None
         if var == "mslp":
             return pressure_lines(raw, domain, spec.simplify_deg)
         height, land, terrain = self._statics(ds_id, run)
@@ -410,14 +422,20 @@ class Lines:
                           f"{stamp(frames[0])} to {stamp(frames[-1])}" if frames is not None and len(frames)
                           else f"the {ds.short} run {run} has no frames")
         i = int(hits[0])
-        d = DOMAINS[domain]
+        d = self.f.lattice_of(ds)  # drawn on the model's own lattice, whichever box was named
 
         def make() -> dict:
             feats, lo, hi = self._field(ds.id, run, var, d, i)
-            return {"type": "FeatureCollection", **self._head(ds, run, m, var, d), "valid": iso(int(frames[i])),
-                    "stamp": stamp(int(frames[i])), "min": round(lo, 1), "max": round(hi, 1), "features": feats}
+            out = {"type": "FeatureCollection", **self._head(ds, run, m, var, d), "valid": iso(int(frames[i])),
+                   "stamp": stamp(int(frames[i])), "min": None if lo is None else round(lo, 1),
+                   "max": None if hi is None else round(hi, 1), "features": feats}
+            if lo is None:
+                from chatbot.fields.variables import BY_ID
 
-        data = self._once(self._folder(ds.id, run, domain, var) / f"{stamp(int(frames[i]))}.json", make)
+                out["note"] = f"{ds.short} gives no {BY_ID[var].label.lower()} at this frame"
+            return out
+
+        data = self._once(self._folder(ds.id, run, d.id, var) / f"{stamp(int(frames[i]))}.json", make)
         return data, ds.id, run
 
     def index(self, domain: str, var: str, model: str | None = None,
@@ -426,29 +444,33 @@ class Lines:
         pressure; the corrected temperature), and for the freezing line whether the run goes
         below 0 °C anywhere in the box."""
         ds, run, m = self._model(domain, var, model, run)
-        d = DOMAINS[domain]
+        d = self.f.lattice_of(ds)
 
         def make() -> dict:
             frames = self.f._array(ds.id, run, "frames")
             cube = self.f._array(ds.id, run, var)
             statics = self._statics(ds.id, run) if var == "temp2m" else None
             k = int(round(d.step / FINE_STEP))
+            passes, _ = scaled(d)
             rows = []
             for i, t in enumerate(frames):
+                if not np.isfinite(cube[i]).any():
+                    rows.append({"valid": iso(int(t)), "stamp": stamp(int(t)), "min": None, "max": None})
+                    continue
                 if var == "mslp":
-                    z = smooth(_filled(cube[i]))
+                    z = smooth(_filled(cube[i]), passes)
                 else:
                     z = corrected(cube[i], *statics, k)
                 rows.append({"valid": iso(int(t)), "stamp": stamp(int(t)),
                              "min": round(float(z.min()), 1), "max": round(float(z.max()), 1)})
             out = {**self._head(ds, run, m, var, d), "frames": rows}
             if var == "temp2m":
-                crossing = [r for r in rows if r["min"] <= 0 <= r["max"]]
+                crossing = [r for r in rows if r["min"] is not None and r["min"] <= 0 <= r["max"]]
                 out["crosses_zero"] = bool(crossing)
                 out["frames_crossing"] = len(crossing)
             return out
 
-        data = self._once(self._folder(ds.id, run, domain, var) / "index.json", make)
+        data = self._once(self._folder(ds.id, run, d.id, var) / "index.json", make)
         return data, ds.id, run
 
 
