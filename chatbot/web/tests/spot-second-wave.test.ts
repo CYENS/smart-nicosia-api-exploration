@@ -134,7 +134,7 @@ test("the reasons behind the badge, said in full", () => {
   assert.match(why, /Under 4 kn of wind, 2 °C and 3 mm of rain apart, the badge says they agree\.$/)
   assert.match(agreeExplain(AGREE, "ms", "Sun 6 Dec"), /^Sun 6 Dec: the four models agree\./)
   assert.match(agreeExplain(undefined, "ms", "Fri 11 Dec"), /only one model reaches this day/)
-  assert.ok(!/[–—]/.test(why))
+  assert.ok(!/[–—]/.test(why)) // no en or em dash
 })
 
 // -- the rows ------------------------------------------------------------------------------------------
