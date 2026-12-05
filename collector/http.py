@@ -32,6 +32,9 @@ log = logging.getLogger(__name__)
 
 # fetch(url, accept, timeout) -> response body
 Fetch = Callable[[str, str, float], str]
+# fetch_file(url, headers, timeout) -> (status, headers in lower case, body): a GET of a binary
+# file that may answer 304 Not Modified to a conditional request
+FetchFile = Callable[[str, dict[str, str], float], tuple[int, dict[str, str], bytes]]
 
 
 class ApiError(Exception):
@@ -71,6 +74,7 @@ class Client:
         clock: Callable[[], float] = time.monotonic,
         timeout_s: float | None = None,
         request_delay_s: float | None = None,
+        fetch_file: FetchFile | None = None,
     ):
         self.cfg = cfg
         self.timeout_s = timeout_s if timeout_s is not None else cfg.timeout_s
@@ -78,6 +82,7 @@ class Client:
             request_delay_s if request_delay_s is not None else cfg.request_delay_s
         )
         self._fetch = fetch or self._default_fetch
+        self._fetch_file = fetch_file or self._default_fetch_file
         self._sleep = sleep
         self._clock = clock
         self._lock = threading.Lock()
@@ -129,6 +134,20 @@ class Client:
         with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
             return resp.read().decode("utf-8")
 
+    def _default_fetch_file(self, url: str, headers: dict[str, str],
+                            timeout: float) -> tuple[int, dict[str, str], bytes]:
+        context = (ssl._create_unverified_context() if self.cfg.insecure
+                   else ssl.create_default_context(cafile=self.cfg.cafile))
+        req = urllib.request.Request(url, method="GET", headers={
+            **headers, "accept": "*/*", "user-agent": self.cfg.user_agent})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 304:  # not modified: what the conditional request hoped for
+                return 304, {k.lower(): v for k, v in e.headers.items()}, b""
+            raise
+
     def _wait_turn(self) -> None:
         """Space request starts at least request_delay_s apart, across threads."""
         with self._lock:
@@ -139,7 +158,7 @@ class Client:
             self._sleep(start - now)
 
     def _get(self, url: str, endpoint: str, params: dict, accept: str, nokia: bool,
-             call: ApiCall | None) -> str:
+             call: ApiCall | None, do: Callable[[], Any] | None = None) -> Any:
         attempt = 0
         while True:
             self._wait_turn()
@@ -148,7 +167,7 @@ class Client:
                 if nokia:
                     self.stats.nokia_requests += 1
             try:
-                body = self._fetch(url, accept, self.timeout_s)
+                body = do() if do is not None else self._fetch(url, accept, self.timeout_s)
             except urllib.error.HTTPError as e:
                 retryable = e.code >= 500 or e.code == 429
                 message = f"HTTP {e.code} {e.reason}" + _said(e)
@@ -205,6 +224,19 @@ class Client:
                 if call.entries is None:
                     call.outcomes[-1] = "Invalid XML"
             return body
+
+    def get_file(self, url: str, name: str,
+                 headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
+        """GET a binary file from a public service that isn't the city's (the Department of
+        Meteorology's forecast files), conditionally when `headers` say so: a 304 comes back as
+        it is, with no body. Raises ApiError."""
+        with self._capture_call(url, name, {}, "*/*") as call:
+            status, got, body = self._get(
+                url, name, {}, "*/*", False, call,
+                do=lambda: self._fetch_file(url, dict(headers or {}), self.timeout_s))
+            if call is not None and status == 304:
+                call.outcomes[-1] = "Not modified"
+            return status, got, body
 
     def get_public_json(self, url: str, name: str, **params: Any) -> Any:
         """GET a public JSON API that isn't the city's (Open-Meteo), with query parameters.

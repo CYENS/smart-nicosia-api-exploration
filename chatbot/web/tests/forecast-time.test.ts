@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { instant, readCatalog, runKeyOf, stripUrl } from "../src/lib/forecast/catalog.ts"
+import { domainFor, instant, readCatalog, runKeyOf, stripUrl } from "../src/lib/forecast/catalog.ts"
 import {
   accumulate, dayOrder, frameIndex, framePosition, framesOfDay, positionAt, runDays, runMarks, stepAt, stepFrom,
   stepRuns, timesFromSteps, utcDay,
@@ -149,4 +149,36 @@ test("the catalogue is read in the contract's shape", () => {
   assert.equal(stripUrl("cyprus", "temp2m", "2026-12-04", icon), "/api/fields/cyprus/temp2m/2026-12-04.png?model=icon_eu&run=2026120400")
   assert.equal(instant("2026120406"), Date.parse("2026-12-04T06:00:00Z"))
   assert.equal(runKeyOf(Date.parse("2026-12-04T06:00:00Z")), "2026120406")
+})
+
+test("a model kept on a finer lattice is drawn on it, and every other model on the variable's", () => {
+  // As the server writes it: the Department's WRF on the 0.02 degree lattice over the same box.
+  const c = readCatalog({
+    domains: {
+      cyprus: { bbox: [31.5, 33.8, 35.2, 36.3], nx: 75, ny: 51, step_deg: 0.05 },
+      cyprus_2km: { bbox: [31.5, 33.8, 35.2, 36.3], nx: 186, ny: 126, step_deg: 0.02 },
+    },
+    variables: [{ id: "temp2m", label: "Temperature", unit: "°C", kind: "scalar", unscale: { offset: -25, scale: 0.3 }, models: ["ecmwf_ifs", "dom_wrf"] }],
+    models: [
+      { id: "ecmwf_ifs", label: "ECMWF IFS 9 km", short: "ECMWF 9 km", kind: "atmosphere", lattice: "cyprus", run: { id: "2026120500", init: "2026-12-05T00:00Z", days: [{ day: "2026-12-05", frames: ["2026-12-05T00:00Z", "2026-12-05T01:00Z"] }] } },
+      { id: "dom_wrf", label: "Cyprus Department of Meteorology WRF 2.5 km", short: "Cyprus Met WRF 2.5 km", kind: "atmosphere", lattice: "cyprus_2km", source: "model_dom_wrf",
+        run: { id: "2026120500", init: "2026-12-05T00:00Z", days: [{ day: "2026-12-05", frames: ["2026-12-05T00:00Z", "2026-12-05T03:00Z", "2026-12-05T06:00Z"] }] } },
+    ],
+  })
+  assert.equal(Object.keys(c.domains)[0], "cyprus", "the island's lattice stays first")
+  const t = c.variables[0]
+  const wrf = c.models.find((m) => m.id === "dom_wrf")!
+  const ecmwf = c.models.find((m) => m.id === "ecmwf_ifs")!
+  assert.equal(wrf.short, "Cyprus Met WRF 2.5 km")
+  assert.equal(wrf.grid, "2.5 km")
+  assert.equal(wrf.name, "Cyprus Department of Meteorology WRF")
+  assert.equal(wrf.source, "model_dom_wrf")
+  assert.deepEqual(wrf.times.map((x) => (x - wrf.times[0]) / 3600e3), [0, 3, 6], "every 3 hours, as the run has them")
+  assert.equal(domainFor(c, t, wrf)!.id, "cyprus_2km")
+  assert.equal(domainFor(c, t, wrf)!.nx, 186)
+  assert.equal(domainFor(c, t, ecmwf)!.id, "cyprus")
+  assert.equal(domainFor(c, t, null)!.id, "cyprus")
+  // A lattice the catalogue doesn't list falls back to the variable's.
+  assert.equal(domainFor(c, t, { domain: "elsewhere" })!.id, "cyprus")
+  assert.equal(stripUrl(domainFor(c, t, wrf)!.id, "temp2m", "2026-12-05", wrf), "/api/fields/cyprus_2km/temp2m/2026-12-05.png?model=dom_wrf&run=2026120500")
 })

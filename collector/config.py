@@ -54,6 +54,9 @@ DEFAULT_JOBS: dict[str, JobConfig] = {
     # Forecast fields over Cyprus for the map (chatbot/fields): a tiny meta.json a dataset every
     # 15 minutes, and a model run's grids only when one has landed.
     "forecast_grids": JobConfig(15),
+    # The Department of Meteorology's own WRF (chatbot/fields/dom_wrf.py): its four files asked
+    # for conditionally once an hour, the most the Department's server is asked for each.
+    "dom_wrf": JobConfig(60),
 }
 
 
@@ -81,6 +84,9 @@ class Config:
     # Open-Meteo's open data on AWS (CC BY 4.0, no account): whole model grids for the map,
     # read in byte ranges, without spending the public API's daily allowance.
     forecast_grids_url: str = "https://openmeteo.s3.amazonaws.com"
+    # The Cyprus Department of Meteorology's WRF forecast, WMO WIS2 core data (free, attribution).
+    dom_wrf_url: str = ("https://www.dom.org.cy/wis2/data/core/weather/prediction/forecast/"
+                        "short-range/deterministic/limited-area/")
     # Sent with every request to a public service that isn't the city's platform.
     user_agent: str = (
         "smart-nicosia-chatbot/0.1 (+https://github.com/CYENS/smart-nicosia-api-exploration)"

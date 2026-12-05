@@ -247,6 +247,20 @@ SOURCES: tuple[Source, ...] = (
         refresh="Four runs a day, read when each lands",
         credit="Model: NOAA GFS"),
     Source(
+        "model_dom_wrf", "Cyprus Department of Meteorology WRF forecast model", "Cyprus Met WRF",
+        "Department of Meteorology, Republic of Cyprus",
+        "The Department's own forecast over the island at 2.5 km, every 3 hours to five days: wind, "
+        "temperature, rain and pressure, the sharpest model over Troodos, the valleys and the "
+        "coasts. Published as WMO WIS2 core data, free and unrestricted; the Department asks to be "
+        "credited",
+        "Weather", url="https://www.dom.org.cy/wis2/data/core/weather/prediction/forecast/short-range/"
+                       "deterministic/limited-area/",
+        licence="WMO WIS2 core data: free and unrestricted, attribution requested",
+        licence_url="https://wis2-gdc.weather.gc.ca/collections/wis2-discovery-metadata/items/"
+                    "urn:wmo:md:cy-dom:weather.prediction.deterministic.local",
+        refresh="One run a day seen (00 UTC, ready about 06:10 UTC); asked for once an hour",
+        credit="Model: Cyprus Department of Meteorology WRF"),
+    Source(
         "model_dwd_ewam", "DWD EWAM wave model", "EWAM", "Deutscher Wetterdienst (DWD)",
         "Waves, swell and wind waves around Cyprus at 5 km, hourly to 78 hours",
         "Weather", url="https://www.dwd.de/EN/ourservices/opendata/opendata.html",
@@ -765,6 +779,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_hazards": ("emsc", "meteoalarm", "effis", "geoboundaries", "twin_memory"),
     # The weather forecast over Cyprus (chatbot/tools/forecast.py).
     "forecast_map": ("open_meteo_bucket", "cyprus_places", "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013",
+                     "model_dom_wrf",
                      "model_dwd_ewam", "model_meteofrance_wave", "model_meteofrance_sea_surface_temperature",
                      "model_cams_europe", "model_cams_global"),
     "forecast_at": ("open_meteo", "open_meteo_marine", "open_meteo_air", "cyprus_places", "terrain_tiles",

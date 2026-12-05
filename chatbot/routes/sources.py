@@ -457,13 +457,31 @@ def _forecast_grids(agent) -> dict:
 
     fields = getattr(agent, "fields", None)
     if fields is not None:
-        return grid_status(fields.freshness())
+        return grid_status([g for g in fields.freshness() if g["fetcher"] == "bucket"])
     wf = getattr(agent, "weather_forecast", None)
     if wf is not None:
         return wf.status_of("open_meteo_bucket")
     from chatbot.fields.service import freshness
 
-    return grid_status(freshness(agent.settings))
+    return grid_status([g for g in freshness(agent.settings) if g["fetcher"] == "bucket"])
+
+
+def _dom_wrf(agent) -> dict:
+    """The Department of Meteorology's WRF (chatbot/fields/dom_wrf.py): its newest run on disk,
+    and whether the last ask of its server failed."""
+    from chatbot.fields.service import Fields
+
+    fields = getattr(agent, "fields", None) or Fields(agent.settings, background=False)
+    g = next((r for r in fields.freshness() if r["dataset"] == "dom_wrf"), None)
+    if g is None or not g.get("run"):
+        if g and g.get("error"):
+            return status("unavailable", note=f"no run yet: {g['error']}")
+        return status("waiting", note="read when the map or the collector asks, once an hour at most")
+    from chatbot.fields.read import epoch
+
+    state = "stale" if g["status"] == "stale" else "live"
+    note = g.get("note")
+    return status(state, epoch(g["fetched"]) if g.get("fetched") else None, note)
 
 
 PROBES: dict[str, Callable] = {
@@ -472,6 +490,7 @@ PROBES: dict[str, Callable] = {
     "smart_nicosia": lambda a: _cached("city"),
     "open_meteo": lambda a: _forecast_source(a, "open_meteo"),
     "open_meteo_bucket": _forecast_grids,
+    "model_dom_wrf": _dom_wrf,
     "met_norway": lambda a: _forecast_source(a, "met_norway"),
     "openweather": lambda a: _forecast_source(a, "openweather"),
     "weatherapi": lambda a: _forecast_source(a, "weatherapi"),
