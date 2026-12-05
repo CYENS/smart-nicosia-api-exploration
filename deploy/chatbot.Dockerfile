@@ -23,7 +23,7 @@ COPY collector ./collector
 COPY chatbot ./chatbot
 COPY deploy/entrypoint.sh ./deploy/entrypoint.sh
 COPY --from=web /out ./chatbot/static
-COPY data/camera_locations.csv data/eoa_registers_seed.json data/cyprus_places.json ./data/
+COPY data/camera_locations.csv data/eoa_registers_seed.json data/cyprus_places.json data/webcams_cyprus.json ./data/
 COPY data/forecast_static ./data/forecast_static
 RUN uv sync --frozen --no-dev && chmod +x /app/deploy/entrypoint.sh
 

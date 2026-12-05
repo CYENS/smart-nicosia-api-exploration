@@ -9,6 +9,7 @@ data/*
 !data/camera_locations.csv
 !data/eoa_registers_seed.json
 !data/cyprus_places.json
+!data/webcams_cyprus.json
 !data/forecast_static
 !data/forecast_static/**
 demo-video

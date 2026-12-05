@@ -358,7 +358,10 @@ def test_the_verdict_comes_with_its_numbers_and_opens_the_station(tmp_path, even
 
 
 def test_the_forecast_domain_is_last_and_its_tools_validate():
-    assert DOMAINS[-2] is F  # appended at the end; the satellite's domain came after it
+    # Appended at the end; only the satellite's domain and then the webcams' came after it.
+    from chatbot.tools import satellite as S, webcams as W
+
+    assert DOMAINS[DOMAINS.index(F) + 1:] == (S, W)
     for name in ("forecast_map", "forecast_at", "forecast_vs_measured"):
         assert name in HANDLERS and SCHEMAS[name]["additionalProperties"] is False
         assert sources.TOOL_SOURCES[name] and all(s in sources.BY_ID for s in sources.TOOL_SOURCES[name])
