@@ -126,17 +126,38 @@ export function coneRing(lat: number, lon: number, heading: number, fov = 60, km
   return ring
 }
 
-// One line on how a camera is shown, for a marker's preview, a tile or a card.
-export function freshness(c: Pick<Webcam, "show" | "status" | "age_words" | "operator">): string {
-  if (c.status === "offline") return c.age_words ? `Offline, last picture ${c.age_words}` : "Offline"
-  if (c.show === "image") return c.status === "stale" ? `Last picture ${c.age_words}` : `Taken ${c.age_words}`
+// How long ago a picture was taken, in the server's words (chatbot/webcams/model.py age_words), so
+// the page can count the minutes on between two reads.
+export function ageWords(iso: string | null | undefined, now = Date.now()): string | null {
+  if (!iso) return null
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000)
+  if (!Number.isFinite(s)) return null
+  if (s < 90) return "just now"
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} minutes ago`
+  const h = Math.round(s / 3600)
+  if (h < 36) return h === 1 ? "1 hour ago" : `${h} hours ago`
+  const d = Math.round(s / 86400)
+  return d === 1 ? "1 day ago" : `${d} days ago`
+}
+
+type Said = Pick<Webcam, "show" | "status" | "age_words" | "operator"> & { taken_at?: string | null }
+const said = (c: Said, now?: number) => (now !== undefined && c.taken_at ? ageWords(c.taken_at, now) : c.age_words)
+
+// One line on how a camera is shown, for a marker's preview, a tile or a card. With `now`, the
+// picture's age is counted from when it was taken rather than when the record was read.
+export function freshness(c: Said, now?: number): string {
+  const age = said(c, now)
+  if (c.status === "offline") return age ? `Offline, last picture ${age}` : "Offline"
+  if (c.show === "image") return c.status === "stale" ? `Last picture ${age}` : `Taken ${age}`
   if (c.show === "player") return "Plays in Windy's player"
   return `On ${c.operator}'s page`
 }
 
 // The clock is elsewhere than now: say the picture is live, and when it was taken.
-export function clockNote(c: Pick<Webcam, "show" | "age_words">, clockLabel: string): string {
-  const live = c.show === "image" && c.age_words ? `This is the live picture, taken ${c.age_words}.` : "Webcams show what is live now."
+export function clockNote(c: Pick<Webcam, "show" | "age_words"> & { taken_at?: string | null }, clockLabel: string, now?: number): string {
+  const age = now !== undefined && c.taken_at ? ageWords(c.taken_at, now) : c.age_words
+  const live = c.show === "image" && age ? `This is the live picture, taken ${age}.` : "Webcams show what is live now."
   return `${live} The clock is at ${clockLabel}.`
 }
 
