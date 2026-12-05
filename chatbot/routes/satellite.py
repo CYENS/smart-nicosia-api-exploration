@@ -97,7 +97,7 @@ def satellite_lightning(request: Request, name: str) -> Response:
     cache = IMMUTABLE if whole else "no-store"
     if ext == "json":
         return JSONResponse(info, headers={"Cache-Control": cache})
-    path = sat.dir / "lightning" / "window" / info["image"]
+    path = sat.lightning_image_path(info)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": cache})
 
 

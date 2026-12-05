@@ -4,10 +4,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { forecastLinkId, parseForecastLink } from "../src/lib/forecast/link.ts"
-import { LAYERS, layerById } from "../src/lib/forecast/layers.ts"
+import { LAYERS, layerById, optionAvailable } from "../src/lib/forecast/layers.ts"
 import {
   ageWords, frameAt, frameUrl, framesAfter, framesBetween, lastHours, lightningUrl, lightningWords, nearestKm,
-  pictureOpacity, readLightning, readSatCatalog, stampOf,
+  pictureOpacity, readLightning, readSatCatalog, stampOf, stepPicture,
 } from "../src/lib/forecast/satellite/rules.ts"
 
 const M = 60e3
@@ -99,4 +99,34 @@ test("the satellite is a measured layer of the list, with its own link and no mo
   const link = forecastLinkId({ layer: "satellite", options: { satellite: "infrared" }, models: { weather: "ecmwf_ifs" }, overlays: { satellite: { lightning: true } } })
   assert.equal(link, "wx-satellite.infrared+lightning")
   assert.deepEqual(parseForecastLink("wx-satellite.visible"), { layer: "satellite", option: "visible", model: null, overlays: {} })
+})
+
+test("the satellite's Visible and Infrared can always be chosen, whatever the models have", () => {
+  const sat = layerById("satellite")!
+  const variables = [{ id: "wind10m" }, { id: "temp2m" }] // a loaded catalogue: no picture is a model's variable
+  for (const o of sat.options) assert.equal(optionAvailable(sat, o, variables), true, o.id)
+  // A forecast option still needs a model that has it.
+  const wind = layerById("wind")!
+  assert.equal(optionAvailable(wind, wind.options[0], variables), true)
+  assert.equal(optionAvailable(wind, wind.options.find((o) => o.id === "gusts")!, variables), false)
+  assert.equal(optionAvailable(wind, wind.options[0], null), true) // the catalogue still on its way
+})
+
+test("Left from live goes a picture at a time, from the one before the newest", () => {
+  const now = Date.parse("2026-12-05T08:21:00Z") // live at 10:21 in Nicosia, the newest picture 06:50 UTC
+  const newest = TIMES.newest
+  const step = (t: number, live: boolean, dir: 1 | -1) => stepPicture(TIMES, t, now, live, dir)
+  const first = step(now, true, -1)
+  assert.equal(first, newest - 10 * M) // not live again, and not a moment still showing the newest
+  const second = step(first as number, false, -1)
+  assert.equal(second, newest - 20 * M)
+  // From a moment between pictures, the one before the picture on show.
+  assert.equal(step(Date.parse("2026-12-05T06:44:00Z"), false, -1), Date.parse("2026-12-05T06:30:00Z"))
+  // Forward: the next picture, then live past the newest; forward from live is the clock's own step.
+  assert.equal(step(newest - 10 * M, false, 1), newest)
+  assert.equal(step(newest, false, 1), "live")
+  assert.equal(step(Date.parse("2026-12-05T07:30:00Z"), false, 1), "live") // between the newest and now
+  assert.equal(step(now, true, 1), null)
+  // From ahead of now, back to the newest picture.
+  assert.equal(step(now + 3 * 3600e3, false, -1), newest)
 })

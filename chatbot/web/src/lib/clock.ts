@@ -137,7 +137,12 @@ export const snap = (t: number) => {
 
 // A layer whose frames come more often than every quarter hour (null to go back to quarter hours).
 export function setClockGrain(ms: number | null) {
-  if (get().grain !== ms) set({ grain: ms })
+  const s = get()
+  if (s.grain === ms) return
+  set({ grain: ms })
+  // A moment asked for just before (a link's 09:10, snapped to 09:00 on the quarter hours) lands
+  // where it was asked once the finer grain arrives.
+  if (ms && asked !== null && s.at !== null && Math.abs(asked - s.at) < STEP_MS && !s.range?.geometry) setAt(asked, { keepPlaying: true })
 }
 
 // Nicosia wall time, as the API and links write it: "2026-11-21T21:00".
@@ -248,8 +253,11 @@ function follow(t: number, s = get()) {
 // applied again once the track is in.
 let wanted: number | null = null
 
+let asked: number | null = null // the last moment asked for, before snapping
+
 export function setAt(t: number | null, opts: { keepPlaying?: boolean } = {}) {
   const s = get()
+  asked = t
   wanted = t !== null && s.track === null && (t < earliest(s) || t > s.now) ? t : null
   if (t !== null && s.range?.geometry) t = Math.max(s.range.start, Math.min(s.range.end, t))
   else {
@@ -272,11 +280,25 @@ export function stepBy(ms: number) {
   setAt(from + ms)
 }
 
-// One step back or forward: the forecast's step on the model's grid while a forecast sets one,
-// else a quarter hour (an hour with `big`).
+// A layer on show whose frames come at times of their own (the satellite's pictures) can step
+// the clock a frame at a time: it gives the next moment, "live", or null for the clock's own step.
+export type ClockStepper = (from: number, dir: 1 | -1, live: boolean) => number | "live" | null
+let stepper: ClockStepper | null = null
+export function setClockStepper(fn: ClockStepper | null) {
+  stepper = fn
+}
+
+// One step back or forward: a frame of the layer on show when it steps by its own, the
+// forecast's step on the model's grid while a forecast sets one, else a quarter hour (an hour
+// with `big`).
 export function stepClock(dir: 1 | -1, big = false) {
   const s = get()
   const from = s.at ?? s.now
+  if (stepper && !s.range && !big) {
+    const to = stepper(from, dir, s.at === null)
+    if (to === "live") { goLive(); return }
+    if (to !== null) { setAt(to); return }
+  }
   if (s.forecastStep && !s.range) setAt(big ? stepFrom(from, 6 * HOUR, dir) : stepFrom(from, s.forecastStep, dir))
   else if (s.grain && !s.range && !big) setAt(stepFrom(from, grainMs(s), dir))
   else stepBy(dir * (big ? HOUR : STEP_MS))

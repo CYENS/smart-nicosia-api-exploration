@@ -126,6 +126,12 @@ export function variableFor<T extends { id: string }>(option: LayerOption, varia
   return null
 }
 
+// Whether an option can be chosen: a forecast option needs a model with its variable (none
+// while the catalogue is still on its way); a measured layer's options always can.
+export function optionAvailable(layer: ForecastLayer, option: LayerOption, variables: { id: string }[] | null) {
+  return !!layer.measured || !variables || !!variableFor(option, variables)
+}
+
 // The models known by name, for when the catalogue doesn't say: what it is and its grid.
 export const MODEL_NAMES: Record<string, { name: string; grid: string; group: ModelGroup }> = {
   ecmwf_ifs: { name: "ECMWF IFS", grid: "9 km", group: "weather" },

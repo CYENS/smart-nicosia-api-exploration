@@ -24,7 +24,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { fmtMoment, setAt, useClock } from "@/lib/clock"
 import { modelById, type ModelRun } from "@/lib/forecast/catalog"
-import { LAYERS, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
+import { LAYERS, optionAvailable, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
 import { useMeasuredParts } from "@/lib/forecast/measured"
 import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
@@ -79,7 +79,7 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
           onValueChange={(v) => { if (v[0]) setOption(layer.id, v[0] as string) }}
         >
           {layer.options.map((o) => {
-            const none = !!catalog && !variableFor(o, catalog.variables)
+            const none = !optionAvailable(layer, o, catalog?.variables ?? null)
             return (
               <ToggleGroupItem key={o.id} value={o.id} disabled={none} className="h-7 flex-1 px-1.5 text-[12.5px]"
                 aria-label={none ? `${o.label}: in no model yet` : o.label}>
