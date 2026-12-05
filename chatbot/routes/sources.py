@@ -192,6 +192,22 @@ def _radar(agent) -> dict:
     return status("live", at, f"newest frame {_iso(newest)[11:16]}" if newest else None)
 
 
+def _satellite(agent) -> dict:
+    """EUMETSAT's view service (chatbot/satellite): the newest picture read so far and its age."""
+    sat = getattr(agent, "satellite", None)
+    seen = sat.freshness() if sat is not None else {}
+    pic = seen.get("visible") or seen.get("infrared")
+    if not pic:
+        return status("waiting", note="read while the satellite is on the map or the chat asks for it")
+    if pic["newest"] is None:
+        return status("unavailable", pic["read_at"], pic["error"])
+    age = max(0, round((time.time() - pic["newest"]) / 60))
+    note = f"newest picture {_iso(pic['newest'])[11:16]}, {age} minutes old"
+    if pic["error"]:
+        return status("stale", pic["read_at"], f"{note}; the service isn't answering ({pic['error']})")
+    return status("live" if age < 180 else "stalled", pic["read_at"], note, newest=_iso(pic["newest"]), age_min=age)
+
+
 def _street_feed(*keys: str) -> Callable:
     """A street inventory's state: when the publisher last changed it, from the catalogue."""
     def probe(agent) -> dict:
@@ -521,6 +537,7 @@ PROBES: dict[str, Callable] = {
     "overture": _overture,
     "rainviewer": _radar,
     "ioc_sea_level": _tides,
+    "eumetsat_view": _satellite,
     # The street rules' inventories (chatbot/streets).
     "speed_limits": _street_feed("speed_limits"),
     "slow_zones": _street_feed("zones", "zone_entrances"),
