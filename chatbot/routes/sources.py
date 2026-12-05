@@ -476,7 +476,7 @@ def _windy_webcams(agent) -> dict:
         return status("live", None, "generated test pictures (CHATBOT_WEBCAMS=fake)")
     if h["mode"] == "curated":
         return status("live", None, "no Windy key: the island's cameras play in Windy's own player. "
-                                    "An admin adds WINDY_WEBCAMS_KEY to the server's .env for pictures in the twin")
+                                    "An admin adds WINDY_WEBCAMS_API_KEY to the server's .env for pictures in the twin")
     if h["list_at"] is None:
         return status("waiting", note="read when a page asks for the webcams")
     if h["list_error"] or h["pictures_error"]:

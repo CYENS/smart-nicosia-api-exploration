@@ -173,6 +173,6 @@ export async function askSnow(get: SnowGet, lat: number, lon: number): Promise<{
 // What to say when the twin holds no key: what the key adds and where an admin sets it.
 export const NO_KEY_NOTE =
   "Without a Windy key the cameras play in Windy's own player when you open one. With a key the twin shows " +
-  "their live pictures here: an admin adds WINDY_WEBCAMS_KEY to the server's .env and restarts it."
+  "their live pictures here: an admin adds WINDY_WEBCAMS_API_KEY to the server's .env and restarts it."
 
 export const WINDY_COURTESY = "Webcams provided by windy.com"
