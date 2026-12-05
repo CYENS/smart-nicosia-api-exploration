@@ -6,7 +6,7 @@
    station, with the spot forecast one press away. Where it looks and how high it stands are its
    attributes, read by the inspector's own section below. */
 import { CloudSunIcon, ExternalLinkIcon, FilmIcon, SnowflakeIcon } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { PlayerFrame, WebcamPicture, operatorName } from "@/components/webcams/picture"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -37,6 +37,8 @@ function Courtesy({ cam }: { cam: Webcam }) {
 
 function Timelapse({ cam, offer }: { cam: Webcam; offer: boolean }) {
   const [open, setOpen] = useState(false)
+  // The keyboard starts on the title, never inside the player's frame (where Esc can't reach us).
+  const title = useRef<HTMLHeadingElement>(null)
   if (!cam.player_url || (cam.show === "player" && !offer)) return null
   return (
     <>
@@ -45,11 +47,11 @@ function Timelapse({ cam, offer }: { cam: Webcam; offer: boolean }) {
         Play the last day
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-3xl">
+        <DialogContent className="sm:max-w-3xl" initialFocus={title}>
           <DialogHeader>
-            <DialogTitle>{cam.name}: the last day</DialogTitle>
+            <DialogTitle ref={title} tabIndex={-1} className="outline-none">{cam.name}: the last day</DialogTitle>
             <DialogDescription>
-              {cam.source === "fake" ? "A generated test timelapse." : `In ${operatorName(cam)}'s own player.`}
+              {cam.source === "fake" ? "A generated test timelapse." : `In ${operatorName(cam)}'s own player.`} Esc closes it; inside the player, Tab out first.
             </DialogDescription>
           </DialogHeader>
           {open && <PlayerFrame cam={cam} title={`${cam.name}: the last day in ${operatorName(cam)}'s player`} />}

@@ -40,6 +40,10 @@ function useMapCenter(): [number, number] | null {
   return center
 }
 
+// The camera opened from the gallery: the keyboard comes back to its tile when the inspector,
+// which takes the gallery's column, closes.
+let returnTo: string | null = null
+
 function Tile({ cam }: { cam: Webcam & { distance_km?: number | null } }) {
   const pic = pictureUsable(cam) ? cam.thumb_url || cam.image_url : null
   const far = distanceWords(cam.distance_km)
@@ -52,7 +56,7 @@ function Tile({ cam }: { cam: Webcam & { distance_km?: number | null } }) {
           "hover:border-[#6fd3c1]/70 focus-visible:border-sodium focus-visible:ring-2 focus-visible:ring-sodium",
         )}
         aria-label={`${cam.name}, ${cam.place}. ${freshness(cam)}${far ? `, ${far}` : ""}. Open it`}
-        onClick={(e) => inspectId(cam.id, { fly: true, focus: true, opener: e.currentTarget })}
+        onClick={(e) => { returnTo = cam.id; inspectId(cam.id, { fly: true, focus: true, opener: e.currentTarget }) }}
       >
         {pic ? (
           <img src={pic} alt="" loading="lazy" className="aspect-video w-full bg-night object-cover" onError={pictureFailed} />
@@ -88,6 +92,12 @@ export function WebcamGallery() {
   const { ref: listRef, onKeyDown, onFocus } = useRovingList<HTMLUListElement>({ orientation: "both" })
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    if (g.inspecting || !returnTo) return
+    const key = returnTo
+    returnTo = null
+    document.querySelector<HTMLElement>(`[data-workspace] [data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+  }, [g.inspecting])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !typing(e) && !g.inspecting && document.activeElement?.closest("[data-workspace]")) closeWebcamGallery()

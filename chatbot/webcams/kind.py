@@ -129,8 +129,11 @@ def webcam_at(ents, entity: dict, at: datetime) -> dict:
     from chatbot.moments import label
 
     e = dict(entity)
+    # The header says it in a few words; the camera's section says when the live picture was taken.
     e["moment"] = {"at": at.isoformat(timespec="minutes"), "label": label(at), "known": True, "applies": False,
-                   "note": "Webcam pictures are live only: this is the picture now, not at the clock's moment."}
+                   "note": "Webcams show now only."}
+    if e.get("state"):
+        e["state"] = {**e["state"], "as_of": None, "age_s": None}
     return e
 
 
