@@ -143,7 +143,7 @@ def h_find_webcams(ctx: ToolContext, a: dict) -> dict:
                      if any(c["show"] == "image" for c in shown) else
                      "There are no pictures in the twin without a Windy key: the cameras play in Windy's own "
                      "player under your answer. Don't say how fresh they are; say they open there."),
-        "_summary": f"{len(cams)} webcams" + (f" near {where['name']}" if where else " around Cyprus"),
+        "_summary": f"{len(cams)} webcam{'' if len(cams) == 1 else 's'}" + (f" near {where['name']}" if where else " around Cyprus"),
     }
     if len(cams) > len(shown):
         out["more_on_the_map"] = len(cams) - len(shown)

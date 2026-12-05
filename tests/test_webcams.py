@@ -364,7 +364,8 @@ def test_a_webcam_is_an_entity(ents):
 def test_a_webcam_at_another_moment_says_it_is_live(ents):
     e = ents.get("webcam-windy-1611067697")
     then = E.AT_RESOLVERS["webcam"](ents, e, NOW - timedelta(days=1))
-    assert then["moment"]["applies"] is False and "live only" in then["moment"]["note"]
+    assert then["moment"]["applies"] is False and "now only" in then["moment"]["note"]
+    assert then["state"]["as_of"] is None and e["state"]["as_of"]  # no "reported" time for another moment
 
 
 def test_search_finds_webcams(ents):

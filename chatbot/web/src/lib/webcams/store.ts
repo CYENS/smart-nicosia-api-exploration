@@ -164,6 +164,7 @@ export function useWebcam(id: string | null, seed?: Webcam | null): CamState {
 // -- the sibling feature's snow line ----------------------------------------------------------------
 
 let snowAbsent = false // the route isn't on this server: don't ask again this visit
+const snowAsking = new Map<string, ReturnType<typeof askSnow>>() // one question per point in flight
 const snowCache = new Map<string, { at: number; v: SnowAt | null }>()
 
 export async function fetchSnow(lat: number, lon: number, signal?: AbortSignal): Promise<SnowAt | null> {
@@ -171,7 +172,13 @@ export async function fetchSnow(lat: number, lon: number, signal?: AbortSignal):
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`
   const hit = snowCache.get(key)
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.v
-  const { absent, snow } = await askSnow((url) => fetch(url, { signal }), lat, lon)
+  let ask = snowAsking.get(key)
+  if (!ask) {
+    ask = askSnow((url) => fetch(url), lat, lon).finally(() => snowAsking.delete(key))
+    snowAsking.set(key, ask)
+  }
+  const { absent, snow } = await ask
+  if (signal?.aborted) return null
   if (absent) {
     snowAbsent = true
     return null

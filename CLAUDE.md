@@ -108,6 +108,14 @@ npm run build                     # writes chatbot/static (committed, see below)
   table; `chatbot/watch/hazards.py` raises them as incidents through `detectors.register` and
   `incidents.register_family`, the way a module adds detectors without editing the shared lists
   ([docs/hazards.md](docs/hazards.md)). On the page, `lib/hazards/` (a Layers row under Alerts).
+- `chatbot/webcams/` is webcams around Cyprus: one `Webcams` on the Agent with three providers
+  (`windy` with `WINDY_WEBCAMS_KEY`: the island's list once a day, pictures renewed before their
+  10 minute links run out, never more often than every 5 minutes; `curated`, the committed
+  `data/webcams_cyprus.json`, in Windy's own player or as links out; `fake`, generated pictures,
+  for every test, check and screenshot), the `webcam` kind, `/api/webcams` (the snow sibling reads
+  `?near=`) and `find_webcams`. The twin never stores or proxies a picture. The page side is
+  `lib/webcams/` and `components/webcams/` (a Layers row under Environment, the gallery on Alt 8)
+  ([docs/webcams.md](docs/webcams.md)).
 - `chatbot/web/src/lib/registries/` is where page features plug in instead of editing shared
   files: workspaces (opened from the Layers sheet, Ctrl K and Alt and a number), topics (the
   chips, four at most, and sections on their cards), the Layers sheet's system layer rows,
