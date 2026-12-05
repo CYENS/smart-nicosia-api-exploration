@@ -323,7 +323,7 @@ def test_when_the_server_is_down_the_last_good_run_stays_with_its_age(fields, se
     m = fields.model_status(fields.by_id["dom_wrf"], trigger=False)
     assert m["status"] == "live" and m["run"]["init"] == "2026-12-05T00:00Z"
     assert "8 hours old" in m["note"] and "503" in m["note"]
-    clock.t = INIT + 56 * H  # two days after it was written, with no new run
+    clock.t = INIT + 31 * H  # a day after it was written with no new run, where two a day are due
     m = fields.model_status(fields.by_id["dom_wrf"], trigger=False)
     assert m["status"] == "stale" and "no newer run" in m["note"]
     # It is never replaced by another model: the probe asked for it says what it lacks.

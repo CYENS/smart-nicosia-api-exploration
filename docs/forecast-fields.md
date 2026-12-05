@@ -59,7 +59,9 @@ record `urn:wmo:md:cy-dom:weather.prediction.deterministic.local`), as four GRIB
 overwritten in place with each run: `WRF_MSLP.grb`, `WRF_T2m.grb`, `WRF_Precipitation.grb` (grid
 scale and convective rain since the run began, DWD's parameter table 201) and `WRF_W10m.grb`
 (u and v along the grid, which on a Mercator grid are east and north). 41 steps, 0 to 120 hours
-every 3 hours, 6.7 MB a run. One run a day seen: 00 UTC, written at 06:09 UTC on 5 Dec 2026.
+every 3 hours, 6.7 MB a run. Two runs a day: 00 UTC and 12 UTC, written at 06:09 and 18:10 UTC
+on 5 Dec 2026 (the hourly asks answered "not modified" in between). A run is stale after a day
+without a new one.
 
 - **Read without eccodes.** `chatbot/fields/grib1.py` reads GRIB1 in numpy: grid point data in
   simple packing (12 bits here), Mercator and latitude and longitude grids, a bitmap when there is
@@ -100,7 +102,8 @@ every 3 hours, 6.7 MB a run. One run a day seen: 00 UTC, written at 06:09 UTC on
 - **When something is off.** A file cut short (being written, or a broken download), files of
   two runs (the Department halfway through writing), or quantities with different steps: the run
   is not taken, the last good run stays up with its age and the reason, and the next hour tries
-  again. After 48 hours without a new run it is stale. It is never replaced by another model.
+  again. After 24 hours without a new run (two are due a day) it is stale. It is never replaced by
+  another model.
 - **The twin's memory.** Each run's values at the Department's 54 weather stations and the
   airfields at Akrotiri and Ercan (`data/forecast_static/dom_wrf_points.json`, rebuilt with
   `python -m chatbot.fields.dom_wrf points <CyDoM.xml>`), read bilinearly on the model's own grid,

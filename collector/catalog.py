@@ -251,7 +251,7 @@ JOB_INFO: dict[str, JobInfo] = {
         "The Department of Meteorology's WRF run over the island every 3 hours to five days: "
         "wind, temperature, rain and pressure, drawn for the forecast map. Once a run, its "
         "values at every Department weather station and the airfields are kept in the memory, "
-        "about 2,300 rows a day that nobody else archives.",
+        "about 2,300 rows a run and two runs a day, which nobody else archives.",
         "The forecast map's sharpest model over the island, and later the forecast measured "
         "against what the stations saw.",
         "Each run, the twin asks the Department's server whether its four forecast files have "
