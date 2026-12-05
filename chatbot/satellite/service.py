@@ -35,6 +35,9 @@ log = logging.getLogger(__name__)
 CATALOG_TTL_S = 300
 RETRY_DOWN_S = 120  # after a failed read of the catalogue, ask again no sooner than this
 KEEP_S = 48 * 3600
+# How the infrared and the lightning are drawn changes now and then; their pictures are kept by
+# drawing (redrawn from the service's frames, which are kept too, so nothing is fetched again).
+DRAWING = "v4"
 PRUNE_EVERY_S = 600
 DAILY_CAP = 432
 CONCURRENT = 2
@@ -175,18 +178,21 @@ class Satellite:
                 entry["error"] = err
             layers[lid] = entry
         return {"box": self.box.public(), "layers": layers, "credit": CREDIT, "now": now,
-                "status": status, "window_s": R.WINDOW_S,
+                "status": status, "window_s": R.WINDOW_S, "drawing": DRAWING,
                 "allowance": {"per_day": self.cap, "used_today": self._used_today()},
                 "source": "eumetsat_view"}
 
     # -- frames -------------------------------------------------------------------------------------
 
     def _frame_dir(self, layer_id: str) -> Path:
-        return self.dir / layer_id / ("raw" if layer_id == "lightning" else "")
+        # What is held: the picture for the visible, the service's own frame for the others.
+        return self.dir / layer_id / ("" if layer_id == "visible" else "raw")
 
     def frame_file(self, layer_id: str, t: int) -> Path:
         if layer_id == "lightning":
             return self.dir / "lightning" / "raw" / f"{stamp(t)}.png"
+        if layer_id == "infrared":
+            return self.dir / "infrared" / DRAWING / f"{stamp(t)}.webp"
         return self.dir / layer_id / f"{stamp(t)}.webp"
 
     def _raw_file(self, layer_id: str, t: int) -> Path:
@@ -213,6 +219,13 @@ class Satellite:
         """The frame's file, fetched first if it isn't held."""
         path = self.frame_file(layer_id, t)
         if path.is_file():
+            return path
+        kept = self._raw_file(layer_id, t)
+        if layer_id == "infrared" and kept.is_file():
+            # Held, drawn another way before: drawn again from the service's frame.
+            with self._key(f"{layer_id}/{t}"):
+                if not path.is_file():
+                    self._write(path, R.render_infrared(kept.read_bytes()))
             return path
         times = self.check_time(layer_id, t)
         if times is None:
@@ -293,7 +306,7 @@ class Satellite:
             if t > self.now():
                 raise NotYet("lightning is measured: nothing is seen ahead of now", newest=self.newest("lightning"))
             raise Before("no lightning frames reach back that far")
-        cache = self.dir / "lightning" / "window" / f"{stamp(end)}.json"
+        cache = self.dir / "lightning" / f"window-{DRAWING}" / f"{stamp(end)}.json"
         if cache.is_file():
             try:
                 return json.loads(cache.read_text("utf-8"))
@@ -317,19 +330,21 @@ class Satellite:
                 cells.append({"t": ft, **c, "strength": R.strength_word(c["level"])})
         image = R.render_lightning([(end - ft, lv) for ft, lv in frames], (self.box.height, self.box.width))
         out = {"at": end, "from": end - R.WINDOW_S + step, "to": end, "frames": [ft for ft, _ in frames],
-               "missing": missing, "seen": bool(cells), "cells": cells,
+               "missing": missing, "seen": bool(cells), "cells": cells, "marks": R.flash_marks(cells),
                "image": f"{stamp(end)}.png"}
         if errors:
             out["error"] = errors[0]
-        img = self.dir / "lightning" / "window" / out["image"]
+        img = self.dir / "lightning" / f"window-{DRAWING}" / out["image"]
         self._write(img, image)
         if not missing:
             self._write(cache, json.dumps(out).encode("utf-8"))
         return out
 
     def lightning_image(self, t: int) -> Path:
-        info = self.lightning(t)
-        return self.dir / "lightning" / "window" / info["image"]
+        return self.lightning_image_path(self.lightning(t))
+
+    def lightning_image_path(self, info: dict) -> Path:
+        return self.dir / "lightning" / f"window-{DRAWING}" / info["image"]
 
     # -- cloud, as the infrared sees it ----------------------------------------------------------------
 
@@ -341,10 +356,10 @@ class Satellite:
             if t > self.now():
                 raise NotYet("the satellite shows only what has happened", newest=self.newest("infrared"))
             raise Before("no infrared frames reach back that far")
-        grey = R.ir_grey(self.raw("infrared", ft))
+        cloud = R.ir_cloud(self.raw("infrared", ft))
         rows = []
         for p in points:
-            c = R.cloud_at(grey, p["lon"], p["lat"], self.box)
+            c = R.cloud_at(cloud, p["lon"], p["lat"], self.box)
             if c is not None:
                 rows.append({**p, "cloud": round(c, 2)})
         return {"at": ft, "rows": rows}

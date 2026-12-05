@@ -14,29 +14,36 @@ following the city clock through the past. Wave 3 of the weather stack
   **Visible** (by day as the eye would see it from space, by night the city lights with the cloud
   the infrared sees) and **Infrared** (cloud by the cold of its top, day and night alike: white
   whose opacity rises with the cold, clear where the warm ground or sea shows, grey on the Day
-  base map). It opens from the list, the Layers sheet's Forecast group ("Satellite pictures"),
+  base map, smooth at every zoom). The two are a toggle under the row: Tab reaches it, Left and
+  Right move between them, Enter or Space shows one. It opens from the list, the Layers sheet's Forecast group ("Satellite pictures"),
   Ctrl K ("Show the satellite", "Show the infrared satellite", "Play the last 3 hours from
   space", "Show lightning") and links: `#/e/wx-satellite.visible`, `wx-satellite.infrared+lightning`.
 - **Time.** The satellite is measured, so it exists only up to its newest picture. While it is on
-  show the clock's grain is 10 minutes: Left and Right on the clock's track step a picture at a
-  time and the span is 6 hours, so the hours just past fill the track. At a past moment the map
+  show the clock's grain is 10 minutes and the span 6 hours, so the hours just past fill the track.
+  Left and Right on the clock's track go a picture at a time: from live, Left shows the picture
+  before the newest, and each press another; Right past the newest is live again (and from live
+  steps on into the forecast). At a past moment the map
   shows the picture at or just before it; live, the newest, about 20 minutes old. The panel's
   "From space" section says which picture is on show, of when and how old, through `aria-live`.
-- **Ahead of now** nothing is drawn and nothing is guessed. The panel says "The satellite shows
-  only what has happened" and offers **Show the forecast clouds** for that moment in one action
-  (the keyboard lands on the Clouds row), or **Go to the newest picture**.
+- **Ahead of now** nothing is drawn and nothing is guessed. Where the reader is looking, beside the
+  legend's "No picture ahead of now" (in the strip on a phone), it says "The satellite shows only
+  what has happened" with **Show the forecast clouds** for that moment in one action (the keyboard
+  lands on the Clouds row); the panel's section says the same and also offers **Go to the newest
+  picture**.
 - **Play the last 3 hours** sets the clock's range over the last three hours up to the newest
   picture (starting on the half hour), fetches every picture first while a progress bar counts
   them ("Getting the pictures, 7 of 21"), then plays them: each step cross fades in 320 ms with
   nothing blank between, a plain swap under reduced motion. At the end the clock is live again.
 - **Lightning** is an overlay (`lightning`) over any layer: Satellite, any forecast field, and on
-  by default over Thunder (storm energy). It draws where flashes were seen in the 30 minutes up to
-  the clock's moment, in a cyan of its own with a night casing (the freshest strongest, the older
-  fainter), so it reads over the satellite, every field and both base maps and never looks like
-  sodium or signal. The legend gains a line ("Lightning seen from space, 08:40 to 09:10: the
-  fainter, the older"); the switch's hint says how near the nearest was ("the nearest 207 km from
-  Nicosia"), or "No lightning seen in the 30 minutes to 09:10", or ahead of now "Lightning is
-  measured: nothing is seen ahead of now".
+  by default over Thunder (storm energy). It shows where flashes were seen in the 30 minutes up to
+  the clock's moment: a crisp mark on each 10 km cell where they were seen, larger for more
+  flashes and fading as they age (the newest bright cyan, the oldest nearly gone), with a night
+  ring, over a faint smooth wash where they lit the cloud, which always shows through. Cyan is its
+  own colour: it reads over the satellite, every field and both base maps and never looks like
+  sodium or signal. The legend gains a line ("Lightning seen from space, 08:40 to 09:10: a mark
+  where flashes were seen, larger for more, fainter as they age"); the switch's hint says how near
+  the nearest was ("the nearest 207 km from Nicosia"), or "No lightning seen in the 30 minutes to
+  09:10", or ahead of now "Lightning is measured: nothing is seen ahead of now".
 - **Over the satellite** the forecast's overlays still draw: streamlines (off by default here,
   one switch away, so the picture stays readable), isobars, wind barbs and the stations. Values on
   the map don't apply (a picture has no numbers). The rain radar, when on, sits over the satellite
@@ -54,7 +61,7 @@ following the city clock through the past. Wave 3 of the weather stack
 
 | Infrared at night, with the lightning east of Cyprus | Ahead of now: the forecast's clouds, one action away |
 | --- | --- |
-| ![Infrared at 02:00 with lightning](screenshots/weather-satellite/infrared-night-lightning.png) | ![The future](screenshots/weather-satellite/future-offers-clouds.png) |
+| ![Infrared at 02:00 with lightning](screenshots/weather-satellite/after-lightning-island.png) | ![The future](screenshots/weather-satellite/future-legend-action.png) |
 
 | Getting the pictures before a play | A reading where the map is clicked |
 | --- | --- |
@@ -105,14 +112,26 @@ grayscale style) every 10 minutes, `mtg_fd:li_afa` every 5.
 - **The infrared** is the service's grey level (brighter is colder; 0 is no data) read as cloud
   from 58 (clear) to 100 (opaque); measured over Cyprus on 5 Dec 2026: the sea 33 to 37, the land
   47 to 57 by day and 63 to 65 on a clear night, low and middle cloud 70 to 80, high cloud 85 and
-  up. The same number is the map's opacity and the tools' `cloud`.
+  up. The service resamples its 2 km grid by nearest neighbour and sends only about 45 grey levels
+  (a palette), which drew as blocks with stair-stepped edges; asking it for bilinear barely helps
+  (65 % of neighbouring pixels still equal, against 70 %) at four times the bytes. So the grey is
+  smoothed here, a Gaussian of 1.3 pixels (about 1 km), before it becomes cloud. The same number
+  is the map's opacity and the tools' `cloud`.
 - **Lightning.** The service draws flash areas pre-coloured in a yellow to red ramp, with no counts
   behind it (GetFeatureInfo returns the colour). Each pixel is read back to its place along that
-  ramp (an order, not a count: few, more, many flashes) and drawn again: the six frames of the 30
-  minutes up to the moment in one PNG, the freshest strongest. A time range in one request does not
+  ramp (an order, not a count: few, more, many flashes; its steps of 0.043 look like one flash
+  each, and storms near Cyprus reached 0.04 to 0.23 of it, so strength is spread over that
+  stretch). The six frames of the 30 minutes up to the moment become one faint PNG wash (each
+  pixel its strongest frame: freshness, 1 now to 0.12 at 25 minutes, times strength; smoothed; at
+  most 40 % opaque) and one mark a 0.1 degree cell (`marks` in the window's JSON: its freshest
+  time and most flashes), which the page draws as circles. A time range in one request does not
   merge frames (GeoServer returns the first), so each 5 minute frame is fetched once and shared
   by the windows that cover it. Flash cells are gathered into 0.1 degree cells per frame for the
   rows.
+- **Drawings are versioned** (`DRAWING`, now `v4`, in the catalogue and in every picture's URL
+  as `?d=v4`): a picture's URL is immutable, so a new way of drawing it needs a new address. The
+  infrared and the lightning are redrawn from the service's frames the twin keeps, so a new
+  drawing fetches nothing again.
 - **Routes** (`chatbot/routes/satellite.py`): `GET /api/satellite` (the catalogue),
   `/api/satellite/{visible|infrared}/{stamp}.webp`, `/api/satellite/lightning/{stamp}.png` and
   `.json`, `/api/satellite/point?lat=&lon=&at=`. Ahead of now is 404 with the reason, a frame off
@@ -126,7 +145,11 @@ grayscale style) every 10 minutes, `mtg_fd:li_afa` every 5.
   own panel section, legend, Layers sheet row and click reading through `registerMeasuredLayer`;
   `lib/forecast/map.ts` stands the colour field aside for it and sets the clock's grain.
 - `lib/clock.ts` gains `grain` (`setClockGrain`, `grainMs`): moments, steps, plays and the track's
-  slider fall on it instead of the quarter hour while a measured layer is on show.
+  slider fall on it instead of the quarter hour while a measured layer is on show; a moment asked
+  for just before the grain arrives (a link's 09:10) lands where it was asked. `setClockStepper`
+  lets the layer on show step the clock a frame at a time (`stepPicture` in `rules.ts`).
+- `optionAvailable` in `layers.ts`: a measured layer's options can always be chosen (a forecast
+  option needs a model with its variable).
 - `rules.ts` (pure, tested in `tests/forecast-satellite.test.ts`): the frame at a moment, the
   frames ahead, the last hours, stamps and URLs, ages in words, the opacity by zoom, the
   catalogue and the lightning window read from seconds into ms, the lightning's words.
@@ -137,7 +160,9 @@ grayscale style) every 10 minutes, `mtg_fd:li_afa` every 5.
   set on the clock is fetched in the background. They sit right under the forecast's field (so
   above the roads and the hillshade, under the overlays, the radar, the coastline and the labels)
   and put themselves back there whenever the style changes. Opacity fades from zoom 11 to 14.
-- `lightning.ts`: the overlay, registered with `registerForecastOverlay` (order 20).
+- `lightning.ts`: the overlay, registered with `registerForecastOverlay` (order 20): the wash as an
+  image source and the marks as a circle layer (radius by flashes and zoom, colour and opacity by
+  age, a night ring).
 - `index.ts`: the registrations, the chat's layer renderer, `satellite_view` in the chat's
   context, Ctrl K and the map's credits. `components/forecast/satellite/`: the panel section, the
   legend, the sheet row and the reading.
@@ -171,6 +196,8 @@ fetch and a given clock), and `npm test` in `chatbot/web`.
   temperatures, so the twin prints no temperatures for cloud tops; on a clear winter night the cold
   ground of the island and Troodos shows as a faint veil.
 - Lightning strength is an order along the service's ramp, never a flash count.
+- Where a storm fills the cells, the lightning's marks sit on the 0.1 degree lattice they are
+  gathered on.
 - Rapidly developing thunderstorms (`msg_fes:rdt`) are not shown: the service draws their cells as
   red outlines labelled in a font of its own, which would read as an alarm in this design; reading
   the cells as features is a later step.

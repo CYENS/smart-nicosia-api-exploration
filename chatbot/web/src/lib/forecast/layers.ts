@@ -126,6 +126,12 @@ export function variableFor<T extends { id: string }>(option: LayerOption, varia
   return null
 }
 
+// Whether an option can be chosen: a forecast option needs a model with its variable (none
+// while the catalogue is still on its way); a measured layer's options always can.
+export function optionAvailable(layer: ForecastLayer, option: LayerOption, variables: { id: string }[] | null) {
+  return !!layer.measured || !variables || !!variableFor(option, variables)
+}
+
 // -- what a model has ----------------------------------------------------------------------------
 
 type ModelsOf = { id: string; models: string[] }

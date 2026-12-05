@@ -24,7 +24,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { fmtMoment, setAt, useClock } from "@/lib/clock"
 import { modelById, type ModelRun } from "@/lib/forecast/catalog"
-import { LAYERS, lacksLayer, lacksOption, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
+import { LAYERS, lacksLayer, lacksOption, optionAvailable, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
 import { useMeasuredParts } from "@/lib/forecast/measured"
 import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
@@ -88,7 +88,7 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
           onValueChange={(v) => { if (v[0]) setOption(layer.id, v[0] as string) }}
         >
           {layer.options.map((o) => {
-            const none = !!catalog && !variableFor(o, catalog.variables)
+            const none = !optionAvailable(layer, o, catalog?.variables ?? null)
             const lacks = !none && !!catalog && !!chosen && lacksOption(o, catalog.variables, chosen.id)
             return (
               <ToggleGroupItem key={o.id} value={o.id} disabled={none} className={cn("h-7 flex-1 px-1.5 text-[12.5px]", lacks && "text-muted-foreground")}
@@ -478,6 +478,8 @@ export function WeatherPanels() {
       ) : (
         <div className="pointer-events-none absolute z-20" style={{ left: 8, right: 8, bottom: g.sheetH + 16 }}>
           <LegendMissing sh={sh} phone />
+        </div>
+      ))}
       {measured && (g.desktop ? (
         <div className="pointer-events-none absolute z-10" style={{ right: g.controlsRight, bottom }}>
           <measured.Legend phone={false} />
