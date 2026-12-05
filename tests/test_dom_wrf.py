@@ -430,3 +430,24 @@ def test_forecast_map_shows_the_departments_model(fields):
     forecast = meta["forecast"]
     assert forecast["model"] == "dom_wrf" and forecast["model_label"] == "Cyprus Met WRF 2.5 km"
     assert forecast["link"].startswith("wx-temperature.air~dom_wrf")
+
+
+def test_the_collector_never_retries_the_departments_server(tmp_path):
+    import urllib.error
+    from email.message import Message
+
+    from collector import scheduler
+    from collector.config import Config
+    from collector.http import Client
+    from conftest import FakeApi
+
+    api = FakeApi()
+    for name in fake.FILES:
+        api.on(name, lambda h, n=name: urllib.error.HTTPError(n, 503, "Service Unavailable", Message(), None))
+    cfg = Config(db_path=tmp_path / "t.duckdb", log_file=None, camera_csv=tmp_path / "c.csv",
+                 request_delay_s=0.0, max_retries=2)
+    client = Client(cfg, fetch=api.fetch, fetch_file=api.fetch_file, sleep=lambda s: None)
+    at = datetime.fromtimestamp(NOW, tz=timezone.utc)
+    ran = scheduler.run_pass(cfg, client=client, now_fn=lambda: at, only=["dom_wrf"], force=True)
+    assert [e for e, _ in api.calls] == ["WRF_MSLP.grb"], "one ask, no retry, and the rest wait for the hour"
+    assert "503" in ran[0].message

@@ -158,7 +158,9 @@ class Client:
             self._sleep(start - now)
 
     def _get(self, url: str, endpoint: str, params: dict, accept: str, nokia: bool,
-             call: ApiCall | None, do: Callable[[], Any] | None = None) -> Any:
+             call: ApiCall | None, do: Callable[[], Any] | None = None,
+             max_retries: int | None = None) -> Any:
+        retries = self.cfg.max_retries if max_retries is None else max_retries
         attempt = 0
         while True:
             self._wait_turn()
@@ -186,7 +188,7 @@ class Client:
                 return body
             if call is not None:
                 call.outcomes.append(outcome)
-            if not retryable or attempt >= self.cfg.max_retries:
+            if not retryable or attempt >= retries:
                 raise ApiError(endpoint, params, message)
             attempt += 1
             backoff = 2.0 * 2 ** (attempt - 1)
@@ -229,11 +231,12 @@ class Client:
                  headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
         """GET a binary file from a public service that isn't the city's (the Department of
         Meteorology's forecast files), conditionally when `headers` say so: a 304 comes back as
-        it is, with no body. Raises ApiError."""
+        it is, with no body. Never retried: a service asked at most once an hour per file waits
+        for the next hour rather than asking again. Raises ApiError."""
         with self._capture_call(url, name, {}, "*/*") as call:
             status, got, body = self._get(
                 url, name, {}, "*/*", False, call,
-                do=lambda: self._fetch_file(url, dict(headers or {}), self.timeout_s))
+                do=lambda: self._fetch_file(url, dict(headers or {}), self.timeout_s), max_retries=0)
             if call is not None and status == 304:
                 call.outcomes[-1] = "Not modified"
             return status, got, body
