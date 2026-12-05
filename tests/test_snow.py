@@ -6,6 +6,7 @@ index and the chat's tool. Every moment comes from the fixtures, never the machi
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +113,11 @@ def measured_with(tmp_path, name: str | None, now: int = NOW):
     m = S.Measured(Settings(), Memory(tmp_path / f"{name}.duckdb"), http_get=met_from(name),
                    cache_dir=tmp_path / f"cache-{name}", now=lambda: when)
     assert m.refresh_met() > 0
+    # The hour's readings must be in the memory (a busy memory keeps them for its next try).
+    for _ in range(50):
+        if m._flush():
+            break
+        time.sleep(0.1)
     return m
 
 
