@@ -126,7 +126,7 @@ class View:
 
     def _array(self, key: str) -> np.ndarray | None:
         if key not in self._cache:
-            self._cache[key] = self.fields._array(self.ds.id, self.run, key)
+            self._cache[key] = self.fields._array_on(self.ds.id, self.run, key, self.domain)
         return self._cache[key]
 
     def _blend(self, t: int) -> tuple[int, int, float]:
@@ -211,10 +211,11 @@ class View:
             return None
 
 
-def open_view(fields: Fields, var: str, model: str | None = None, domain: Domain = CYPRUS) -> View:
-    """The newest kept run of `model` (or of the variable's preferred model) for `var`. Raises
-    Unknown (no such variable, or the model lacks it) and NotReady (no run kept yet: a fetch is
-    queued, as for a strip)."""
+def open_view(fields: Fields, var: str, model: str | None = None,
+              domain: Domain | None = None) -> View:
+    """The newest kept run of `model` (or of the variable's preferred model) for `var`, on the
+    lattice its run is kept on unless `domain` says otherwise. Raises Unknown (no such variable,
+    or the model lacks it) and NotReady (no run kept yet: a fetch is queued, as for a strip)."""
     if var not in VARIABLES:
         raise Unknown(f"there is no forecast variable called {var}")
     ds = fields.model_for(var, model)
@@ -225,10 +226,10 @@ def open_view(fields: Fields, var: str, model: str | None = None, domain: Domain
         raise
     if var not in m["variables"]:
         raise Unknown(f"the {ds.short} run {run} has no {VARIABLES[var].label.lower()}")
-    return View(fields, VARIABLES[var], ds, run, m, domain)
+    return View(fields, VARIABLES[var], ds, run, m, domain or fields.lattice_of(ds))
 
 
-def views_for(fields: Fields, var: str, domain: Domain = CYPRUS) -> list[View]:
+def views_for(fields: Fields, var: str, domain: Domain | None = None) -> list[View]:
     """Every model with a kept run of `var`, the preferred first (the waves: EWAM, then MFWAM)."""
     out = []
     for m in models_for(var):

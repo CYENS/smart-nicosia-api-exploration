@@ -247,6 +247,20 @@ SOURCES: tuple[Source, ...] = (
         refresh="Four runs a day, read when each lands",
         credit="Model: NOAA GFS"),
     Source(
+        "model_dom_wrf", "Cyprus Department of Meteorology WRF forecast model", "Cyprus Met WRF",
+        "Department of Meteorology, Republic of Cyprus",
+        "The Department's own forecast over the island at 2.5 km, every 3 hours to five days: wind, "
+        "temperature, rain and pressure, the sharpest model over Troodos, the valleys and the "
+        "coasts. Published as WMO WIS2 core data, free and unrestricted; the Department asks to be "
+        "credited",
+        "Weather", url="https://www.dom.org.cy/wis2/data/core/weather/prediction/forecast/short-range/"
+                       "deterministic/limited-area/",
+        licence="WMO WIS2 core data: free and unrestricted, attribution requested",
+        licence_url="https://wis2-gdc.weather.gc.ca/collections/wis2-discovery-metadata/items/"
+                    "urn:wmo:md:cy-dom:weather.prediction.deterministic.local",
+        refresh="Two runs a day (00 and 12 UTC, ready about 06:10 and 18:10 UTC); asked for once an hour",
+        credit="Model: Cyprus Department of Meteorology WRF"),
+    Source(
         "model_dwd_ewam", "DWD EWAM wave model", "EWAM", "Deutscher Wetterdienst (DWD)",
         "Waves, swell and wind waves around Cyprus at 5 km, hourly to 78 hours",
         "Weather", url="https://www.dwd.de/EN/ourservices/opendata/opendata.html",
@@ -332,6 +346,19 @@ SOURCES: tuple[Source, ...] = (
         "Weather", url="https://www.rainviewer.com/api.html",
         refresh="Every 5 minutes while the rain radar is on",
         credit="Radar: RainViewer"),
+    # The sky from space (chatbot/satellite).
+    Source(
+        "eumetsat_view", "Meteosat satellite and lightning (EUMETSAT view service)", "Meteosat, through EUMETSAT",
+        "EUMETSAT",
+        "What the sky looked like from space over Cyprus: Meteosat Third Generation's picture (true colour by "
+        "day, city lights and cloud by night) and its infrared every 10 minutes, and the Lightning Imager's "
+        "flashes every 5. Read only for the times a page or the chat asks for, kept 48 hours, at most 432 "
+        "frames a day. The service states no fees and no access constraints",
+        "Weather", url="https://view.eumetsat.int/",
+        licence="EUMETSAT data policy (the view service states no fees and no access constraints)",
+        licence_url="https://www.eumetsat.int/legal-framework/data-policy",
+        refresh="Only the times asked for; a new picture every 10 minutes, about 20 minutes after it is taken",
+        credit="Contains EUMETSAT Meteosat data"),
     Source(
         "met_stations", "Department of Meteorology weather stations", "the Met Department's stations",
         "Department of Meteorology, Republic of Cyprus",
@@ -353,6 +380,17 @@ SOURCES: tuple[Source, ...] = (
         licence=CC_BY, licence_url="https://creativecommons.org/licenses/by/4.0/",
         refresh="When a coastal spot's forecast is opened, at most hourly per spot",
         credit="Waves: Open-Meteo"),
+    Source(
+        "ioc_sea_level", "IOC sea level gauges", "the IOC tide gauges",
+        "Flanders Marine Institute (VLIZ) and UNESCO's Intergovernmental Oceanographic Commission, from the "
+        "gauges' operators in Cyprus",
+        "The measured sea level, minute by minute, at the island's five live tide gauges (Limassol, "
+        "Larnaca, Paphos, Paralimni, Pomos), for the tide line at a harbour spot. Not quality controlled",
+        "Weather", url="https://www.ioc-sealevelmonitoring.org/disclaimer.php",
+        licence="IOC Oceanographic Data Exchange Policy, not for commercial use",
+        licence_url="https://www.ioc-sealevelmonitoring.org/doc/IOC_Oceanographic_Data_Exchange_Policy.pdf",
+        refresh="When a spot near a gauge is opened, at most every 15 minutes per gauge",
+        credit="Tide: IOC Sea Level Monitoring (VLIZ)"),
     Source(
         "open_meteo_air", "Open-Meteo air quality forecast (CAMS)", "the CAMS air forecast",
         "Open-Meteo, from the Copernicus Atmosphere Monitoring Service",
@@ -797,12 +835,15 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_hazards": ("emsc", "meteoalarm", "effis", "geoboundaries", "twin_memory"),
     # The weather forecast over Cyprus (chatbot/tools/forecast.py).
     "forecast_map": ("open_meteo_bucket", "cyprus_places", "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013",
+                     "model_dom_wrf",
                      "model_dwd_ewam", "model_meteofrance_wave", "model_meteofrance_sea_surface_temperature",
                      "model_cams_europe", "model_cams_global"),
-    "forecast_at": ("open_meteo", "open_meteo_marine", "open_meteo_air", "cyprus_places", "terrain_tiles",
+    "forecast_at": ("open_meteo", "open_meteo_marine", "ioc_sea_level", "open_meteo_air", "cyprus_places", "terrain_tiles",
                     "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
     "forecast_vs_measured": ("met_stations", "twin_memory", "open_meteo_previous_runs",
                              "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
+    # The sky from space (chatbot/tools/satellite.py).
+    "satellite_map": ("eumetsat_view", "cyprus_places"),
     "whats_on_tonight": ("duty_pharmacies", "dls_addresses", "visit_cyprus", "openstreetmap"),
     "get_sky": ("flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"),
     "get_its_infrastructure": ("cynap_its", "swarco_traffic"),

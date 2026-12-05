@@ -89,6 +89,11 @@ npm run build                     # writes chatbot/static (committed, see below)
   machine in `machine.ts`, the listener seam: realtime, clips, scripted) and `components/voice/`.
   A spoken turn carries a `spoken:` line in `<context>`; the prompt's last section is how to
   speak ([docs/voice-conversation.md](docs/voice-conversation.md)).
+- `chatbot/satellite/` is the sky from space: Meteosat's picture and infrared every 10 minutes and
+  the Lightning Imager's flashes every 5, from EUMETSAT's view service, fetched only for the times
+  asked, once, kept 48 hours, at most 432 a day (`/api/satellite`, the `satellite_map` tool). On the
+  page `lib/forecast/satellite/` draws it as a measured layer of the Weather workspace
+  (`lib/forecast/measured.ts`) and the Lightning overlay ([docs/weather-satellite.md](docs/weather-satellite.md)).
 - `collector/weather.py` keeps the weather over the centre hour by hour in the memory's
   `weather_hours` (the `weather` job, and a backfill from the admin page or `collector
   weather-backfill`: Open-Meteo's forecast archive from April 2021, ERA5 back to 1940);

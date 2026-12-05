@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from chatbot.fabric import Fabric
     from chatbot.lidar import Flight
     from chatbot.mobility import Mobility
+    from chatbot.satellite import Satellite
     from chatbot.moments import Moments
     from chatbot.scenarios.lab import Lab
     from chatbot.sky.iss import ISSTracker
@@ -96,6 +97,7 @@ class ToolContext:
     # Pluggable weather forecasting service (chatbot/weather_forecast.py).
     weather_forecast: WeatherForecastService | None = None
     accommodation: AccommodationService | None = None  # accommodation MCP search (chatbot/accommodation)
+    satellite: Satellite | None = None  # Meteosat's picture, infrared and lightning (chatbot/satellite)
     # The forecast fields over Cyprus (chatbot/fields) and the spot forecast (chatbot/spotcast).
     fields: Fields | None = None
     spotcast: Spotcast | None = None

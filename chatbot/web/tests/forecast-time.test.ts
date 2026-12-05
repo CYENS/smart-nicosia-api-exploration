@@ -3,11 +3,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { instant, readCatalog, runKeyOf, stripUrl } from "../src/lib/forecast/catalog.ts"
+import { domainFor, instant, readCatalog, runKeyOf, stripUrl } from "../src/lib/forecast/catalog.ts"
 import {
-  accumulate, dayOrder, frameIndex, framePosition, framesOfDay, positionAt, runDays, runMarks, stepAt, stepFrom,
+  accumulate, dayOrder, finestStep, frameIndex, framePosition, framesOfDay, positionAt, runDays, runMarks, stepAt, stepFrom,
   stepRuns, timesFromSteps, utcDay,
 } from "../src/lib/forecast/time.ts"
+import { LAYERS, lacksLayer, lacksOption, listWords, modelGives } from "../src/lib/forecast/layers.ts"
 import { beaufort, convert, fmtValue, fmtWithUnit, fromDirection, toBase } from "../src/lib/forecast/units.ts"
 
 const H = 3600e3
@@ -149,4 +150,86 @@ test("the catalogue is read in the contract's shape", () => {
   assert.equal(stripUrl("cyprus", "temp2m", "2026-12-04", icon), "/api/fields/cyprus/temp2m/2026-12-04.png?model=icon_eu&run=2026120400")
   assert.equal(instant("2026120406"), Date.parse("2026-12-04T06:00:00Z"))
   assert.equal(runKeyOf(Date.parse("2026-12-04T06:00:00Z")), "2026120406")
+})
+
+test("a model kept on a finer lattice is drawn on it, and every other model on the variable's", () => {
+  // As the server writes it: the Department's WRF on the 0.02 degree lattice over the same box.
+  const c = readCatalog({
+    domains: {
+      cyprus: { bbox: [31.5, 33.8, 35.2, 36.3], nx: 75, ny: 51, step_deg: 0.05 },
+      cyprus_2km: { bbox: [31.5, 33.8, 35.2, 36.3], nx: 186, ny: 126, step_deg: 0.02 },
+    },
+    variables: [{ id: "temp2m", label: "Temperature", unit: "°C", kind: "scalar", unscale: { offset: -25, scale: 0.3 }, models: ["ecmwf_ifs", "dom_wrf"] }],
+    models: [
+      { id: "ecmwf_ifs", label: "ECMWF IFS 9 km", short: "ECMWF 9 km", kind: "atmosphere", lattice: "cyprus", run: { id: "2026120500", init: "2026-12-05T00:00Z", days: [{ day: "2026-12-05", frames: ["2026-12-05T00:00Z", "2026-12-05T01:00Z"] }] } },
+      { id: "dom_wrf", label: "Cyprus Department of Meteorology WRF 2.5 km", short: "Cyprus Met WRF 2.5 km", kind: "atmosphere", lattice: "cyprus_2km", source: "model_dom_wrf",
+        run: { id: "2026120500", init: "2026-12-05T00:00Z", days: [{ day: "2026-12-05", frames: ["2026-12-05T00:00Z", "2026-12-05T03:00Z", "2026-12-05T06:00Z"] }] } },
+    ],
+  })
+  assert.equal(Object.keys(c.domains)[0], "cyprus", "the island's lattice stays first")
+  const t = c.variables[0]
+  const wrf = c.models.find((m) => m.id === "dom_wrf")!
+  const ecmwf = c.models.find((m) => m.id === "ecmwf_ifs")!
+  assert.equal(wrf.short, "Cyprus Met WRF 2.5 km")
+  assert.equal(wrf.grid, "2.5 km")
+  assert.equal(wrf.name, "Cyprus Department of Meteorology WRF")
+  assert.equal(wrf.source, "model_dom_wrf")
+  assert.deepEqual(wrf.times.map((x) => (x - wrf.times[0]) / 3600e3), [0, 3, 6], "every 3 hours, as the run has them")
+  assert.equal(domainFor(c, t, wrf)!.id, "cyprus_2km")
+  assert.equal(domainFor(c, t, wrf)!.nx, 186)
+  assert.equal(domainFor(c, t, ecmwf)!.id, "cyprus")
+  assert.equal(domainFor(c, t, null)!.id, "cyprus")
+  // A lattice the catalogue doesn't list falls back to the variable's.
+  assert.equal(domainFor(c, t, { domain: "elsewhere" })!.id, "cyprus")
+  assert.equal(stripUrl(domainFor(c, t, wrf)!.id, "temp2m", "2026-12-05", wrf), "/api/fields/cyprus_2km/temp2m/2026-12-05.png?model=dom_wrf&run=2026120500")
+})
+
+test("the clock never steps finer than the model's frames", () => {
+  const h = 3600e3, t0 = Date.parse("2026-12-05T00:00:00Z")
+  const wrf = Array.from({ length: 41 }, (_, i) => t0 + i * 3 * h) // every 3 hours to 120 hours
+  const ecmwf = [...Array.from({ length: 91 }, (_, i) => t0 + i * h), t0 + 93 * h, t0 + 96 * h]
+  assert.equal(finestStep(wrf), 3)
+  assert.equal(finestStep(ecmwf), 1)
+  assert.equal(finestStep([t0]), 1, "a single frame has no step: the reader's own")
+  assert.equal(finestStep([]), 1)
+  assert.deepEqual(runMarks(t0, wrf).map((m) => m.kind), ["run", "end"], "no coarser mark for a model 3 hourly throughout")
+})
+
+test("what a model lacks is said before the layer is picked, and what it gives", () => {
+  // The variables as the catalogue lists them, each with the models that have it.
+  const variables = [
+    { id: "wind10m", models: ["ecmwf_ifs", "dom_wrf"] }, { id: "gust10m", models: ["ecmwf_ifs"] },
+    { id: "temp2m", models: ["ecmwf_ifs", "dom_wrf"] }, { id: "feels2m", models: ["ecmwf_ifs"] },
+    { id: "precip", models: ["ecmwf_ifs", "dom_wrf"] }, { id: "cloud", models: ["ecmwf_ifs"] },
+    { id: "cloud_low", models: ["ecmwf_ifs"] }, { id: "cape", models: ["ecmwf_ifs"] },
+    { id: "mslp", models: ["ecmwf_ifs", "dom_wrf"] }, { id: "wave_height", models: ["dwd_ewam"] },
+  ]
+  const layer = (id: string) => LAYERS.find((l) => l.id === id)!
+  assert.ok(lacksLayer(layer("clouds"), variables, "dom_wrf"), "every cloud option is missing from the WRF")
+  assert.ok(lacksLayer(layer("thunder"), variables, "dom_wrf"))
+  assert.ok(!lacksLayer(layer("wind"), variables, "dom_wrf"), "it has the wind at 10 m, though not the gusts")
+  assert.ok(!lacksLayer(layer("clouds"), variables, "ecmwf_ifs"))
+  assert.ok(!lacksLayer(layer("clouds"), variables, null), "no model chosen: nothing to say")
+  const gusts = layer("wind").options.find((o) => o.id === "gusts")!
+  assert.ok(lacksOption(gusts, variables, "dom_wrf"))
+  const hundred = layer("wind").options.find((o) => o.id === "100m")!
+  assert.ok(!lacksOption(hundred, variables, "dom_wrf"), "an option no model has isn't the model's lack")
+  assert.deepEqual(modelGives(variables, "dom_wrf"), ["wind", "temperature", "rain", "isobars"])
+  assert.equal(listWords(modelGives(variables, "dom_wrf")), "wind, temperature, rain and isobars")
+  assert.equal(listWords(["waves"]), "waves")
+  assert.equal(listWords([]), "")
+})
+
+test("a model's own words for a field come with the catalogue", () => {
+  const c = readCatalog({
+    domains: { cyprus: { bbox: [31.5, 33.8, 35.2, 36.3], nx: 75, ny: 51, step_deg: 0.05 } },
+    variables: [{ id: "wind10m", label: "Wind", unit: "m/s", kind: "vector", unscale: { offset: -40, scale: 0.3125 }, models: ["ecmwf_ifs", "dom_wrf"] }],
+    models: [
+      { id: "ecmwf_ifs", label: "ECMWF IFS 9 km", field_notes: null, run: { id: "2026120500", init: "2026-12-05T00:00Z", days: [] } },
+      { id: "dom_wrf", label: "Cyprus Department of Meteorology WRF 2.5 km", field_notes: { wind10m: "The wind at the moment of each frame, 10 m above the ground." },
+        run: { id: "2026120500", init: "2026-12-05T00:00Z", days: [] } },
+    ],
+  })
+  assert.deepEqual(c.models.find((m) => m.id === "ecmwf_ifs")!.fieldNotes, {})
+  assert.equal(c.models.find((m) => m.id === "dom_wrf")!.fieldNotes.wind10m, "The wind at the moment of each frame, 10 m above the ground.")
 })

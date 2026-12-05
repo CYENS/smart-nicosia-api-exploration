@@ -24,9 +24,16 @@ is [weather-forecast-maps.md](weather-forecast-maps.md), the server it reads is
   between the layers, Enter or Space turns one on (or off again), Tab goes into its options.
 - **The model** select names the grid ("ECMWF 9 km", "ARPEGE 10 km", "ICON-EU 7 km", "GFS 13
   km"; "EWAM 5 km" and "MFWAM 9 km" for waves; "CAMS Europe 10 km" and "CAMS global 40 km" for the
-  air). Until a reader chooses, each layer uses the server's preferred model for it. A chosen
-  model that lacks the layer says so and offers the nearest model that has it; it never switches
-  by itself. A moment past the model's last hour draws nothing and says so, with "Go to its last
+  air; "Cyprus Met WRF 2.5 km" for the Department's own model). Until a reader chooses, each
+  layer uses the server's preferred model for it. A chosen model that lacks the layer says so and
+  offers the nearest model that has it; it never switches by itself. It says so where the reader
+  is looking: in the legend's place on the map (the phone's strip), with what the model gives
+  ("It gives wind, temperature, rain and isobars") and "Show it from" the nearest model; under the
+  layer's row, one Tab from it; and in the Model section. The words are announced, and after
+  "Show it from" the keyboard is on the model select. While a model is chosen, the rows of the
+  layers it has none of say "Not in" it, and its missing options are muted, before they are
+  picked. A model's own words for a field replace the legend's usual ones (the WRF's wind is the
+  value at each frame, not the hour's mean). A moment past the model's last hour draws nothing and says so, with "Go to its last
   hour" and, when another model reaches that moment, "Show it from" that model.
 - **The clock** steps by 1 or 3 hours on the model's grid (Left and Right on its track, Shift for 6
   hours, Space plays), names the days across the track, and carries marks for the model's run,
@@ -270,6 +277,20 @@ Four overlays from `lib/forecast/lines-and-numbers.ts`, their rules pure and tes
   the map read through and around it; its button is still 24 px across, and the focused one grows
   back to the disc so the sodium ring has something to sit on (`markLook` in station-rules.ts).
   The switch's hint says why. Crowded marks give way to those with a reading.
+
+## Measured layers (wave 3)
+
+A layer of the list can be measured rather than forecast: the Satellite
+([weather-satellite.md](weather-satellite.md)). Its entry in `layers.ts` carries
+`measured: { stepMs }`; `lib/forecast/map.ts` then stands the colour field aside, sets the clock's
+grain to the frames' step (`setClockGrain` in `lib/clock.ts`) over a 6 hour span, and gives the
+reader's span back when a forecast layer is shown again. The module that draws it registers its
+pieces with `registerMeasuredLayer(id, { Panel, Legend, RowSummary, RowLegend, probe, Overlay })`
+from `lib/forecast/measured.ts`: the panel shows its `Panel` where a forecast layer shows its model
+(and hides the 1 or 3 hour step), the map its `Legend` and `Overlay`, the Layers sheet its row
+pieces, and a click on the map calls its `probe`. Overlays name it in `layers` like any layer
+(streamlines and isobars go over it; values on the map leave it out). The Lightning overlay
+(`lightning`, order 20, on by default over Thunder) is measured too and goes over every layer.
 
 ## Known limits
 

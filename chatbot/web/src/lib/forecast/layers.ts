@@ -6,7 +6,7 @@
 import type { RampId } from "./ramps.ts"
 import type { Quantity } from "./units.ts"
 
-export type LayerId = "wind" | "temperature" | "rain" | "clouds" | "waves" | "sea_temp" | "air" | "thunder"
+export type LayerId = "wind" | "temperature" | "rain" | "clouds" | "satellite" | "waves" | "sea_temp" | "air" | "thunder"
 export type ModelGroup = "weather" | "marine" | "air"
 
 export type LayerOption = {
@@ -29,6 +29,9 @@ export type ForecastLayer = {
   hint: string // one muted line under the layer in the list
   group: ModelGroup
   options: LayerOption[]
+  // Measured, not forecast (the satellite): drawn by its own module (lib/forecast/measured.ts)
+  // instead of the colour field, from frames that come every stepMs, which the clock then steps by.
+  measured?: { stepMs: number }
 }
 
 const SMOOTH = "Drawn smooth between the model's points."
@@ -63,6 +66,16 @@ export const LAYERS: ForecastLayer[] = [
       { id: "low", label: "Low", title: "Low cloud", vars: ["cloud_low", "cloud_cover_low"], ramp: "cloud_low", quantity: "percent", notes: ["Cloud and fog up to about 3 km.", SMOOTH] },
       { id: "mid", label: "Middle", title: "Middle cloud", vars: ["cloud_mid", "cloud_cover_mid"], ramp: "cloud_mid", quantity: "percent", notes: ["Cloud from about 3 to 8 km.", SMOOTH] },
       { id: "high", label: "High", title: "High cloud", vars: ["cloud_high", "cloud_cover_high"], ramp: "cloud_high", quantity: "percent", notes: ["Cloud above about 8 km: thin veils the stars can show through.", SMOOTH] },
+    ],
+  },
+  {
+    // The sky from space (lib/forecast/satellite): no variable, ramp or model of its own; the
+    // infrared is drawn as the clouds' white, so ramp and quantity name the Clouds layer's.
+    id: "satellite", label: "Satellite", rowLabel: "Satellite pictures", hint: "Measured from space, every 10 minutes", group: "weather",
+    measured: { stepMs: 10 * 60e3 },
+    options: [
+      { id: "visible", label: "Visible", title: "Satellite, visible", vars: [], ramp: "cloud", quantity: "percent", notes: ["By day as the eye would see it from space; by night the city lights, with the cloud the infrared sees."] },
+      { id: "infrared", label: "Infrared", title: "Satellite, infrared", vars: [], ramp: "cloud", quantity: "percent", notes: ["Cloud by the cold of its top, day and night alike: the colder and higher, the whiter."] },
     ],
   },
   {
@@ -113,12 +126,54 @@ export function variableFor<T extends { id: string }>(option: LayerOption, varia
   return null
 }
 
+// Whether an option can be chosen: a forecast option needs a model with its variable (none
+// while the catalogue is still on its way); a measured layer's options always can.
+export function optionAvailable(layer: ForecastLayer, option: LayerOption, variables: { id: string }[] | null) {
+  return !!layer.measured || !variables || !!variableFor(option, variables)
+}
+
+// -- what a model has ----------------------------------------------------------------------------
+
+type ModelsOf = { id: string; models: string[] }
+
+// Whether a model lacks an option: the catalogue has the option's variable, and not from it. (An
+// option no model has at all isn't the model's lack.)
+export function lacksOption(option: LayerOption, variables: ModelsOf[], model: string | null | undefined) {
+  if (!model) return false
+  const v = variableFor(option, variables)
+  return !!v && !v.models.includes(model)
+}
+
+// Whether a model lacks every option of a layer that some model has: the layer's row says so
+// while that model is chosen, before the reader picks it.
+export function lacksLayer(layer: ForecastLayer, variables: ModelsOf[], model: string | null | undefined) {
+  const known = layer.options.filter((o) => !!variableFor(o, variables))
+  return !!model && known.length > 0 && known.every((o) => lacksOption(o, variables, model))
+}
+
+// What a model gives, in words for a sentence: its layers in the list's order, then isobars
+// when it has the pressure ("wind, temperature, rain and isobars").
+export function modelGives(variables: ModelsOf[], model: string): string[] {
+  const out = LAYERS.filter((l) => l.options.some((o) => {
+    const v = variableFor(o, variables)
+    return !!v && v.models.includes(model)
+  })).map((l) => l.label.toLowerCase())
+  if (variables.some((v) => v.id === "mslp" && v.models.includes(model))) out.push("isobars")
+  return out
+}
+
+// "a, b and c"
+export function listWords(words: string[]) {
+  return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+}
+
 // The models known by name, for when the catalogue doesn't say: what it is and its grid.
 export const MODEL_NAMES: Record<string, { name: string; grid: string; group: ModelGroup }> = {
   ecmwf_ifs: { name: "ECMWF IFS", grid: "9 km", group: "weather" },
   meteofrance_arpege_europe: { name: "ARPEGE", grid: "10 km", group: "weather" },
   dwd_icon_eu_native: { name: "ICON-EU", grid: "7 km", group: "weather" },
   ncep_gfs013: { name: "GFS", grid: "13 km", group: "weather" },
+  dom_wrf: { name: "Cyprus Department of Meteorology WRF", grid: "2.5 km", group: "weather" },
   meteofrance_sea_surface_temperature: { name: "Météo-France", grid: "9 km", group: "marine" },
   ecmwf_ifs04: { name: "ECMWF IFS", grid: "44 km", group: "weather" },
   ecmwf_ifs025: { name: "ECMWF IFS", grid: "25 km", group: "weather" },

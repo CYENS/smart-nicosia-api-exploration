@@ -1005,7 +1005,7 @@ class ForecastGridsJob(Job):
     def requests_per_run(self, counts, cfg):
         from chatbot.fields.datasets import DATASETS
 
-        return float(len(DATASETS))
+        return float(len([d for d in DATASETS if d.fetcher == "bucket"]))
 
     def cost_note(self, counts, cfg):
         return ("One small meta.json a dataset from Open-Meteo's open data bucket, never the "
@@ -1015,6 +1015,107 @@ class ForecastGridsJob(Job):
 
     def call_url(self, endpoint, cfg):
         return f"{cfg.forecast_grids_url}/data/<dataset>/static/meta.json"
+
+
+class DomWrfJob(Job):
+    """The Cyprus Department of Meteorology's own WRF forecast (chatbot/fields/dom_wrf.py): each
+    run, its four GRIB files asked for conditionally through this client, so a run costs four
+    tiny "not modified" answers until a new run is there; the dataset's state keeps it to one
+    ask an hour per file however often the job runs. A new run is drawn for the map and kept on
+    disk with a row in forecast_runs, and its values at every Department station and the
+    airfields go into wrf_points, which nobody else archives. A run the server fetched first
+    (previews) is archived the next time the job runs."""
+
+    name = "dom_wrf"
+    nokia = False
+    calls = ("WRF_MSLP.grb", "WRF_T2m.grb", "WRF_Precipitation.grb", "WRF_W10m.grb")
+    writes = ("forecast_runs", "wrf_points")
+    settings = ("dom_wrf_url",)
+
+    def fetch(self, client, plan, ctx):
+        from chatbot.fields.job import refresh_dom
+
+        result = refresh_dom(client, ctx.cfg, ctx.now)
+        errors = ([ApiError("WRF files", {}, result.get("error") or "failed")]
+                  if result["status"] == "failed" else [])
+        return Fetched(result, errors)
+
+    def store(self, con, fetched, ctx):
+        from chatbot.fields import cache
+        from chatbot.fields.dom_wrf import kept_points
+
+        us = lambda iso: int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()  # noqa: E731
+                             * 1_000_000) if iso else None
+        runs = 0
+        rows = 0
+        for run in reversed(cache.runs("dom_wrf")):
+            m = cache.manifest("dom_wrf", run) or {}
+            run_us = us(m.get("run"))
+            have = con.execute("SELECT count(*) FROM wrf_points WHERE run = make_timestamptz(?)",
+                               [run_us]).fetchone()[0]
+            if have:
+                continue
+            points = kept_points("dom_wrf", run)
+            stats = m.get("stats") or {}
+            db.bulk(
+                con,
+                {"dataset": "VARCHAR", "run": "BIGINT", "available_at": "BIGINT",
+                 "fetched_at": "BIGINT", "source": "VARCHAR", "frames": "INTEGER",
+                 "variables": "INTEGER", "requests": "INTEGER", "bytes": "BIGINT",
+                 "seconds": "DOUBLE"},
+                [("dom_wrf", run_us, us(m.get("available_at")), us(m.get("fetched_at")),
+                  m.get("source"), len(m.get("frames") or []), len(m.get("variables") or []),
+                  int(stats.get("requests") or 0), int(stats.get("bytes") or 0),
+                  float(stats.get("seconds") or 0.0))],
+                """INSERT INTO forecast_runs
+                    SELECT dataset, make_timestamptz(run), make_timestamptz(available_at),
+                           make_timestamptz(fetched_at), source, frames, variables, requests,
+                           bytes, seconds
+                    FROM __SRC__
+                    ON CONFLICT (dataset, run) DO UPDATE SET
+                        available_at = excluded.available_at, fetched_at = excluded.fetched_at,
+                        source = excluded.source, frames = excluded.frames,
+                        variables = excluded.variables, requests = excluded.requests,
+                        bytes = excluded.bytes, seconds = excluded.seconds""",
+                inserts_into="forecast_runs", upsert=True,
+            )
+            runs += 1
+            if not points:
+                continue
+            db.bulk(
+                con,
+                {"run": "BIGINT", "point": "VARCHAR", "valid": "BIGINT", "lead_h": "INTEGER",
+                 "lat": "DOUBLE", "lon": "DOUBLE", "temp_c": "DOUBLE", "wind_u_ms": "DOUBLE",
+                 "wind_v_ms": "DOUBLE", "mslp_hpa": "DOUBLE", "rain_mm": "DOUBLE",
+                 "rain_total_mm": "DOUBLE"},
+                [(p["run"] * 1_000_000, p["point"], p["valid"] * 1_000_000, p["lead_h"], p["lat"],
+                  p["lon"], p["temp_c"], p["wind_u_ms"], p["wind_v_ms"], p["mslp_hpa"],
+                  p["rain_mm"], p["rain_total_mm"]) for p in points],
+                """INSERT INTO wrf_points
+                    SELECT make_timestamptz(run), point, make_timestamptz(valid), lead_h, lat, lon,
+                           temp_c, wind_u_ms, wind_v_ms, mslp_hpa, rain_mm, rain_total_mm
+                    FROM __SRC__
+                    ON CONFLICT (run, point, valid) DO NOTHING""",
+                inserts_into="wrf_points", upsert=True,
+            )
+            rows += len(points)
+        r = fetched.data or {}
+        said = {"fetched": f"run {r.get('run')} read", "current": "no new run",
+                "waiting": "asked within the hour", "busy": "another process is reading it",
+                "incomplete": f"not a whole run yet: {r.get('error')}",
+                "failed": f"failed: {r.get('error')}"}.get(r.get("status"), str(r.get("status")))
+        archived = f"; {runs} run{'s' if runs != 1 else ''} archived, {rows} rows" if runs else ""
+        return Stored(rows + runs, f"Cyprus Met WRF: {said}{archived}")
+
+    def requests_per_run(self, counts, cfg):
+        return 4.0
+
+    def cost_note(self, counts, cfg):
+        return ("Four conditional requests to the Department of Meteorology, never the city's "
+                "platform, answered with a few bytes until a new run is there.")
+
+    def call_url(self, endpoint, cfg):
+        return f"{cfg.dom_wrf_url}{endpoint}"
 
 
 # -- registry ----------------------------------------------------------------------------------
@@ -1041,6 +1142,7 @@ def build_jobs() -> dict[str, Job]:
         SpeedJob(),
         WeatherJob(),
         ForecastGridsJob(),
+        DomWrfJob(),
     ]
     return {j.name: j for j in jobs}
 

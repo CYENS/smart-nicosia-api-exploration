@@ -376,6 +376,7 @@ def test_the_tool_list_keeps_its_order():
         "draw_geometry", "fetch_geodata", "geodesic_buffer",
         "search_accommodation", "get_accommodation_details", "get_accommodation_price_trends",
         "forecast_map", "forecast_at", "forecast_vs_measured",
+        "satellite_map",
         "find_webcams"]
 
 

@@ -102,7 +102,9 @@ function MomentBadge({ entity }: { entity: Entity }) {
   const text = m.note ? `The clock shows ${m.label}. ${m.note}`
     : !m.applies ? `The clock shows ${m.label}; this has no history` : m.known ? `As it was on ${m.label}` : `No record of ${m.label}`
   return (
-    <Badge variant="outline" className={cn("h-6 gap-1.5 px-2.5 text-[12.5px]", m.known || !m.applies ? "border-sodium/40 text-sodium" : "text-muted-foreground")}>
+    <Badge variant="outline" className={cn("h-auto min-h-6 max-w-full gap-1.5 px-2.5 text-[12.5px] whitespace-normal",
+      m.note && "items-start rounded-lg py-1 text-left leading-snug [&>svg]:mt-[3px]", // a sentence wraps, never clipped
+      m.known || !m.applies ? "border-sodium/40 text-sodium" : "text-muted-foreground")}>
       <HistoryIcon data-icon="inline-start" />
       {text}
     </Badge>

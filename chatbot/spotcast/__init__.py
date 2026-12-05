@@ -21,12 +21,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
+from chatbot import gazetteer
+from chatbot.spotcast import compare, sport, tides
 from chatbot.spotcast import places as P
 from chatbot.spotcast import sea_air, table, verify
 from chatbot.spotcast.cache import Cached
 from chatbot.weather_forecast import (
     SPOT_BUDGET, SPOT_DAYS, SPOT_DIR, SPOT_HOURLY, SPOT_MODELS, SPOT_TTL_S, CallBudget, ForecastBusy, WeatherForecastService,
-    call_weight, open_meteo_point, spot_cell, wall,
+    call_weight, instants, open_meteo_point, spot_cell, wall,
 )
 from chatbot.web import WebError, get_json
 
@@ -34,6 +36,7 @@ log = logging.getLogger(__name__)
 GROUND_TTL_S = 30 * 24 * 3600  # a model's ground doesn't move
 INLAND_HEIGHT_M = 400  # higher than this, no sea rows whatever the coast's distance
 SOURCES = ("open_meteo", "open_meteo_marine", "open_meteo_air", "terrain_tiles", "cyprus_places")
+COMPARED = ("wind", "gust", "dir", "temp", "rain")  # what the page's compare blocks show of each model
 
 
 class SpotError(Exception):
@@ -64,9 +67,12 @@ class Spotcast:
 
     # -- the table -------------------------------------------------------------------------------
 
-    def forecast(self, lat: float, lon: float, model: str = table.DEFAULT_MODEL, step: int = 3) -> dict:
+    def forecast(self, lat: float, lon: float, model: str = table.DEFAULT_MODEL, step: int = 3,
+                 sport_rows: bool | None = None) -> dict:
         """The spot table at a point for one model and step, with its place, heights, sea, air,
-        nearest station and notes. Raises SpotError."""
+        nearest station and notes; the four models on its columns and each day's agreement; the
+        kite and sea breeze rows' inputs at a coastal spot (`sport_rows`: None for the beaches
+        tagged for them, True for any coastal spot); the tide near a gauge. Raises SpotError."""
         if not P.inside(lat, lon):
             raise SpotError("That point is outside the forecast's box around Cyprus and its sea.", 400)
         if model not in SPOT_MODELS:
@@ -96,7 +102,7 @@ class Spotcast:
             air, air_note = f_air.result()
             ground, ground_cached = f_ground.result()
         if sea and not sea.pop("_cached"):
-            spent.append(("sea", 1.0))
+            spent.append(("sea", call_weight(SPOT_DAYS, len(sea_air.MARINE_HOURLY))))
         if air and not air.pop("_cached"):
             spent.append(("air", 1.0))
         if ground is not None and not ground_cached:
@@ -105,6 +111,20 @@ class Spotcast:
         body = table.build(name=name, lat=lat, lon=lon, model=model, step=step, hourly=hourly, three=three,
                            sea=sea, air=air, now=now, ground_m=ground, spot_m=own_height)
         notes = body.pop("notes") + [n for n in (sea_note, air_note) if n]
+        shift = body.pop("shift", 0.0)
+        per_model = compare.model_rows(hourly, three, body["columns"], SPOT_MODELS, shift)
+        agree = compare.agreement(body["columns"], per_model)
+        for d in body["days"]:
+            d["agree"] = agree.get(d["date"])
+        tag = gazetteer.sport_spot(lat, lon) if coastal else None
+        sport_block = None
+        if coastal and (sport_rows if sport_rows is not None else tag is not None):
+            sport_block, land_spent = self._sport(lat, lon, name, model, body, per_model, tag)
+            if land_spent:
+                spent.append(("land", 1.0))
+        end_ms = body["columns"][-1]["ms"] if body["columns"] else None
+        tide, tide_spent = tides.build(self.s, self._fetch, self.cache, lat=lat, lon=lon, kind=name.get("kind"),
+                                       coastal=coastal, sea=sea, now=now, end_ms=end_ms)
         m = table.MODELS[model]
         return {
             "id": P.fc_id(lat, lon), "lat": round(lat, 5), "lon": round(lon, 5), **name,
@@ -120,11 +140,73 @@ class Spotcast:
             "air": {"grid": air["grid"]} if air else None,
             "station": self.nearest_station(lat, lon),
             "empty": not body["columns"],
-            "upstream": {"requests": len(spent), "calls": round(sum(w for _, w in spent), 1),
-                         "read": [k for k, _ in spent], "budget_used_this_hour": self.budget.used(),
-                         "budget_per_hour": self.budget.per_hour},
-            "sources": list(SOURCES),
+            "compare": {"models": [{"id": k, "label": table.MODELS[k]["label"], "short": table.MODELS[k]["label"].split(" ")[0]}
+                                   for k in SPOT_MODELS],
+                        "rows": {k: {q: per_model[k][q] for q in COMPARED} for k in SPOT_MODELS}},
+            "sport_ok": bool(coastal and body["columns"]),
+            "sport": sport_block,
+            "tide": tide,
+            "upstream": {"requests": len(spent) + int(tide_spent), "calls": round(sum(w for _, w in spent), 1),
+                         "read": [k for k, _ in spent] + (["tide"] if tide_spent else []),
+                         "budget_used_this_hour": self.budget.used(), "budget_per_hour": self.budget.per_hour},
+            "sources": list(SOURCES) + (["ioc_sea_level"] if tide and tide.get("gauge") else []),
         }
+
+    def _sport(self, lat: float, lon: float, name: dict, model: str, body: dict, per_model: dict,
+               tag: dict | None) -> tuple[dict, bool]:
+        """The sport rows' inputs: which way the shore faces, and the sea breeze hour by hour with
+        each day's span (chatbot/spotcast/sport.py). The kite size is the page's, from the wind
+        and the rider's weight kept on the device. Returns (block, spent a request)."""
+        faces = tag["faces"] if tag and tag.get("faces") is not None else P.facing(lat, lon)
+        cols, days, r = body["columns"], body["days"], body["rows"]
+        land: list = [None] * len(cols)
+        land_from, spent, note = None, False, None
+        if not name["at_sea"] and not name["shore"]:
+            land, land_from = list(r["temp"]), "spot"  # the model's own land cell
+        elif faces is not None and (pt := P.inland(lat, lon, faces)) is not None:
+            try:
+                series, cached = self._land(pt, model)
+                land, land_from, spent = [series.get(c["ms"]) for c in cols], "inland", not cached
+            except ForecastBusy:
+                note = "The land's temperature waits: too many forecasts were asked of Open-Meteo this hour."
+            except (WebError, KeyError, TypeError, ValueError, OSError) as e:
+                log.info("spot: the land behind the shore failed: %s", e)
+                note = "The land's temperature behind the shore could not be loaded; try again in a minute."
+        water = {d["date"]: d.get("water_c") for d in days}
+        sea_c = [water.get(c["day"]) for c in cols]
+        sun = {d["date"]: (d.get("sunrise"), d.get("sunset")) for d in days}
+        levels, aloft, models = [], [], set()
+        for i, c in enumerate(cols):
+            speed, frm, gave = sport.aloft_of(per_model, i)
+            models.update(gave)
+            levels.append(sport.breeze(day=sport.daytime(c["t"], *sun.get(c["day"], (None, None))),
+                                       land_c=land[i], sea_c=sea_c[i], aloft_ms=speed, aloft_from=frm,
+                                       cloud_pct=r["cloud"][i], faces=faces))
+            aloft.append(round(speed, 1) if speed is not None else None)
+        if not note and all(v is None for v in sea_c):
+            note = "There is no sea temperature here, so the sea breeze can't be told."
+        elif not note and land_from is None:
+            note = "There is no land behind this shore to read, so the sea breeze can't be told."
+        return {"tagged": {"name": tag["name"], "sports": tag["sports"]} if tag else None,
+                "faces": faces, "faces_from": "tag" if tag and tag.get("faces") is not None else "outline" if faces is not None else None,
+                "breeze": {"levels": levels, "days": sport.breeze_days(cols, levels), "land_c": [_r1(v) for v in land],
+                           "sea_c": sea_c, "aloft_ms": aloft, "land_from": land_from,
+                           "aloft_models": [table.MODELS[m]["label"] for m in SPOT_MODELS if m in models],
+                           "note": note}}, spent
+
+    def _land(self, pt: tuple[float, float], model: str) -> tuple[dict[int, float], bool]:
+        """The model's 2 m temperature on land behind a shore, hour by hour: one call a cell and
+        model an hour, under the same cap."""
+        cell, clat, clon = spot_cell(*pt)
+
+        def read():
+            raw = open_meteo_point(self.s.open_meteo_url, self.s, self._fetch, clat, clon, models=(model,),
+                                   hourly=("temperature_2m",), days=SPOT_DAYS, budget=self.budget, timeformat="unixtime")
+            return {"grid": [raw.get("latitude"), raw.get("longitude")], "t": instants(raw),
+                    "v": list((raw.get("hourly") or {})["temperature_2m"])}
+
+        value, cached = self.cache.get(f"land_{cell}_{model}", read)
+        return {int(t): v for t, v in zip(value["t"], value["v"]) if isinstance(v, (int, float))}, cached
 
     def _own_height(self, lat: float, lon: float) -> float | None:
         try:
@@ -221,6 +303,10 @@ class Spotcast:
 
     def places(self, q: str, limit: int = 8) -> list[dict]:
         return P.search(q, limit)
+
+
+def _r1(v):
+    return round(float(v), 1) if isinstance(v, (int, float)) else None
 
 
 # -- the one Spotcast of the process -----------------------------------------------------------

@@ -71,5 +71,10 @@ class Domain:
 
 # The island and the sea around it, the default map (docs/weather-forecast-maps.md).
 CYPRUS = Domain("cyprus", "Cyprus and its seas", 31.5, 33.8, 35.2, 36.3, 0.05)
+# The same box on a lattice two and a half times finer, for a model sharper than 5 km (the
+# Department of Meteorology's 2.5 km WRF): finer than its own grid both ways, so drawing it here
+# keeps every detail it has. The same box, so the land and terrain textures fit it unchanged, and
+# every point of the 0.05 degree lattice is a point of this one's box.
+CYPRUS_FINE = Domain("cyprus_2km", "Cyprus and its seas, 2 km", 31.5, 33.8, 35.2, 36.3, 0.02)
 
-DOMAINS: dict[str, Domain] = {d.id: d for d in (CYPRUS,)}
+DOMAINS: dict[str, Domain] = {d.id: d for d in (CYPRUS, CYPRUS_FINE)}

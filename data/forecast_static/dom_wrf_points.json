@@ -1,0 +1,397 @@
+{
+ "about": "Where the Department of Meteorology's WRF run is kept in the twin's memory (wrf_points): its weather stations, from CyDoM.xml, and the airfields. Rebuild with python -m chatbot.fields.dom_wrf points <CyDoM.xml>.",
+ "points": [
+  {
+   "id": "met-ACHNA",
+   "code": "ACHNA",
+   "name": "Achna",
+   "lat": 35.025506,
+   "lon": 33.774431
+  },
+  {
+   "id": "met-AGROS",
+   "code": "AGROS",
+   "name": "Agros",
+   "lat": 34.914875,
+   "lon": 33.015667
+  },
+  {
+   "id": "met-AKAMAS",
+   "code": "AKAMAS",
+   "name": "Akamas",
+   "lat": 35.025974,
+   "lon": 32.328942
+  },
+  {
+   "id": "met-ALONOUDI",
+   "code": "ALONOUDI",
+   "name": "Alonoudi",
+   "lat": 34.929486,
+   "lon": 32.701203
+  },
+  {
+   "id": "met-AMARGETI",
+   "code": "AMARGETI",
+   "name": "Amargeti",
+   "lat": 34.826117,
+   "lon": 32.588903
+  },
+  {
+   "id": "met-ASTROMERITIS",
+   "code": "ASTROMERITIS",
+   "name": "Astromeritis",
+   "lat": 35.133047,
+   "lon": 33.022022
+  },
+  {
+   "id": "met-ATHALASSA",
+   "code": "ATHALASSA",
+   "name": "Athalassa",
+   "lat": 35.140957,
+   "lon": 33.396579
+  },
+  {
+   "id": "met-ATHIENOU",
+   "code": "ATHIENOU",
+   "name": "Athienou",
+   "lat": 35.050233,
+   "lon": 33.5423
+  },
+  {
+   "id": "met-AVDIMOU",
+   "code": "AVDIMOU",
+   "name": "Avdimou",
+   "lat": 34.684372,
+   "lon": 32.757369
+  },
+  {
+   "id": "met-CAVO_GRECO",
+   "code": "CAVO_GRECO",
+   "name": "Cape Greco",
+   "lat": 34.971012,
+   "lon": 34.070785
+  },
+  {
+   "id": "met-CHROMIO",
+   "code": "CHROMIO",
+   "name": "Chromio",
+   "lat": 34.942961,
+   "lon": 32.865531
+  },
+  {
+   "id": "met-CYTASAT",
+   "code": "CYTASAT",
+   "name": "Cytasat",
+   "lat": 34.861263,
+   "lon": 33.382527
+  },
+  {
+   "id": "met-EPTAGONEIA",
+   "code": "EPTAGONEIA",
+   "name": "Eptagoneia",
+   "lat": 34.847256,
+   "lon": 33.143372
+  },
+  {
+   "id": "met-FANEROMENI",
+   "code": "FANEROMENI",
+   "name": "Faneromeni",
+   "lat": 34.9116,
+   "lon": 33.630056
+  },
+  {
+   "id": "met-FARMAKAS",
+   "code": "FARMAKAS",
+   "name": "Farmakas",
+   "lat": 34.920939,
+   "lon": 33.134239
+  },
+  {
+   "id": "met-FRENAROS",
+   "code": "FRENAROS",
+   "name": "Frenaros",
+   "lat": 35.0424,
+   "lon": 33.917615
+  },
+  {
+   "id": "met-KALAVASOS",
+   "code": "KALAVASOS",
+   "name": "Kalavasos",
+   "lat": 34.804469,
+   "lon": 33.263475
+  },
+  {
+   "id": "met-KALOPANAYIOTIS",
+   "code": "KALOPANAYIOTIS",
+   "name": "Kalopanayiotis",
+   "lat": 35.005339,
+   "lon": 32.826269
+  },
+  {
+   "id": "met-KAMPOS",
+   "code": "KAMPOS",
+   "name": "Kampos",
+   "lat": 35.072153,
+   "lon": 32.774028
+  },
+  {
+   "id": "met-KANNAVIOU",
+   "code": "KANNAVIOU",
+   "name": "Kannaviou",
+   "lat": 34.929786,
+   "lon": 32.585967
+  },
+  {
+   "id": "met-KATHIKAS",
+   "code": "KATHIKAS",
+   "name": "Kathikas",
+   "lat": 34.914097,
+   "lon": 32.412314
+  },
+  {
+   "id": "met-KEPNIC",
+   "code": "KEPNIC",
+   "name": "KEPNIC",
+   "lat": 35.152389,
+   "lon": 33.312281
+  },
+  {
+   "id": "met-KILANI",
+   "code": "KILANI",
+   "name": "Kilani",
+   "lat": 34.843888,
+   "lon": 32.844472
+  },
+  {
+   "id": "met-KORNOS",
+   "code": "KORNOS",
+   "name": "Kornos",
+   "lat": 34.913122,
+   "lon": 33.402211
+  },
+  {
+   "id": "met-KOURIS",
+   "code": "KOURIS",
+   "name": "Kouris",
+   "lat": 34.722911,
+   "lon": 32.922436
+  },
+  {
+   "id": "met-KPYRGOS",
+   "code": "KPYRGOS",
+   "name": "Kato Pyrgos",
+   "lat": 35.181564,
+   "lon": 32.687097
+  },
+  {
+   "id": "met-KYPEROUNTA",
+   "code": "KYPEROUNTA",
+   "name": "Kyperounta",
+   "lat": 34.949167,
+   "lon": 32.9825
+  },
+  {
+   "id": "met-LCLK",
+   "code": "LCLK",
+   "name": "Larnaca airport",
+   "lat": 34.873476,
+   "lon": 33.617338
+  },
+  {
+   "id": "met-LCPH",
+   "code": "LCPH",
+   "name": "Paphos airport",
+   "lat": 34.715442,
+   "lon": 32.479072
+  },
+  {
+   "id": "met-LEFKARA",
+   "code": "LEFKARA",
+   "name": "Lefkara",
+   "lat": 34.895842,
+   "lon": 33.292878
+  },
+  {
+   "id": "met-LEFKOSIA",
+   "code": "LEFKOSIA",
+   "name": "Lefkosia",
+   "lat": 35.164367,
+   "lon": 33.356072
+  },
+  {
+   "id": "met-LIMASSOL",
+   "code": "LIMASSOL",
+   "name": "Limassol port",
+   "lat": 34.645719,
+   "lon": 33.003984
+  },
+  {
+   "id": "met-LINOU",
+   "code": "LINOU",
+   "name": "Linou",
+   "lat": 35.067777,
+   "lon": 32.898208
+  },
+  {
+   "id": "met-LYSOS",
+   "code": "LYSOS",
+   "name": "Lysos",
+   "lat": 35.011868,
+   "lon": 32.528019
+  },
+  {
+   "id": "met-MALLIA",
+   "code": "MALLIA",
+   "name": "Mallia",
+   "lat": 34.815856,
+   "lon": 32.785175
+  },
+  {
+   "id": "met-MAMMARI",
+   "code": "MAMMARI",
+   "name": "Mammari",
+   "lat": 35.172358,
+   "lon": 33.214878
+  },
+  {
+   "id": "met-MATHIATIS",
+   "code": "MATHIATIS",
+   "name": "Mathiatis",
+   "lat": 34.9611,
+   "lon": 33.331
+  },
+  {
+   "id": "met-PANAGIA_BRIDGE",
+   "code": "PANAGIA_BRIDGE",
+   "name": "Panagia bridge",
+   "lat": 35.017603,
+   "lon": 33.082378
+  },
+  {
+   "id": "met-PAPHOS",
+   "code": "PAPHOS",
+   "name": "Paphos",
+   "lat": 34.779431,
+   "lon": 32.438547
+  },
+  {
+   "id": "met-PAREKLISIA",
+   "code": "PAREKLISIA",
+   "name": "Pareklisia",
+   "lat": 34.738835,
+   "lon": 33.159022
+  },
+  {
+   "id": "met-PENTAKOMO",
+   "code": "PENTAKOMO",
+   "name": "Pentakomo",
+   "lat": 34.707635,
+   "lon": 33.261697
+  },
+  {
+   "id": "met-PLATANIA",
+   "code": "PLATANIA",
+   "name": "Platania",
+   "lat": 34.947783,
+   "lon": 32.925819
+  },
+  {
+   "id": "met-POLIS",
+   "code": "POLIS",
+   "name": "Polis",
+   "lat": 35.04195,
+   "lon": 32.437228
+  },
+  {
+   "id": "met-POLYSTYPOS",
+   "code": "POLYSTYPOS",
+   "name": "Polystypos",
+   "lat": 34.944042,
+   "lon": 33.018864
+  },
+  {
+   "id": "met-PRODROMOS",
+   "code": "PRODROMOS",
+   "name": "Prodromos",
+   "lat": 34.949912,
+   "lon": 32.830595
+  },
+  {
+   "id": "met-PYRGOS",
+   "code": "PYRGOS",
+   "name": "Pyrgos",
+   "lat": 35.141541,
+   "lon": 32.616321
+  },
+  {
+   "id": "met-SAITTAS",
+   "code": "SAITTAS",
+   "name": "Saittas",
+   "lat": 34.863208,
+   "lon": 32.911383
+  },
+  {
+   "id": "met-TAMASOS",
+   "code": "TAMASOS",
+   "name": "Tamasos",
+   "lat": 35.017289,
+   "lon": 33.249175
+  },
+  {
+   "id": "met-TEPAK",
+   "code": "TEPAK",
+   "name": "TEPAK, Limassol",
+   "lat": 34.67696,
+   "lon": 33.037545
+  },
+  {
+   "id": "met-TRIPILOS",
+   "code": "TRIPILOS",
+   "name": "Tripilos",
+   "lat": 34.989353,
+   "lon": 32.681764
+  },
+  {
+   "id": "met-TROODOS",
+   "code": "TROODOS",
+   "name": "Troodos",
+   "lat": 34.924542,
+   "lon": 32.881496
+  },
+  {
+   "id": "met-XYLIATOS",
+   "code": "XYLIATOS",
+   "name": "Xyliatos",
+   "lat": 35.014092,
+   "lon": 33.049203
+  },
+  {
+   "id": "met-XYLOPHAGOU",
+   "code": "XYLOPHAGOU",
+   "name": "Xylophagou",
+   "lat": 34.977811,
+   "lon": 33.837989
+  },
+  {
+   "id": "met-ZYGI",
+   "code": "ZYGI",
+   "name": "Zygi",
+   "lat": 34.741325,
+   "lon": 33.3271
+  },
+  {
+   "id": "airport-LCRA",
+   "code": "LCRA",
+   "name": "RAF Akrotiri",
+   "lat": 34.5904,
+   "lon": 32.9879
+  },
+  {
+   "id": "airport-LCEN",
+   "code": "LCEN",
+   "name": "Ercan",
+   "lat": 35.1547,
+   "lon": 33.4961
+  }
+ ]
+}
