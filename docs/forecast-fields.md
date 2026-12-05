@@ -164,7 +164,9 @@ every 3 hours, 6.7 MB a run. One run a day seen: 00 UTC, written at 06:09 UTC on
 - `GET /api/fields/static/{name}`: `cyprus_land.png`, `cyprus_terrain.png`,
   `cyprus_height_<model>.png`, `cyprus_static.json`.
 - A second domain, `cyprus_2km`: the same box at 0.02 degree (186 by 126), the lattice of a model
-  sharper than 5 km (the Cyprus Met WRF). A model names its lattice in the catalogue (`lattice`);
+  sharper than 5 km (the Cyprus Met WRF). A model names its lattice in the catalogue (`lattice`),
+  and its own words for a field where the legend's usual ones don't hold (`field_notes`: the
+  WRF's wind is the value at each frame);
   any model's strips can be asked for on either domain, drawn bilinearly on the other.
 
 ## Lines over the fields

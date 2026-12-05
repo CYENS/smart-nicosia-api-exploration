@@ -45,6 +45,9 @@ class Dataset:
     note: str = ""
     fetcher: str = "bucket"  # bucket: Open-Meteo's open data; dom: chatbot/fields/dom_wrf.py
     lattice: str | None = None  # the domain whose lattice it is kept on; None: CYPRUS
+    # What a variable is in this model when the legend's usual words don't hold (the WRF's wind
+    # is the value at each frame, not the hour's mean): {variable: one sentence}.
+    field_notes: dict[str, str] = field(default_factory=dict)
 
     def public(self) -> dict:
         return {
@@ -61,6 +64,7 @@ class Dataset:
             "variables": list(self.recipes),
             "note": self.note or None,
             "lattice": self.lattice or "cyprus",
+            "field_notes": self.field_notes or None,
         }
 
 
@@ -181,7 +185,8 @@ DOM_WRF = Dataset(
      "precip": Recipe("rate", ("rain",)), "precip_accum": Recipe("accum", ("rain",)),
      "mslp": direct("mslp")},
     note="The Department's own WRF-ARW run over the island: 2.5 km, every 3 hours to 5 days",
-    fetcher="dom", lattice="cyprus_2km")
+    fetcher="dom", lattice="cyprus_2km",
+    field_notes={"wind10m": "The wind at the moment of each frame, 10 m above the ground."})
 
 # The weather models in the order the model picker lists them: the default first.
 DATASETS: tuple[Dataset, ...] = (
