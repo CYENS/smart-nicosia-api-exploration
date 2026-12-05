@@ -15,6 +15,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useClock } from "@/lib/clock"
+import { setSnowTrial, useSnow } from "@/lib/snow/store"
 import { setName, useWatch } from "@/lib/watch/store"
 import { setNotify, useNotify } from "@/lib/watch/stream"
 import { RAIN_TUNING_RANGE, conditionsOf, type RainTuning } from "@/lib/weather/look"
@@ -102,15 +103,20 @@ export function WeatherSettings() {
   const still = useWeatherMap((s) => s.still)
   const sound = useWeatherMap((s) => s.sound.on)
   const past = useClock((s) => s.at !== null)
+  const snowTrial = useSnow((s) => s.trial)
   const tryId = useId()
-  // However the section closes (another section, Esc, the window closing), the trial ends.
+  // However the section closes (another section, Esc, the window closing), a rain trial ends.
+  // The snow trial stays until it is switched back or ended from its line on the Outside card,
+  // so Troodos can be visited with it; it is never remembered.
   useEffect(() => () => setRainTrial(null), [])
   const moment = past ? "at the clock's moment" : "now"
   const hint = !on
     ? "Turn on the weather to see the rain"
-    : trial
-      ? TRIAL_HINTS[trial]
-      : raining ? `The rain as it is ${moment}` : `No rain ${moment}: try light or heavy rain to see a change`
+    : snowTrial
+      ? "Snow over Troodos above 1,400 m (not Nicosia's weather). It stays when these settings close: end it here or on the Outside card"
+      : trial
+        ? TRIAL_HINTS[trial]
+        : raining ? `The rain as it is ${moment}` : `No rain ${moment}: try light or heavy rain, or snow on Troodos, to see a change`
   const flashHint = still
     ? "Off while your device asks for less motion"
     : flashes
@@ -140,13 +146,20 @@ export function WeatherSettings() {
             size="sm"
             spacing={0}
             disabled={!on}
-            value={[trial ?? "actual"]}
-            onValueChange={(v) => { if (v[0]) setRainTrial(v[0] === "actual" ? null : (v[0] as RainTrial)) }}
+            className="flex-wrap"
+            value={[snowTrial ? "snow" : trial ?? "actual"]}
+            onValueChange={(v) => {
+              const pick = v[0]
+              if (!pick) return
+              setSnowTrial(pick === "snow")
+              setRainTrial(pick === "actual" || pick === "snow" ? null : (pick as RainTrial))
+            }}
           >
             <ToggleGroupItem value="actual">Actual</ToggleGroupItem>
             <ToggleGroupItem value="light">Light rain</ToggleGroupItem>
             <ToggleGroupItem value="heavy">Heavy rain</ToggleGroupItem>
             <ToggleGroupItem value="storm">Storm</ToggleGroupItem>
+            <ToggleGroupItem value="snow">Snow on Troodos</ToggleGroupItem>
           </ToggleGroup>
         </Row>,
         ...SLIDERS.map((s) => <TuningRow key={s.key} which={s.key} label={s.label} description={s.description} disabled={!on} />),

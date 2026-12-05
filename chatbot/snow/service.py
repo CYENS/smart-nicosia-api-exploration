@@ -717,9 +717,10 @@ class Snow:
 
     def _mask(self, fine: Fine | None, measured: list[Station]) -> dict | None:
         """The snowing ground for the flakes, on the terrain lattice, cropped to where snow falls:
-        the rate (cm/h, times 100), the height above the snow line (m; snow where it is 0 or
-        more, so the page can draw the edge between points), the ground (m) and the wind at 10 m
-        (m/s, times 10, east and north). Rows run north to south."""
+        what falls as cm of snow an hour (times 100; snow only at or above the snow line), the
+        height above the snow line (m; snow where it is 0 or more, so the page draws the edge
+        between points along the terrain), the ground (m) and the wind at 10 m (m/s, times 10,
+        east and north). Rows run north to south."""
         if fine is None:
             g = self._geo()
             shape = g["ground"].shape
@@ -729,20 +730,26 @@ class Snow:
             v = np.zeros(shape)
             lat, lon, ground, land = g["lat"], g["lon"], g["ground"], g["land"]
         else:
-            rate, above = fine.rate.copy(), fine.above.copy()
+            # What falls, as snow: the edge is the snow line's (above), not where the rate stops.
+            falls = fine.land & (fine.precip >= rule.PRECIP_MIN_MM_H)
+            rate, above = np.where(falls, fine.precip * rule.SNOW_CM_PER_MM, 0.0), fine.above.copy()
             u, v, lat, lon, ground, land = fine.u, fine.v, fine.lat, fine.lon, fine.ground, fine.land
         # A station measuring snow brings it to the ground around it, up from its own snow line,
         # where the model has none.
         for s in measured:
             if s.dew_c is None:
                 continue
-            line = self._station_line(s)
+            # The station measures snow on its own ground, whatever its wet bulb says.
+            line = min(self._station_line(s), s.ground_m - 10)
             la, lo = np.meshgrid(lat, lon, indexing="ij")
             d = np.hypot((la - s.lat) * 111.2, (lo - s.lon) * 111.2 * math.cos(math.radians(s.lat)))
             near = (d <= 12) & land
             r = (s.precip_1h_mm or 0) * rule.SNOW_CM_PER_MM * np.clip((12 - d) / 4, 0, 1)
             rate = np.where(near, np.maximum(rate, r), rate)
             above = np.where(near, np.maximum(above, ground - line), above)
+        on = (rate > 0) & (above >= 0) & land
+        if not on.any():
+            return None
         on = (rate > 0) & (above > -250) & land
         if not on.any():
             return None
@@ -761,7 +768,7 @@ class Snow:
                      round(float(lat[r0]), 4)],
             "step": FINE_STEP, "nx": int(c1 - c0), "ny": int(r1 - r0),
             "layout": "row 0 is the north edge; each value is at a lattice point (bbox holds the outermost points)",
-            "rate_cm_h_x100": ints(np.where(on | (rate > 0), rate, 0), 100, 0, 2000),
+            "rate_cm_h_x100": ints(rate, 100, 0, 2000),
             "above_m": np.clip(np.rint(np.where(keep, above[sl], ABOVE_FLOOR_M)), ABOVE_FLOOR_M, 4000).astype(int).ravel().tolist(),
             "ground_m": ints(ground, 1, 0, 3000),
             "wind_ms_x10": {"u": ints(u, 10, -600, 600), "v": ints(v, 10, -600, 600)},

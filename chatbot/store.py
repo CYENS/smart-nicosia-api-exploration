@@ -36,6 +36,8 @@ STATE_COLORS: dict[str, str] = {
     # Accommodation price tiers (search_accommodation).
     "budget": "#22c55e", "midrange": "#38bdf8", "upscale": "#a855f7",
     "luxury": "#ffae45", "directory": "#94a3b8",
+    # Snow on Cyprus (get_snow): where it falls, and the places where it doesn't.
+    "snowing": "#dbe9ff", "dry": "#8798b0",
 }
 
 

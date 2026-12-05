@@ -73,6 +73,7 @@ export const TOOL_LABELS: Record<string, string> = {
   satellite_map: "Reading the satellite", // the sky from space (chatbot/tools/satellite.py)
   // The weather forecast over Cyprus (chatbot/tools/forecast.py).
   forecast_map: "Reading the forecast map", forecast_at: "Reading the spot forecast",
+  get_snow: "Looking for snow on Troodos",
   forecast_vs_measured: "Checking the forecast against the station",
   find_webcams: "Finding webcams",
 }
