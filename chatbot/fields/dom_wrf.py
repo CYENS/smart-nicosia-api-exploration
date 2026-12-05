@@ -33,7 +33,7 @@ steps than its siblings: the run is not taken, the last good run stays up with i
 next hour tries again. A model is never replaced by another.
 
 **What is left out.** The run's first frame (its analysis) holds a sea level pressure that
-departs from its own next frame by more than 10 hPa over 200 points and up to 140 hPa over the
+departs from its own next frame by more than 10 hPa over 200 points and up to 78 hPa over the
 Taurus: the model has not settled. That frame's pressure is left out, so isobars start at 3 hours;
 its wind, temperature and rain are kept. Rain over a step is the difference of two accumulations,
 so the first frame has none, and a difference below zero (packing noise) counts as no rain. No
