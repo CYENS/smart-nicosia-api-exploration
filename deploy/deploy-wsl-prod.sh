@@ -42,13 +42,23 @@ if [ "$SKIP_PULL" = "1" ]; then
     exit 1
   fi
 else
+  # Pull through a throwaway Docker config, never the runner user's own. A login stored there
+  # outlives this job, and once the job's token expires ghcr.io answers every later pull with
+  # "denied", even for the public base image the next build starts from. The throwaway config
+  # sits in a private temp folder and is removed as soon as the pull is done.
+  pull_config=$(mktemp -d)
+  trap 'rm -rf "$pull_config"' EXIT
+
   if [ -n "$GHCR_TOKEN" ]; then
-    echo "==> Logging in to ghcr.io..."
-    printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
+    echo "==> Logging in to ghcr.io for this pull only..."
+    printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$pull_config" docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
   fi
 
   echo "==> Pre-pulling $TARGET_IMAGE while production stays live..."
-  docker pull "$TARGET_IMAGE"
+  DOCKER_CONFIG="$pull_config" docker pull "$TARGET_IMAGE"
+
+  rm -rf "$pull_config"
+  trap - EXIT
 fi
 
 prev_image=$(docker inspect --format '{{.Config.Image}}' nicosia-chatbot-1 2>/dev/null || true)
