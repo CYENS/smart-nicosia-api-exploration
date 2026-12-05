@@ -145,8 +145,17 @@ function opacityNow() {
   return map ? pictureOpacity(map.getZoom(), satelliteOption(), useMapUi.getState().basemap === "day" ? "day" : "night") : 1
 }
 
+// On the Day map the infrared's white cloud would be faint on the light ground: it turns grey there.
+function syncBrightness(map: MlMap) {
+  const max = satelliteOption() === "infrared" && useMapUi.getState().basemap === "day" ? 0.58 : 1
+  for (const k of ["a", "b"] as Slot[]) {
+    if (map.getLayer(LAYER[k]) && map.getPaintProperty(LAYER[k], "raster-brightness-max") !== max) map.setPaintProperty(LAYER[k], "raster-brightness-max", max)
+  }
+}
+
 function setOpacity(map: MlMap, k: Slot, value: number, ms: number) {
   if (!map.getLayer(LAYER[k])) return
+  syncBrightness(map)
   map.setPaintProperty(LAYER[k], "raster-opacity-transition", { duration: ms, delay: 0 })
   map.setPaintProperty(LAYER[k], "raster-opacity", value)
 }
