@@ -130,6 +130,12 @@ function OverlaySection({ sh }: { sh: Shown }) {
 
 // -- the model -------------------------------------------------------------------------------------------
 
+// "Hourly" or "Every 3 hours", for a model whose steps never change.
+function firstStep(times: number[]) {
+  const h = Math.round((times[1] - times[0]) / 3600e3)
+  return h <= 1 ? "Hourly" : `Every ${h} hours`
+}
+
 function modelStatus(m: ModelRun) {
   if (m.times.length) return m.stale ? "stale" : null
   if (m.status === "fetching") return "reading"
@@ -167,6 +173,7 @@ function ModelSection({ sh }: { sh: Shown }) {
         <p className="text-[12.5px] leading-snug text-muted-foreground" aria-live="polite">
           {modelCaption(sh.model)}.
           {coarser.length ? ` Hourly to ${fmtMoment(coarser[0].t)}, then every ${coarser[0].everyH} hours` : ""}
+          {!coarser.length && sh.model.times.length > 1 ? ` ${firstStep(sh.model.times)}` : ""}
           {sh.model.times.length ? `${coarser.length ? "," : ""} to ${fmtMoment(sh.model.times[sh.model.times.length - 1])}.` : ""}
         </p>
       )}

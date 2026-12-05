@@ -11,6 +11,7 @@ from collector import db, scheduler
 from collector.config import DEFAULT_JOBS
 from collector.jobs import JOBS
 from collector.status import collect_status, render_status
+import dom_wrf_fake
 import fields_fake
 from conftest import load, sample, utc
 
@@ -65,6 +66,8 @@ def city(api):
     api.on("forecast", load("weather/open_meteo_forecast_2026-10-18.json"))
     api.on("air-quality", load("weather/open_meteo_air_2026-10-18.json"))
     api.on("meta.json", lambda p: fields_fake.meta())  # the forecast grids' open data bucket
+    for name in dom_wrf_fake.FILES:  # the Department of Meteorology's WRF files
+        api.on(name, lambda h, n=name: dom_wrf_fake.fixture(n))
     return api
 
 
@@ -221,8 +224,9 @@ def test_status_reports_health(cfg, client, city):
     s = collect_status(cfg, NOW + timedelta(minutes=2))
     text = render_status(s, cfg)
     assert "stream" in text and "telemetry" in text and "Errors in the last 24 h: 0" in text
-    # NAP, weather, air, and a meta.json for each of the nine forecast grid datasets
-    assert s["requests_24h"]["nokia"] > 700 and s["requests_24h"]["other"] == 12
+    # NAP, weather, air, a meta.json for each of the nine forecast grid datasets, and the four
+    # files of the Department of Meteorology's WRF
+    assert s["requests_24h"]["nokia"] > 700 and s["requests_24h"]["other"] == 16
     by_table = {t["table"]: t["rows"] for t in s["tables"]}
     assert by_table["devices"] == 740 and by_table["telemetry"] > 0
     json.dumps(s, default=str)

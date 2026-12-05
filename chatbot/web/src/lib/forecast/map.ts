@@ -11,7 +11,7 @@
 import type { LayerSpecification, Map as MlMap } from "maplibre-gl"
 
 import { FRAME_MS, fmtMoment, setForecastStep, useClock } from "@/lib/clock"
-import { modelById, modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
+import { domainFor, modelById, modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
 import {
   cellValue, frameSet, getSet, hasFrames, onFrames, onFreed, peak, progress, sampleAt, touch, want, type FrameSet,
 } from "@/lib/forecast/frames"
@@ -141,7 +141,7 @@ function stepHours(times: number[], i: number) {
 function specFor(sh: Shown, cat: Catalog, colourBlind: boolean, total: boolean): { spec: FieldSpec; ramp: Ramp; set: FrameSet } | null {
   const v = sh.variable, m = sh.model
   if (!v || !m) return null
-  const domain = cat.domains[v.domain] ?? Object.values(cat.domains)[0]
+  const domain = domainFor(cat, v, m)
   if (!domain) return null
   const set = frameSet(domain, v, m)
   const ramp = rampFor(sh.option.ramp, colourBlind)
@@ -570,7 +570,7 @@ function framesFor(a: Attached, variable: string, opts: { model?: string } = {})
   }
   const model = pick(opts.model) ?? pick(current?.set.model.id) ?? v.models.map(pick).find((m) => !!m) ?? null
   if (!model) return null
-  const domain = cat.domains[v.domain] ?? Object.values(cat.domains)[0]
+  const domain = domainFor(cat, v, model)
   if (!domain) return null
   const set = frameSet(domain, v, model)
   if (!a.sets.has(set)) { a.sets.add(set); want(set, moment()) }

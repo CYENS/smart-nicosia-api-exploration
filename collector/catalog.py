@@ -62,6 +62,7 @@ SETTING_LABELS: dict[str, str] = {
     "open_meteo_air_url": "Air model address",
     "weather_catchup_days": "Catches up at most (days)",
     "forecast_grids_url": "Open data bucket address",
+    "dom_wrf_url": "Department of Meteorology forecast address",
     "timeout_s": "Gives up on a request after (seconds)",
     "max_retries": "Retries after a failed request",
     "request_delay_s": "Pause between requests (seconds)",
@@ -244,6 +245,21 @@ JOB_INFO: dict[str, JobInfo] = {
         "over the island's box, in small pieces. The open data is free and needs no key, and it "
         "doesn't spend the public weather service's daily allowance.",
         "open_meteo_bucket", "Weather"),
+    "dom_wrf": JobInfo(
+        "Cyprus Met forecast",
+        "The Department of Meteorology's own 2.5 km forecast",
+        "The Department of Meteorology's WRF run over the island every 3 hours to five days: "
+        "wind, temperature, rain and pressure, drawn for the forecast map. Once a run, its "
+        "values at every Department weather station and the airfields are kept in the memory, "
+        "about 2,300 rows a day that nobody else archives.",
+        "The forecast map's sharpest model over the island, and later the forecast measured "
+        "against what the stations saw.",
+        "Each run, the twin asks the Department's server whether its four forecast files have "
+        "changed since it last looked, which costs nothing when they haven't, and never more than "
+        "once an hour. When a new run is there, it reads the four files, about 7 MB. The files "
+        "are open data and need no key, and it isn't the city's platform, so it costs the budget "
+        "nothing.",
+        "model_dom_wrf", "Weather"),
 }
 
 # Live feeds the twin shows but no collector keeps yet: the page lists them so the gap is seen.

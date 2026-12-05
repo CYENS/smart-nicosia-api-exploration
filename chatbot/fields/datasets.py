@@ -43,6 +43,8 @@ class Dataset:
     provider: str | None = None  # chatbot/weather_forecast.py provider id
     heights: bool = False  # has static/HSURF.om, the height of its ground
     note: str = ""
+    fetcher: str = "bucket"  # bucket: Open-Meteo's open data; dom: chatbot/fields/dom_wrf.py
+    lattice: str | None = None  # the domain whose lattice it is kept on; None: CYPRUS
 
     def public(self) -> dict:
         return {
@@ -58,6 +60,7 @@ class Dataset:
             "source": self.source_id,
             "variables": list(self.recipes),
             "note": self.note or None,
+            "lattice": self.lattice or "cyprus",
         }
 
 
@@ -165,6 +168,21 @@ SEA_AND_AIR: tuple[Dataset, ...] = (
             note="Generated using Copernicus Atmosphere Monitoring Service information"),
 )
 
+# The Cyprus Department of Meteorology's own WRF-ARW forecast, fetched from its WIS2 files rather
+# than the bucket (chatbot/fields/dom_wrf.py). Grid only: it has no point API, so it is not a
+# provider of chatbot/weather_forecast.py, whose providers the admin can make the point forecast.
+# Four quantities, every 3 hours to 120 hours, kept on the 0.02 degree lattice; no ground height
+# is published with it, so its temperature is the model's own at its 2.5 km ground.
+DOM_WRF = Dataset(
+    "dom_wrf", "Cyprus Department of Meteorology WRF 2.5 km", "Cyprus Met WRF 2.5 km",
+    "atmosphere", "mercator", 2.5, ((120, 3),), "Cyprus Department of Meteorology",
+    "WMO WIS2 core data: free and unrestricted, attribution requested", "model_dom_wrf",
+    {"wind10m": Recipe("vector", ("u10", "v10")), "temp2m": direct("t2m"),
+     "precip": Recipe("rate", ("rain",)), "precip_accum": Recipe("accum", ("rain",)),
+     "mslp": direct("mslp")},
+    note="The Department's own WRF-ARW run over the island: 2.5 km, every 3 hours to 5 days",
+    fetcher="dom", lattice="cyprus_2km")
+
 # The weather models in the order the model picker lists them: the default first.
 DATASETS: tuple[Dataset, ...] = (
     *(_from_provider(p) for p in sorted(
@@ -172,6 +190,7 @@ DATASETS: tuple[Dataset, ...] = (
         key=lambda p: ("ecmwf_ifs", "meteofrance_arpege_europe", "dwd_icon_eu_native",
                        "ncep_gfs013").index(p.grid_dataset)
         if p.grid_dataset in ATMOSPHERE_RECIPES else 99)),
+    DOM_WRF,
     *SEA_AND_AIR,
 )
 

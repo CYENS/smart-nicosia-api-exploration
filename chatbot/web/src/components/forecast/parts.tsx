@@ -114,7 +114,9 @@ export function useNotes(sh: Shown | null) {
   void at; void now; void range // the rain total's span follows the clock
   if (!sh) return []
   const notes = [...sh.option.notes]
-  if (sh.option.lapse) notes.push("Adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, clear nights valleys can be colder than shown.")
+  // A model that publishes no ground height (the Department's WRF) is drawn as it is.
+  if (sh.option.lapse && sh.model && !sh.model.heights) notes.push(`${sh.model.short} gives no ground height, so this is its own temperature at its ${sh.model.grid || "own"} ground, not adjusted for height.`)
+  else if (sh.option.lapse) notes.push("Adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, clear nights valleys can be colder than shown.")
   if (sh.option.total) {
     const span = totalSpan()
     if (span.to > span.from) notes.unshift(`Rain added up from ${fmtMoment(span.from)} to ${fmtMoment(span.to)}.`)
