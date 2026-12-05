@@ -50,6 +50,8 @@ export type ModelRun = {
   credit: string | null
   note: string | null // the server's line on the run: "ECMWF 9 km, run of 06:00 UTC, 5 hours old"
   source: string | null // its entry in the data sources (chatbot/sources.py)
+  domain: string | null // the lattice its strips are drawn on, when not the variable's (a finer one for a sharper model)
+  fieldNotes: Record<string, string> // what a variable is in this model when the legend's usual words don't hold
 }
 
 export type Catalog = {
@@ -185,6 +187,9 @@ export function readCatalog(raw: any): Catalog {
       credit: entry.credit ? String(entry.credit) : null,
       note: entry.note ? String(entry.note) : null,
       source: entry.source ? String(entry.source) : null,
+      domain: entry.lattice ? String(entry.lattice) : null,
+      fieldNotes: entry.field_notes && typeof entry.field_notes === "object"
+        ? Object.fromEntries(Object.entries(entry.field_notes).map(([k, v]) => [k, String(v)])) : {},
     }
   })
   // A variable that names no models is served by every model in its group (the weather's, or
@@ -209,6 +214,13 @@ export function readCatalog(raw: any): Catalog {
     credit: raw?.credit ? String(raw.credit) : null,
     defaultModel: raw?.default_model ? String(raw.default_model) : null,
   }
+}
+
+// The lattice a model's strips of a variable are drawn on: the model's own when the catalogue
+// names one (the Department's 2.5 km WRF is kept on a 0.02 degree lattice over the same box),
+// else the variable's.
+export function domainFor(c: Catalog, v: Pick<Variable, "domain">, m: Pick<ModelRun, "domain"> | null | undefined): Domain | null {
+  return (m?.domain ? c.domains[m.domain] : undefined) ?? c.domains[v.domain] ?? Object.values(c.domains)[0] ?? null
 }
 
 export function modelById(c: Catalog | null, id: string | null | undefined) {

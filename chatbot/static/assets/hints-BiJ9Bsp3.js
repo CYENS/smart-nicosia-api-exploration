@@ -1,1 +1,0 @@
-import{Kn as e,qn as t}from"./index-C-Yd1aQy.js";function n(){let n=new Set,r=e()?.name;r&&n.add(r);for(let e of t().visible_markers?.items??[]){let t=e.name;t&&n.add(t.replace(/\s*\(.*?\)\s*/g,` `).trim())}return[...n].filter(e=>e.length>=3).slice(0,20)}export{n as t};

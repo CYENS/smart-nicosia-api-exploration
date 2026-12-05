@@ -8,7 +8,7 @@ import { AlertCircleIcon, CloudSunIcon, RefreshCwIcon, XIcon } from "lucide-reac
 import { useEffect, useRef } from "react"
 
 import { LAYER_ICONS } from "@/components/forecast/icons"
-import { LegendStack, LegendStrip, modelCaption } from "@/components/forecast/parts"
+import { LegendMissing, LegendStack, LegendStrip, modelCaption, showOffered } from "@/components/forecast/parts"
 import { ForecastProbe } from "@/components/forecast/probe"
 import { FromSources } from "@/components/sources/from-sources"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -24,14 +24,14 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { fmtMoment, setAt, useClock } from "@/lib/clock"
 import { modelById, type ModelRun } from "@/lib/forecast/catalog"
-import { LAYERS, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
+import { LAYERS, lacksLayer, lacksOption, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
 import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
 import { useOverlayHints, useOverlays } from "@/lib/forecast/overlays"
 import {
   loadCatalog, setColourBlind, setLayer, setModel, setOption, setOverlay, setSpeedUnit, setStepH, useForecast, useShown, type Shown,
 } from "@/lib/forecast/store"
-import { runMarks } from "@/lib/forecast/time"
+import { finestStep, runMarks } from "@/lib/forecast/time"
 import { SPEED_UNITS, type SpeedUnit } from "@/lib/forecast/units"
 import { closeWeather } from "@/lib/forecast/workspace"
 import { useGeometry } from "@/lib/geometry"
@@ -46,9 +46,16 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
   const active = sh?.layer.id === layer.id
   const catalog = useForecast((s) => s.catalog)
   const options = useForecast((s) => s.options)
+  const chosenId = useForecast((s) => s.models[layer.group])
   const Icon = LAYER_ICONS[layer.id]
   const optionId = options[layer.id] ?? layer.options[0].id
   const option = layer.options.find((o) => o.id === optionId) ?? layer.options[0]
+  // The model the reader chose for this layer's group, when it has none of the layer (the
+  // Department's WRF has no cloud): said on the row before the layer is picked.
+  const chosen = catalog && chosenId ? modelById(catalog, chosenId) : null
+  const missing = !!catalog && !!chosen && lacksLayer(layer, catalog.variables, chosen.id)
+  // The open layer the chosen model lacks: the way on, one Tab from the row.
+  const offerHere = active && sh && !sh.model && sh.chosen && sh.offer ? sh : null
   return (
     <div role="listitem" className="flex flex-col gap-1.5">
       <button
@@ -66,7 +73,9 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
         <Icon className="size-[18px] shrink-0 text-muted-foreground group-aria-pressed/row:text-sodium" aria-hidden="true" />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block text-[14px]">{layer.label}</span>
-          <span className="block truncate text-[12.5px] text-muted-foreground">{active && layer.options.length > 1 && option.title !== layer.label ? option.title : layer.hint}</span>
+          <span className="block truncate text-[12.5px] text-muted-foreground">
+            {missing && chosen ? `Not in ${chosen.short}` : active && layer.options.length > 1 && option.title !== layer.label ? option.title : layer.hint}
+          </span>
         </span>
       </button>
       {active && layer.options.length > 1 && (
@@ -79,14 +88,22 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
         >
           {layer.options.map((o) => {
             const none = !!catalog && !variableFor(o, catalog.variables)
+            const lacks = !none && !!catalog && !!chosen && lacksOption(o, catalog.variables, chosen.id)
             return (
-              <ToggleGroupItem key={o.id} value={o.id} disabled={none} className="h-7 flex-1 px-1.5 text-[12.5px]"
-                aria-label={none ? `${o.label}: in no model yet` : o.label}>
+              <ToggleGroupItem key={o.id} value={o.id} disabled={none} className={cn("h-7 flex-1 px-1.5 text-[12.5px]", lacks && "text-muted-foreground")}
+                aria-label={none ? `${o.label}: in no model yet` : lacks && chosen ? `${o.label}: not in ${chosen.short}` : o.label}
+                title={lacks && chosen ? `Not in ${chosen.short}` : undefined}>
                 {o.label}
               </ToggleGroupItem>
             )
           })}
         </ToggleGroup>
+      )}
+      {offerHere && (
+        <div className="ml-9 flex flex-col items-start gap-1">
+          <p className="text-[12.5px] leading-snug text-muted-foreground">{offerHere.chosen!.short} has no {offerHere.option.title.toLowerCase()}.</p>
+          <Button variant="outline" size="sm" onClick={() => showOffered(offerHere)}>Show it from {offerHere.offer!.short}</Button>
+        </div>
       )}
     </div>
   )
@@ -130,6 +147,12 @@ function OverlaySection({ sh }: { sh: Shown }) {
 
 // -- the model -------------------------------------------------------------------------------------------
 
+// "Hourly" or "Every 3 hours", for a model whose steps never change.
+function firstStep(times: number[]) {
+  const h = Math.round((times[1] - times[0]) / 3600e3)
+  return h <= 1 ? "Hourly" : `Every ${h} hours`
+}
+
 function modelStatus(m: ModelRun) {
   if (m.times.length) return m.stale ? "stale" : null
   if (m.status === "fetching") return "reading"
@@ -167,6 +190,7 @@ function ModelSection({ sh }: { sh: Shown }) {
         <p className="text-[12.5px] leading-snug text-muted-foreground" aria-live="polite">
           {modelCaption(sh.model)}.
           {coarser.length ? ` Hourly to ${fmtMoment(coarser[0].t)}, then every ${coarser[0].everyH} hours` : ""}
+          {!coarser.length && sh.model.times.length > 1 ? ` ${firstStep(sh.model.times)}` : ""}
           {sh.model.times.length ? `${coarser.length ? "," : ""} to ${fmtMoment(sh.model.times[sh.model.times.length - 1])}.` : ""}
         </p>
       )}
@@ -300,6 +324,7 @@ export function WeatherPanel() {
   const status = useForecast((s) => s.catalogStatus)
   const catalog = useForecast((s) => s.catalog)
   const stepH = useForecast((s) => s.stepH)
+  const finest = sh?.model ? finestStep(sh.model.times) : 1
   const speedUnit = useForecast((s) => s.speedUnit)
   const colourBlind = useForecast((s) => s.colourBlind)
   const layer = useForecast((s) => s.layer)
@@ -364,11 +389,14 @@ export function WeatherPanel() {
           <Field>
             <FieldLabel id="wx-step" className="text-[12.5px] font-normal text-muted-foreground">The clock steps by</FieldLabel>
             <ToggleGroup aria-labelledby="wx-step" variant="outline" size="sm" spacing={0} className="w-full"
-              value={[String(stepH)]} onValueChange={(v) => { if (v[0]) setStepH(v[0] === "3" ? 3 : 1) }}>
-              <ToggleGroupItem value="1" className="flex-1">1 hour</ToggleGroupItem>
+              value={[String(Math.max(stepH, finest))]} onValueChange={(v) => { if (v[0]) setStepH(v[0] === "3" ? 3 : 1) }}>
+              <ToggleGroupItem value="1" className="flex-1" disabled={finest >= 3}>1 hour</ToggleGroupItem>
               <ToggleGroupItem value="3" className="flex-1">3 hours</ToggleGroupItem>
             </ToggleGroup>
-            <FieldDescription>Left and Right on the clock's track step it, Space plays the days ahead.</FieldDescription>
+            <FieldDescription>
+              {finest >= 3 && sh?.model ? `${sh.model.short} has a frame every ${finest} hours, so the clock steps by ${finest}. ` : ""}
+              Left and Right on the clock's track step it, Space plays the days ahead.
+            </FieldDescription>
           </Field>
         </section>
         <Separator />
@@ -422,9 +450,19 @@ export function WeatherPanels() {
   const sh = useShown()
   const field = useForecast((s) => s.field)
   const show = !!sh && !!sh.model && field.status !== "missing" && field.status !== "idle"
+  const missing = !!sh && field.status === "missing" && !!sh.chosen
   const bottom = Math.max(g.insets.bottom, g.overlayBottom) + 34
   return (
     <>
+      {missing && sh && (g.desktop ? (
+        <div className="pointer-events-none absolute z-10" style={{ right: g.controlsRight, bottom }}>
+          <LegendMissing sh={sh} />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute z-20" style={{ left: 8, right: 8, bottom: g.sheetH + 16 }}>
+          <LegendMissing sh={sh} phone />
+        </div>
+      ))}
       {show && sh && (g.desktop ? (
         <div className="pointer-events-none absolute z-10" style={{ right: g.controlsRight, bottom }}>
           <LegendStack sh={sh} />

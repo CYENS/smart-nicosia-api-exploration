@@ -1312,8 +1312,9 @@ class WeatherForecastService:
 
     def status_of(self, source_id: str) -> dict | None:
         """Passive freshness status for /api/sources without issuing network requests."""
-        if source_id == "open_meteo_bucket":
-            return grid_status(self.grid_freshness())
+        if source_id == "open_meteo_bucket":  # the bucket's models, not the Department's WRF
+            return grid_status([g for g in self.grid_freshness()
+                                if g.get("fetcher", "bucket") == "bucket"])
         cfg = self.config()
         active_spec = PROVIDERS_BY_ID[cfg.provider]
         with self._lock:

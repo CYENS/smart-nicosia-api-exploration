@@ -117,6 +117,14 @@ export function runMarks(run: number | null, times: number[]): RunMark[] {
   return marks
 }
 
+// The model's finest step in hours (1 for most; 3 for a model that has a frame only every 3
+// hours, like the Department's WRF): the clock never steps finer than the frames it has.
+export function finestStep(times: number[]): number {
+  let best = Infinity
+  for (let i = 1; i < times.length; i++) best = Math.min(best, Math.round((times[i] - times[i - 1]) / HOUR))
+  return Number.isFinite(best) && best > 0 ? best : 1
+}
+
 // The step of the model at a moment, in hours (1, 3, 6), or null outside the run.
 export function stepAt(times: number[], t: number): number | null {
   const p = framePosition(times, t, HOUR / 2)
