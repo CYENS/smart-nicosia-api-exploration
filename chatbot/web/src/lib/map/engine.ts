@@ -6,12 +6,14 @@ import maplibregl, {
 import { LocateFixedIcon, type LucideIcon } from "lucide-react"
 import { create } from "zustand"
 
-import { BASE_SOURCE, BASE_SOURCE_URLS, BASEMAP_URLS, STREET_GLOW_OPACITY, baseLayers, type Basemap } from "@/lib/map/basemap"
+import { BASE_SOURCE, BASE_SOURCE_URLS, BASEMAP_URL, basePlan, isBaseLayer, paintAt, type BasePlan, type Basemap } from "@/lib/map/basemap"
 import {
   compileGeometry, geometryFitBounds, geometryPart, geometryReadout,
   type AnswerFeature, type GeometryDetails, type Playback,
 } from "@/lib/map/answer-geometry"
-import { lightFor, nicosiaWallToDate, skyAt, skyFor, type Sky } from "@/lib/map/sky"
+import { cssColour, inkHalo, inkOf, inkText, mix, parseColour } from "@/lib/map/colour"
+import { CLEAR_AIR, LAMPS_FROM_ALTITUDE, lightFor, mapLight, skyFor, type Air, type MapLight } from "@/lib/map/light"
+import { nicosiaWallToDate, skyAt, type Sky } from "@/lib/map/sky"
 import { isLocalId, kindOfId, type MapItemRef } from "@/lib/entities"
 import { parsePlotInstant, stepInstant } from "@/lib/plot-time"
 import { cityBuildingId, clickableLayer, handleEmptyClick, resolveClick, type InspectTarget } from "@/lib/registries/map-clicks"
@@ -113,7 +115,9 @@ const OSM_HEIGHTS_DAY = [0, "#dedbd5", 12, "#d2cec6", 40, "#c2bdb4"]
 // With "Heights and the 3D city" off, the same tiles are the map's everyday 3D buildings, painted
 // as the base maps paint their own (lib/map/basemap.ts for Night, OpenFreeMap's Liberty for Day)
 // and fading in where theirs did, from z14.
-const PLAIN_HEIGHTS_NIGHT = [0, "#17253c", 15, "#1d2e4a", 40, "#263b5c"]
+// One colour, not a ramp by height: a colour the light can move without MapLibre reworking every
+// tile of the city each time (the walls' shading still lifts the skyline).
+const PLAIN_NIGHT = "#1d2e4a"
 const PLAIN_DAY = "hsl(35, 8%, 85%)"
 const PLAIN_FROM_ZOOM = 13.6
 // Solid: a see-through extrusion is drawn twice (depth first, then colour), which made a view over
@@ -329,7 +333,13 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   map.on("touchcancel", cancelPress)
   map.on("movestart", cancelPress)
   ;(window as any).__map = map // a hook for scripted demos and browser tests (e.g. map.project)
-  ;(window as any).__twin = { state, clock, setCity3d, setBasemapMode } // and what the map draws, for the same
+  ;(window as any).__twin = {
+    state, clock, setCity3d, setBasemapMode, // and what the map draws, for the same
+    // The light at any moment (an instant, or Nicosia wall time "2026-06-21T20:15"), whatever the
+    // clock says, until the clock next moves; and the light on show.
+    sky: (t: number | string, ms = 0) => showSky(typeof t === "number" ? new Date(t) : nicosiaWallToDate(t), ms),
+    light: () => ({ ...lightNow, sun: shown.sun, moon: shown.moon, at: shown.at.toISOString() }),
+  }
   // Zoom, the 3D view and the compass are the page's own (components/shell/map-controls.tsx);
   // the scale sits with the credits in the bottom-right corner.
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right")
@@ -368,8 +378,8 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
     weatherHooks.place()
     syncHighlight()
     syncSelection()
-    applySky()
-    if (baseWanted !== baseShown) swapBasemap() // the sky moved on while the style loaded
+    placeOnBase()
+    recomputeLight()
   })
   map.on("error", retryBase)
   map.on("sourcedata", baseTileCame)
@@ -377,14 +387,15 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   map.on("movestart", (e) => { if ((e as any).originalEvent) framed = null }) // the user took over
   map.on("moveend", refreshCity)
   map.on("zoomend", cityStatus)
-  showSky(clock.at === null ? new Date() : new Date(clock.at))
+  loadBase()
+  showSky(clock.at === null ? new Date() : new Date(clock.at), 0)
   requestAnimationFrame(animate)
   setInterval(() => { if (clock.at === null && hoverMs === null) setTimeAll(nicosiaNowMs()) }, 30e3)
-  // The sky moves on: every minute the light, the sky and (at dusk and dawn) the base map follow.
+  // The sky moves on: every 20 seconds the light follows, gliding.
   setInterval(() => {
     setUi({ skyNow: skyAt(new Date()) })
-    if (clock.at === null) showSky(new Date())
-  }, 60e3)
+    if (clock.at === null) showSky(new Date(), 1500)
+  }, 20e3)
   // A comparison is divided where the swipe is on screen: the camera moving moves the line
   // through the city.
   map.on("move", () => { if (clock.compare !== null) splitSoon() })
@@ -392,107 +403,61 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   return map
 }
 
-// The base map. The first one loads as a style; after that, Night and Day change places by their
-// layers alone. The tiles, the fonts and everything drawn on top stay as they are, so a
-// time-lapse can cross dawn and dusk as often as it likes without the map ever going blank, and
-// with no request that could fail and leave it so.
+// The base map: one style, loaded once (lib/map/basemap.ts), whose colours follow the light. It is
+// never swapped: the tiles, the fonts and everything drawn on top stay as they are, so a
+// time-lapse can cross dawn and dusk as often as it likes with nothing to load and no moment at
+// which the map changes all at once.
 
-let baseShown: Basemap | null = null // the one on the map
-let baseWanted: Basemap | null = null // the one the sky (or the switch in the map panel) asks for
-const baseStyles: Partial<Record<Basemap, Promise<LayerSpecification[]>>> = {}
+let plan: BasePlan | null = null
+const baseApplied = new Map<string, string>() // what each base paint was last set to
 
-// Each showing of a base map names its layers anew ("night.3/water"). The layers of both can then
-// be on the map while one takes over from the other, and a name never comes back: MapLibre keeps
-// a removed layer's label buffers with the tiles, and takes them up again, half-made, for a new
-// layer of the same name.
-let basePrefix = "" // of the one on the map
-let baseShowings = 0
-const newPrefix = (b: Basemap) => `${b}.${++baseShowings}/`
-const named = (layers: LayerSpecification[], prefix: string) => layers.map((l) => ({ ...l, id: prefix + l.id }))
-const isBase = (id: string) => /^(night|day)\.\d+\//.test(id)
-
-function firstBasemap(b: Basemap) {
-  baseShown = b
-  setUi({ basemap: b })
-  map.setStyle(BASEMAP_URLS[b], {
+function loadBase() {
+  map.setStyle(BASEMAP_URL, {
     diff: false,
     transformStyle: (_prev, next) => {
-      const layers = baseLayers(b, next)
-      baseStyles[b] = Promise.resolve(layers)
-      basePrefix = newPrefix(b)
+      plan = basePlan(next)
+      baseApplied.clear()
       const tiles = { type: "vector" as const, url: BASE_SOURCE_URLS[baseUrl] }
-      return { ...next, sources: { ...next.sources, [BASE_SOURCE]: tiles }, layers: named(layers, basePrefix) }
+      // Painted for the light there is, so the first frame is already right; no transitions, as
+      // the light glides by itself (showSky).
+      const byLayer = new Map<string, Record<string, unknown>>()
+      for (const p of plan.paints) {
+        const paint = byLayer.get(p.layer) ?? {}
+        const v = basePaintAt(p)
+        paint[p.prop] = v
+        paint[`${p.prop}-transition`] = NO_TRANSITION
+        baseApplied.set(`${p.layer}|${p.prop}`, keyOf(v))
+        byLayer.set(p.layer, paint)
+      }
+      const layers = plan.layers.map((l) => {
+        const extra = byLayer.get(l.id)
+        return extra ? ({ ...l, paint: { ...(l as { paint?: object }).paint, ...extra } } as LayerSpecification) : l
+      })
+      return { ...next, sources: { ...next.sources, [BASE_SOURCE]: tiles }, layers }
     },
   })
-  // Have the other one at hand before it is needed.
-  map.once("idle", () => { baseLayersOf(b === "night" ? "day" : "night").catch(() => {}) })
 }
 
-function baseLayersOf(b: Basemap) {
-  return (baseStyles[b] ??= fetch(BASEMAP_URLS[b])
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then((style) => baseLayers(b, style))
-    .catch((e) => { delete baseStyles[b]; throw e }))
+const NO_TRANSITION = { duration: 0, delay: 0 }
+const keyOf = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v))
+
+function basePaintAt(p: BasePlan["paints"][number]) {
+  return paintAt(p, { ...lightNow, lamps: lampsOn() }, lampAir.streets)
 }
 
-// Wait for the clock to settle, so scrubbing back and forth over dawn doesn't change the map at
-// every pass.
-const BASE_SETTLE_MS = 150
-let baseTimer: number | undefined
-function wantBasemap(b: Basemap) {
-  if (b === baseWanted) return
-  baseWanted = b
-  if (!baseShown) { firstBasemap(b); return }
-  clearTimeout(baseTimer)
-  baseTimer = window.setTimeout(swapBasemap, BASE_SETTLE_MS)
-}
-
-let baseSwap = 0
-async function swapBasemap() {
-  const swap = ++baseSwap // a newer swap takes over from one still waiting
-  const to = baseWanted
-  if (!styleReady || !to) return // style.load comes back here
-  for (const id of map.getLayersOrder()) if (isBase(id) && !id.startsWith(basePrefix)) map.removeLayer(id) // what an unfinished swap left
-  if (to === baseShown) return
-  let layers: LayerSpecification[]
-  try {
-    layers = await baseLayersOf(to)
-  } catch { // keep the base map there is, and try again
-    if (swap === baseSwap) baseTimer = window.setTimeout(swapBasemap, 5000)
-    return
+// Every base paint the light has moved since it was last set: a few hundred values, most of them
+// unchanged from one step to the next (colours are compared as the 8-bit hex MapLibre draws).
+function applyBase() {
+  if (!styleReady || !plan) return
+  for (const p of plan.paints) {
+    const v = basePaintAt(p)
+    const key = `${p.layer}|${p.prop}`
+    const k = keyOf(v)
+    if (baseApplied.get(key) === k) continue
+    if (!map.getLayer(p.layer)) continue
+    baseApplied.set(key, k)
+    map.setPaintProperty(p.layer, p.prop, v, { validate: false })
   }
-  await baseTilesReady() // with an unfinished swap's layers, so they aren't taken for this one's
-  if (swap !== baseSwap) return
-  // The new layers go in under the opaque ground of the base map on show, which stays until the
-  // tiles are ready to draw them.
-  const ground = map.getLayersOrder()[0]
-  const prefix = newPrefix(to)
-  for (const l of named(layers, prefix)) {
-    const hide = l.type === "fill-extrusion" // the city's tiles stand in for them
-    map.addLayer((hide ? { ...l, layout: { ...l.layout, visibility: "none" } } : l) as LayerSpecification, ground)
-  }
-  await nextFrame() // MapLibre takes up the new layers, and starts on the tiles, with its next frame
-  await baseTilesReady()
-  if (swap !== baseSwap || to !== baseWanted) return // the next swap, due any moment, clears up
-  for (const id of map.getLayersOrder()) if (id.startsWith(basePrefix)) map.removeLayer(id)
-  baseShown = to
-  basePrefix = prefix
-  setUi({ basemap: to })
-  placeOnBase()
-  applyTheme()
-  applySky()
-  if (viewFocus) applyViewBuildings()
-}
-
-// Until every tile in view is prepared with the layers there are. Both waits end by themselves,
-// for a page in the background (which draws no frames) or tiles that don't come.
-async function baseTilesReady() {
-  const until = performance.now() + 4000
-  while (!map.isSourceLoaded(BASE_SOURCE) && performance.now() < until) await new Promise((r) => setTimeout(r, 30))
-}
-
-function nextFrame() {
-  return new Promise<unknown>((done) => { map.once("render", done); setTimeout(done, 1000) })
 }
 
 // The walls run under the base map's labels, and light lies on the ground under its buildings.
@@ -506,7 +471,7 @@ function placeOnBase() {
 }
 
 function firstBaseLayer(type: string) {
-  return map.getLayersOrder().find((id) => id.startsWith(basePrefix) && map.getLayer(id)?.type === type)
+  return map.getLayersOrder().find((id) => isBaseLayer(id) && map.getLayer(id)?.type === type)
 }
 
 // The base map's first label layer: a feature's lines go under it, so street names stay on top.
@@ -514,10 +479,15 @@ export function firstLabelLayer() {
   return firstBaseLayer("symbol")
 }
 
-// Paint that differs between the two base maps: both values are kept while a layer is on the
-// map, so a change of base map repaints it in place.
+// Paint with a night value and a day value, as a feature asks for it (`themedPaint`): kept while
+// the layer is on the map and set again whenever the light moves it. Colours that swap lightness
+// between night and day (letters, halos, casings, a sign's ground) switch with the labels; other
+// colours and numbers go with the palette; data layers keep their own colours, untinted. An
+// expression that reads the features is set again only in eighths of the way (each setting
+// reworks the layer's tiles), one of the zoom alone continuously.
 type Themed = Record<string, Record<Basemap, any>>
 const themed = new Map<string, Themed>()
+const themeApplied = new Map<string, string>()
 const STROKE: Record<Basemap, string> = { night: NIGHT, day: "#ffffff" }
 
 export function themedPaint(id: string, paint: Themed): any {
@@ -526,16 +496,78 @@ export function themedPaint(id: string, paint: Themed): any {
 
 function forBase(id: string, paint: Themed): any {
   themed.set(id, paint)
-  const b = useMapUi.getState().basemap
-  return Object.fromEntries(Object.entries(paint).map(([k, v]) => [k, v[b]]))
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(paint)) {
+    const value = themedValue(k, v)
+    out[k] = value
+    themeApplied.set(`${id}|${k}`, keyOf(value))
+    if (!isDataDriven(v.night) && !isDataDriven(v.day)) out[`${k}-transition`] = NO_TRANSITION
+  }
+  return out
 }
 
 function applyTheme() {
-  const b = useMapUi.getState().basemap
   for (const [id, paint] of themed) {
     if (!map.getLayer(id)) { themed.delete(id); continue }
-    for (const [k, v] of Object.entries(paint)) map.setPaintProperty(id, k, v[b])
+    for (const [k, v] of Object.entries(paint)) {
+      const value = themedValue(k, v)
+      const key = `${id}|${k}`
+      const s = keyOf(value)
+      if (themeApplied.get(key) === s) continue
+      themeApplied.set(key, s)
+      map.setPaintProperty(id, k, value, { validate: false })
+    }
   }
+}
+
+const DATA = /\["(get|has|properties|feature-state|geometry-type|id|line-progress|heatmap-density|accumulated)"/
+function isDataDriven(v: unknown) {
+  return Array.isArray(v) && DATA.test(JSON.stringify(v))
+}
+
+// One themed value under the light of the moment.
+function themedValue(prop: string, v: Record<Basemap, any>): any {
+  const L = lightNow
+  const { night, day } = v
+  if (typeof night === "number" && typeof day === "number") {
+    const t = prop.startsWith("text-") ? L.ink : L.day
+    return Math.round((night + (day - night) * t) * 1000) / 1000
+  }
+  const n = parseColour(night), d = parseColour(day)
+  if (n && d) return cssColour(themedColour(n, d, prop, L))
+  if (Array.isArray(night) && Array.isArray(day)) {
+    const data = isDataDriven(night) || isDataDriven(day)
+    const t = data ? Math.round(L.day * 8) / 8 : L.day
+    const blended = blendTree(night, day, t, prop, data ? { ...L, day: t, ink: Math.round(L.ink * 8) / 8 } : L)
+    if (blended !== undefined) return blended
+  }
+  return L.ink < 0.5 ? night : day
+}
+
+function themedColour(n: ReturnType<typeof parseColour> & object, d: typeof n, prop: string, L: MapLight) {
+  const ink = inkOf(n, d, prop)
+  if (ink === "text") return inkText(n, d, L.ink)
+  if (ink === "halo") return inkHalo(n, d, L.ink, L.ground)
+  return mix(n, d, L.day)
+}
+
+// Two expressions of the same shape, their colours and numbers mixed; undefined when they
+// differ in anything else.
+function blendTree(a: unknown, b: unknown, t: number, prop: string, L: MapLight): unknown {
+  if (a === b) return a
+  if (typeof a === "number" && typeof b === "number") return Math.round((a + (b - a) * t) * 1000) / 1000
+  const ca = parseColour(a), cb = parseColour(b)
+  if (ca && cb) return cssColour(themedColour(ca, cb, prop, L))
+  if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+    const out: unknown[] = []
+    for (let i = 0; i < a.length; i++) {
+      const x = blendTree(a[i], b[i], t, prop, L)
+      if (x === undefined) return undefined
+      out.push(x)
+    }
+    return out
+  }
+  return JSON.stringify(a) === JSON.stringify(b) ? a : undefined
 }
 
 // MapLibre doesn't try again when the style or the list of tiles fails to load, which would
@@ -558,10 +590,10 @@ function retryBase(e: any) {
   if (baseTries >= BASE_SOURCE_URLS.length) setUi({ baseProblem: true })
   baseRetry = window.setTimeout(() => {
     baseRetry = undefined
-    if (!styleReady && baseShown) {
+    if (!styleReady) {
       map.setStyle(null as any) // a style that failed would hold up the next one
-      firstBasemap(baseShown)
-    } else if (styleReady) {
+      loadBase()
+    } else {
       baseUrl = (baseUrl + 1) % BASE_SOURCE_URLS.length
       tileFailures = 0
       ;(map.getSource(BASE_SOURCE) as VectorTileSource | undefined)?.setUrl(BASE_SOURCE_URLS[baseUrl])
@@ -575,31 +607,90 @@ function baseTileCame(e: any) {
   if (useMapUi.getState().baseProblem) setUi({ baseProblem: false })
 }
 
-// Auto shows Night from civil dusk to civil dawn and Day otherwise; Night and Day stay put.
+// "Follow the sun" (auto) lets the light of the clock's moment set the map; Night and Day hold its
+// colours there (the 3D light, the sky and the street lights still follow the sun).
 export function setBasemapMode(mode: "auto" | Basemap) {
   setUi({ basemapMode: mode })
-  showSky(shown.at)
+  showSky(shown.at, 0)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The sky: the map shows the real sun and moon over Nicosia, at the current moment or, while a
-// time-lapse plays, at the moment of its frame.
+// The light: the real sun and moon over Nicosia at the clock's moment (or, while a time-lapse
+// plays, at the moment of its frame), the weather of that moment laid over them
+// (lib/map/light.ts). The whole map follows it: the base map's colours, the colours features
+// ask for (`themedPaint`), the 3D city, the light on it, the sky of a tilted view, the street
+// lights. Between two moments the light glides, so a step of the clock never shows as a jump.
 
 let shown: Sky = skyAt(new Date())
+let lightNow: MapLight = mapLight(shown)
+let compareLamps = 0 // the street lights at the other moment of a comparison
+const lightSinks = new Set<(l: MapLight) => void>()
 
-function showSky(at: Date) {
+// For features whose colours are their own (a forecast's particles): called whenever the light
+// moves. Returns the call that stops it.
+export function onMapLight(fn: (l: MapLight) => void) {
+  lightSinks.add(fn)
+  return () => { lightSinks.delete(fn) }
+}
+
+export function mapLightNow() {
+  return lightNow
+}
+
+const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
+const GLIDE_MAX_MS = 6 * 3600e3 // a longer jump of the clock is a new scene: set at once
+let glide: { from: number; to: number; start: number; ms: number } | null = null
+let glideRaf = 0
+
+// Show the sky at a moment, gliding there from the moment on show over `ms` (0: at once).
+function showSky(at: Date, ms = 260) {
+  const to = at.getTime(), from = shown.at.getTime()
+  if (ms <= 0 || !styleReady || reduceMotion() || Math.abs(to - from) > GLIDE_MAX_MS || Math.abs(to - from) < 1000) {
+    glide = null
+    cancelAnimationFrame(glideRaf)
+    glideRaf = 0
+    setShown(at)
+    return
+  }
+  glide = { from, to, start: performance.now(), ms }
+  if (!glideRaf) glideRaf = requestAnimationFrame(glideStep)
+}
+
+function glideStep(now: number) {
+  glideRaf = 0
+  const g = glide
+  if (!g) return
+  const t = Math.min(1, (now - g.start) / g.ms)
+  setShown(new Date(g.from + (g.to - g.from) * t))
+  if (t < 1) glideRaf = requestAnimationFrame(glideStep)
+  else glide = null
+}
+
+function setShown(at: Date) {
   shown = skyAt(at)
+  recomputeLight()
+}
+
+// The light again: the sky moved, the weather eased, or the reader held the map on Night or Day.
+function recomputeLight() {
   const mode = useMapUi.getState().basemapMode
-  const want: Basemap = mode === "auto" ? (shown.dark ? "night" : "day") : mode
+  lightNow = mapLight(shown, weatherHooks.air(), mode === "auto" ? null : mode)
+  const c = clock.compare
+  compareLamps = c === null ? 0 : mapLight(skyAt(new Date(c)), weatherHooks.air()).lamps
+  const side: Basemap = lightNow.ink < 0.5 ? "night" : "day"
+  if (side !== useMapUi.getState().basemap) setUi({ basemap: side })
   applySky()
-  wantBasemap(want)
+  for (const fn of lightSinks) fn(lightNow)
 }
 
 function applySky() {
   if (!styleReady) return
   applyLight()
-  syncViewLights()
+  applyBase()
+  applyTheme()
+  applyCity()
   syncNightLights()
+  syncViewLights()
 }
 
 // The light on the 3D buildings and the sky of a tilted view, from the sun and moon, leaned
@@ -609,34 +700,36 @@ function applyLight() {
   map.setLight(weatherHooks.light(lightFor(shown), shown))
   // Looking out at eye level, the haze gathers only near the horizon: the city a few km off
   // stays in sight (and its lights at night).
-  const sky = viewFocus ? { ...skyFor(shown), "fog-ground-blend": 0.94, "horizon-fog-blend": shown.dark ? 0.25 : 0.4 } : skyFor(shown)
+  const sky = viewFocus ? { ...skyFor(shown), "fog-ground-blend": 0.94, "horizon-fog-blend": 0.25 + 0.15 * lightNow.day } : skyFor(shown)
   try { map.setSky(weatherHooks.sky(sky, shown)) } catch { /* a style without sky support */ }
 }
 
 // The weather (lib/weather) leans the light and the sky towards the weather of the clock's
-// moment, keeps its own layers where they belong (over the ground and the buildings, under the
-// labels and everything drawn), and gives the lamps a halo in wet or misty air. It registers
-// these; this module never imports it.
+// moment, gives the light model the weather's amounts, keeps its own layers where they belong
+// (over the ground and the buildings, under the labels and everything drawn), and gives the
+// lamps a halo in wet or misty air. It registers these; this module never imports it.
 type LightSpec = ReturnType<typeof lightFor>
 type SkySpec = ReturnType<typeof skyFor>
 export const weatherHooks = {
   light: (l: LightSpec, sky: Sky): LightSpec => { void sky; return l },
   sky: (s: SkySpec, sky: Sky): SkySpec => { void sky; return s },
+  air: (): Air => CLEAR_AIR,
   place: (): void => {},
 }
 
 export function onWeather(h: Partial<typeof weatherHooks>) {
   Object.assign(weatherHooks, h)
-  if (map && styleReady) { weatherHooks.place(); applyLight() }
+  if (map && styleReady) { weatherHooks.place(); recomputeLight() }
 }
 
-// The sky the map shows (the clock's moment), and its light and sky again when the weather moves.
+// The sky the map shows (the clock's moment, or where its light has glided to).
 export function shownSky() {
   return shown
 }
 
+// The weather moved: the light again.
 export function refreshSky() {
-  applyLight()
+  recomputeLight()
 }
 
 // The lamps in the weather: their pools wider and stronger in wet or misty air, their bulbs
@@ -645,8 +738,9 @@ type LampAir = { halo: number; glow: number; streets: number; bloom: number }
 let lampAir: LampAir = { halo: 1, glow: 1, streets: 1, bloom: 1 }
 const POOL_RADIUS = [12, 9, 14, 20, 15, 28, 16, 36, 17, 44, 18, 54, 19, 64]
 const POOL_INTENSITY = [12, 1.4, 15, 1.1, 16, 1, 17, 0.9, 18, 0.8]
+const POOL_OPACITY = [12, 0.95, 15, 0.9, 17, 0.85, 18, 0.8]
 const BULB_BLUR = [13, 0.4, 17, 0.15]
-const byZoom = (stops: number[], f: number) => ["interpolate", ["linear"], ["zoom"], ...stops.map((v, i) => (i % 2 ? v * f : v))]
+const byZoom = (stops: number[], f: number) => ["interpolate", ["linear"], ["zoom"], ...stops.map((v, i) => (i % 2 ? Math.round(v * f * 1000) / 1000 : v))]
 
 export function setLampWeather(l: LampAir) {
   const same = (Object.keys(l) as (keyof LampAir)[]).every((k) => Math.abs(l[k] - lampAir[k]) < 0.01)
@@ -662,20 +756,24 @@ export function setLampWeather(l: LampAir) {
       map.setPaintProperty(id, "circle-blur", byZoom(BULB_BLUR, l.bloom))
     }
   }
-  const glow = `${basePrefix}street-glow`
-  if (map.getLayer(glow)) map.setPaintProperty(glow, "line-opacity", byZoom(STREET_GLOW_OPACITY, l.streets))
+  applyBase() // the wash along the streets
 }
 
 export function setNightLights(on: boolean) {
   setUi({ nightLights: on })
+  if (!styleReady) return
   syncNightLights()
-  if (styleReady) syncViewLights()
+  syncViewLights()
+  applyBase()
 }
 
-// Street lights glow from dusk to dawn: the city's own lamps (live from /api/lamps, or as they
-// were at the clock's moment), any street light layer the assistant draws (following the clock),
-// and a faint warm wash along the streets of the Night base map.
+// Street lights come on around dusk, over some minutes, as the light falls (lib/map/light.ts
+// `lamps`), and go off at dawn: the city's own lamps (live from /api/lamps, or as they were at the
+// clock's moment), any street light layer the assistant draws (following the clock), and a faint
+// warm wash along the streets. They fade rather than appear: no layer is shown or hidden for it.
+// In a comparison, the other moment's lamps light up as its own light says.
 const nightLayers = new Set<string>()
+const lampShown = new Map<string, number>()
 let lamps: FC | null = null // live
 let lampsAt = 0
 
@@ -684,17 +782,24 @@ function lampLayerOnMap() {
   return false
 }
 
+// How many of the street lights are on, 0 to 1 (none with "Street lights" off).
+function lampsOn() {
+  if (!useMapUi.getState().nightLights) return 0
+  return Math.max(lightNow.lamps, compareLamps)
+}
+
 function syncNightLights() {
   if (!styleReady) return
-  const lightsOn = useMapUi.getState().nightLights
-  // In a comparison the other moment may be the dark one.
-  const on = lightsOn && (shown.dark || (clock.compare !== null && skyAt(new Date(clock.compare)).dark))
-  if (on && clock.at === null && Date.now() - lampsAt > 5 * 60e3) loadLamps()
-  const ambient = on && !lampLayerOnMap()
-  for (const id of [...nightLayers, `${basePrefix}street-glow`]) {
-    if (!map.getLayer(id)) continue
-    const visible = id.startsWith("lamps-") ? ambient : on
-    map.setLayoutProperty(id, "visibility", visible ? "visible" : "none")
+  const on = lampsOn()
+  if (on > 0 && clock.at === null && Date.now() - lampsAt > 5 * 60e3) loadLamps()
+  const ambient = !lampLayerOnMap()
+  for (const id of nightLayers) {
+    if (!map.getLayer(id)) { nightLayers.delete(id); lampShown.delete(id); continue }
+    const f = Math.round((id.startsWith("lamps-") && !ambient ? 0 : on) * 200) / 200
+    if (lampShown.get(id) === f) continue
+    lampShown.set(id, f)
+    if (id.endsWith("-pool")) map.setPaintProperty(id, "heatmap-opacity", byZoom(POOL_OPACITY, f))
+    else map.setPaintProperty(id, "circle-opacity", f)
   }
 }
 
@@ -724,7 +829,7 @@ function lampsOr(t: number | null, shown: FC | null) {
   if (t !== null && t > Date.now()) return NO_LAMPS
   const got = lampsFor(t)
   if (got) return got
-  return t !== null && !skyAt(new Date(t)).dark ? NO_LAMPS : shown
+  return t !== null && skyAt(new Date(t)).sun.altitude >= LAMPS_FROM_ALTITUDE ? NO_LAMPS : shown
 }
 
 function pushLamps() {
@@ -757,9 +862,9 @@ function glowBelow() {
 
 function addLampGlow(prefix: string, src: string, lit: any, ids: string[], before?: string) {
   const points: any = ["all", ["==", ["geometry-type"], "Point"], lit]
-  const visibility = shown.dark && useMapUi.getState().nightLights ? "visible" : "none"
+  const f = Math.round(lampsOn() * 200) / 200
   map.addLayer({
-    id: `${prefix}-pool`, type: "heatmap", source: src, filter: points, layout: { visibility },
+    id: `${prefix}-pool`, type: "heatmap", source: src, filter: points,
     paint: {
       "heatmap-weight": 1,
       // Zoomed out, the lamps of a street merge into one warm line; zoomed in, each lamp keeps
@@ -770,18 +875,21 @@ function addLampGlow(prefix: string, src: string, lit: any, ids: string[], befor
       "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"],
         0, "rgba(255,160,60,0)", 0.12, "rgba(255,150,55,0.12)", 0.3, "rgba(255,165,70,0.26)",
         0.55, "rgba(255,185,100,0.38)", 0.8, "rgba(255,205,140,0.48)", 1, "rgba(255,222,175,0.56)"],
-      "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 12, 0.95, 15, 0.9, 17, 0.85, 18, 0.8],
+      "heatmap-opacity": byZoom(POOL_OPACITY, f) as any,
+      "heatmap-opacity-transition": NO_TRANSITION,
     },
   }, before)
   map.addLayer({
-    id: `${prefix}-bulb`, type: "circle", source: src, filter: points, minzoom: 13, layout: { visibility },
+    id: `${prefix}-bulb`, type: "circle", source: src, filter: points, minzoom: 13,
     paint: {
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1, 16, 2.2, 18, 3.2, 19, 4],
       "circle-color": "#fff3d6",
       "circle-blur": byZoom(BULB_BLUR, lampAir.bloom) as any,
+      "circle-opacity": f,
+      "circle-opacity-transition": NO_TRANSITION,
     },
   }, before)
-  for (const id of [`${prefix}-pool`, `${prefix}-bulb`]) { ids.push(id); nightLayers.add(id) }
+  for (const id of [`${prefix}-pool`, `${prefix}-bulb`]) { ids.push(id); nightLayers.add(id); lampShown.set(id, f) }
 }
 
 // The last fit to a layer stays in force until the user moves the map, the assistant flies it
@@ -1554,26 +1662,55 @@ export async function showLayer(spec: LayerSpec, prefetched: FC | null = null) {
 // old-town block that only holds a register plot turns into a translucent ghost, so the plot
 // shows inside it.
 
-function cityPaint(id: string, opacity: number): any {
+// The buildings' colour under the light. Plain (and in a view), one colour from night's slate to
+// day's (stone in a view, as the buildings look), moved with the palette as smoothly as the base
+// map. Coloured by height, a ramp read off the features, whose night and day versions run
+// opposite ways (light roofs on the dark night map, dark ones on the light day map); each setting
+// reworks the city's tiles, so it goes over in quarters, while the labels switch, with the ground
+// dark.
+function cityColour(): any {
+  if (!CITY.on || viewFocus) {
+    const day = viewFocus ? VIEW_STONE : PLAIN_DAY
+    return cssColour(mix(parseColour(PLAIN_NIGHT)!, parseColour(day)!, lightNow.day))
+  }
   const byHeight = (heights: unknown[]) => ["interpolate", ["linear"], ["get", "h"], ...heights]
   const color = (dls: unknown[], osm: unknown[]) => ["case", ["==", ["get", "src"], "osm"], byHeight(osm), byHeight(dls)]
+  const k = Math.round(lightNow.ink * 4) / 4
+  const ramp = (night: unknown[], day: unknown[]) => night.map((v, i) => (i % 2 ? cssColour(mix(parseColour(v)!, parseColour(day[i])!, k)) : v))
+  return color(ramp(CITY_HEIGHTS_NIGHT, CITY_HEIGHTS_DAY), ramp(OSM_HEIGHTS_NIGHT, OSM_HEIGHTS_DAY))
+}
+
+function cityPaint(opacity: number): any {
   const from = CITY.on ? CITY_DRAW_ZOOM : PLAIN_FROM_ZOOM
   return {
-    ...forBase(id, {
-      "fill-extrusion-color": CITY.on
-        ? { night: color(CITY_HEIGHTS_NIGHT, OSM_HEIGHTS_NIGHT), day: color(CITY_HEIGHTS_DAY, OSM_HEIGHTS_DAY) }
-        : { night: byHeight(PLAIN_HEIGHTS_NIGHT), day: PLAIN_DAY },
-    }),
+    "fill-extrusion-color": cityColour(),
+    "fill-extrusion-color-transition": NO_TRANSITION,
     "fill-extrusion-height": ["get", "h"], "fill-extrusion-base": ["coalesce", ["get", "b"], 0],
     "fill-extrusion-opacity": ["interpolate", ["linear"], ["zoom"], from, 0, from + 0.6, opacity],
   }
 }
 
-// Paint the buildings for "Heights and the 3D city" being on or off.
+const CITY_LAYERS = [["city3d::fill", CITY_OPACITY], ["city3d::ghost", 0.28]] as const
+const cityApplied = new Map<string, string>()
+
+// Paint the buildings for "Heights and the 3D city" being on or off, or for a view.
 function paintCityLayers() {
-  for (const [id, opacity] of [["city3d::fill", CITY_OPACITY], ["city3d::ghost", 0.28]] as const) {
+  for (const [id, opacity] of CITY_LAYERS) {
     if (!map.getLayer(id)) continue
-    for (const [k, v] of Object.entries(cityPaint(id, opacity))) map.setPaintProperty(id, k, v)
+    const paint = cityPaint(opacity)
+    for (const [k, v] of Object.entries(paint)) map.setPaintProperty(id, k, v)
+    cityApplied.set(id, keyOf(paint["fill-extrusion-color"]))
+  }
+}
+
+// The light moved: the buildings' colour, if that moved it.
+function applyCity() {
+  const c = cityColour()
+  const k = keyOf(c)
+  for (const [id] of CITY_LAYERS) {
+    if (!map.getLayer(id) || cityApplied.get(id) === k) continue
+    cityApplied.set(id, k)
+    map.setPaintProperty(id, "fill-extrusion-color", c, { validate: false })
   }
 }
 
@@ -1586,10 +1723,10 @@ function addCityLayer() {
   // street's glow, which lies on the ground).
   const before = map.getStyle().layers.find((l) => l.id.includes("::") && !l.id.startsWith("city3d::") && !l.id.endsWith("::street-glow"))?.id
   const tiles = { source: CITY_SRC, "source-layer": CITY_LAYER, minzoom: CITY_DRAW_ZOOM } as const
-  if (!map.getLayer("city3d::fill")) map.addLayer({ id: "city3d::fill", type: "fill-extrusion", ...tiles, paint: cityPaint("city3d::fill", CITY_OPACITY) }, before)
-  if (!map.getLayer("city3d::ghost")) map.addLayer({ id: "city3d::ghost", type: "fill-extrusion", ...tiles, filter: idsIn([]), paint: cityPaint("city3d::ghost", 0.28) }, before)
+  if (!map.getLayer("city3d::fill")) map.addLayer({ id: "city3d::fill", type: "fill-extrusion", ...tiles, paint: cityPaint(CITY_OPACITY) }, before)
+  if (!map.getLayer("city3d::ghost")) map.addLayer({ id: "city3d::ghost", type: "fill-extrusion", ...tiles, filter: idsIn([]), paint: cityPaint(0.28) }, before)
+  for (const [id] of CITY_LAYERS) cityApplied.set(id, keyOf(map.getPaintProperty(id, "fill-extrusion-color")))
   weatherHooks.place() // the 3D city stands under the weather, with the ground
-  hideBaseBuildings()
   syncCityClaims()
   bindCityPopup()
 }
@@ -1599,13 +1736,6 @@ function addCityLayer() {
 function idsIn(ids: Iterable<unknown>): any {
   const list = [...new Set([...ids].map(Number).filter(Number.isFinite))]
   return list.length ? ["match", ["id"], list, true, false] : ["boolean", false]
-}
-
-// The base map's own (OpenStreetMap) 3D buildings: the city's tiles stand in for them.
-function hideBaseBuildings() {
-  for (const l of map.getStyle()?.layers || []) {
-    if (l.type === "fill-extrusion" && !l.id.includes("::")) map.setLayoutProperty(l.id, "visibility", "none")
-  }
 }
 
 function syncCityClaims() {
@@ -2110,13 +2240,13 @@ function splitSoon() {
 
 // The clock moved (or a comparison started or ended): the sky, the lamps, every layer and every
 // chart's time line follow.
-export function setClockView(at: number | null, compare: number | null) {
+export function setClockView(at: number | null, compare: number | null, glideMs = 260) {
   const moved = at !== clock.at
   clock.at = at
   clock.compare = compare
   if (!map) return
-  if (moved) showSky(at === null ? new Date() : new Date(at))
-  else syncNightLights()
+  if (moved) showSky(at === null ? new Date() : new Date(at), glideMs)
+  else recomputeLight() // the other moment of a comparison has its own street lights
   renderClock()
   // The clock moved: every chart's line and every custom visual follow its moment.
   hoverMs = null
@@ -2860,9 +2990,6 @@ export function resetForNewChat() {
 
 export type ViewFocus = { lon: number; lat: number; radiusM: number; hide?: number }
 let viewFocus: ViewFocus | null = null
-const VIEW_BUILDINGS_MINZOOM = 13
-// The base map's 3D building layers as they were, to put back after the view.
-const viewSaved = new Map<string, { minzoom: number; maxzoom: number; filter: any; height: any }>()
 const takeovers = { leave: null as (() => void) | null }
 
 function takeOver() {
@@ -2891,56 +3018,44 @@ export function setViewFocus(f: ViewFocus | null) {
 
 // The city's lights from afar: looking out after dark, a small warm point at every bend of every
 // street, round and the same few pixels at any distance, so the streets km away still read as
-// lights (the glow along them is too thin at that angle). Only in a view, only at night.
+// lights (the glow along them is too thin at that angle). Only in a view, coming on with the
+// street lights.
 const VIEW_LIGHTS = "view::lights"
+let viewLightsShown = -1
 function syncViewLights() {
-  const want = !!viewFocus && shown.dark && useMapUi.getState().nightLights
-  if (!want) { if (map.getLayer(VIEW_LIGHTS)) map.removeLayer(VIEW_LIGHTS); return }
-  if (map.getLayer(VIEW_LIGHTS) || !map.getSource(BASE_SOURCE)) return
-  map.addLayer({
-    id: VIEW_LIGHTS, type: "circle", source: BASE_SOURCE, "source-layer": "transportation", minzoom: 11,
-    filter: ["match", ["get", "class"], ["primary", "secondary", "tertiary", "minor", "trunk", "service"], true, false],
-    paint: {
-      "circle-radius": ["match", ["get", "class"], ["primary", "trunk", "secondary"], 1.7, 1.2],
-      "circle-color": "#ffcf8a", "circle-blur": 0.55, "circle-opacity": 0.85,
-      "circle-pitch-alignment": "viewport", "circle-pitch-scale": "viewport",
-    },
-  }, firstLabelLayer())
+  if (!viewFocus) {
+    if (map.getLayer(VIEW_LIGHTS)) map.removeLayer(VIEW_LIGHTS)
+    viewLightsShown = -1
+    return
+  }
+  const f = Math.round(lampsOn() * 200) / 200
+  if (!map.getLayer(VIEW_LIGHTS)) {
+    if (!map.getSource(BASE_SOURCE)) return
+    map.addLayer({
+      id: VIEW_LIGHTS, type: "circle", source: BASE_SOURCE, "source-layer": "transportation", minzoom: 11,
+      filter: ["match", ["get", "class"], ["primary", "secondary", "tertiary", "minor", "trunk", "service"], true, false],
+      paint: {
+        "circle-radius": ["match", ["get", "class"], ["primary", "trunk", "secondary"], 1.7, 1.2],
+        "circle-color": "#ffcf8a", "circle-blur": 0.55, "circle-opacity": 0.85 * f, "circle-opacity-transition": NO_TRANSITION,
+        "circle-pitch-alignment": "viewport", "circle-pitch-scale": "viewport",
+      },
+    }, firstLabelLayer())
+    viewLightsShown = f
+    return
+  }
+  if (viewLightsShown === f) return
+  viewLightsShown = f
+  map.setPaintProperty(VIEW_LIGHTS, "circle-opacity", 0.85 * f)
 }
 
 // The DLS buildings in a view: stone by day, as they look, rather than coloured by height.
-const VIEW_STONE = ["interpolate", ["linear"], ["get", "h"], 0, "#e9e4da", 20, "#ddd6c8", 60, "#cbc2b0"]
+const VIEW_STONE = "#e2dccf"
 
+// The base map has no 3D buildings of its own (the city's tiles stand in for them), so a view
+// only changes the city's colour: stone by day, as the buildings look.
 function applyViewBuildings() {
   if (!styleReady) return
-  for (const l of map.getStyle()?.layers || []) {
-    if (l.type !== "fill-extrusion" || !isBase(l.id)) continue
-    const id = l.id
-    if (viewFocus) {
-      if (!viewSaved.has(id)) {
-        viewSaved.set(id, {
-          minzoom: l.minzoom ?? 0, maxzoom: l.maxzoom ?? 24, filter: map.getFilter(id) ?? null,
-          height: map.getPaintProperty(id, "fill-extrusion-height"),
-        })
-      }
-      const saved = viewSaved.get(id)!
-      map.setLayerZoomRange(id, VIEW_BUILDINGS_MINZOOM, saved.maxzoom)
-      map.setFilter(id, saved.filter)
-      map.setPaintProperty(id, "fill-extrusion-height", ["coalesce", ["get", "render_height"], 6])
-      map.setLayoutProperty(id, "visibility", "none") // the city's tiles stand in for them
-    } else if (viewSaved.has(id)) {
-      const saved = viewSaved.get(id)!
-      map.setLayerZoomRange(id, saved.minzoom, saved.maxzoom)
-      map.setFilter(id, saved.filter)
-      map.setPaintProperty(id, "fill-extrusion-height", saved.height)
-      map.setLayoutProperty(id, "visibility", "none")
-    }
-  }
-  if (!viewFocus) viewSaved.clear()
-  // By day a view shows the buildings in stone, as they look; otherwise as the map paints them.
-  if (viewFocus && useMapUi.getState().basemap === "day" && map.getLayer("city3d::fill")) {
-    map.setPaintProperty("city3d::fill", "fill-extrusion-color", VIEW_STONE)
-  } else paintCityLayers()
+  paintCityLayers()
 }
 
 // Place the camera for the view: an eye-level camera from lib/view.ts.

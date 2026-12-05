@@ -3,7 +3,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { lightFor, skyAt, skyFor } from "../src/lib/map/sky.ts"
+import { lightFor, skyFor } from "../src/lib/map/light.ts"
+import { skyAt } from "../src/lib/map/sky.ts"
 import {
   CLEAR, RAIN_TUNING, clearSkyFor, conditionsOf, fogAmount, groundFor, isClear, lampsFor, mixConditions, rainAmount, rainFor,
   rainTuningOf, sunlightFor, weatherLight, weatherSky, weatherWord, type Weather,

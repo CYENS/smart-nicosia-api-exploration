@@ -6,8 +6,11 @@
 
    The weather is laid over the sun and moon, never instead of them: each function takes what the
    sky alone gives and leans it towards the weather. A clear sky changes nothing: every function
-   gives back exactly what it was given, so a clear day looks as the map always has. */
-import type { Period, Sky } from "../map/sky.ts"
+   gives back exactly what it was given, so a clear day looks as the map always has.
+
+   The looks made for each part of the day (night, twilight, golden hour, day) are blended along
+   the sky's `tone`, so they change with the light, never in a step. */
+import { byTone, type Period, type Sky } from "../map/sky.ts"
 
 // The weather of a moment as /api/overview sends it (chatbot/context.py `map_weather`). Every
 // reading can be missing: then it adds nothing.
@@ -167,25 +170,21 @@ export type Light = {
 export function weatherLight(base: Light, c: Conditions, sky: Sky): Light {
   if (isClear(c)) return base
   const s = Math.max(shadeOf(c), c.fog * 0.8)
-  const day = sky.sun.altitude > -3
-  if (day) {
-    const overcast = mixHex("#d5dbe3", "#b7c0cb", c.rain)
-    let color = mixHex(base.color, overcast, s)
-    color = mixHex(color, "#e2c58f", c.dust * 0.55)
-    return {
-      ...base,
-      position: [base.position[0], base.position[1], lerp(base.position[2], 30, s * 0.7)],
-      color,
-      intensity: base.intensity * (1 - 0.5 * s) * (1 - 0.25 * c.dust),
-    }
-  }
-  let color = mixHex(base.color, "#b7bac6", s)
-  color = mixHex(color, "#c9b89c", c.dust * 0.4)
+  // The sun's light hands over to the night's in the few degrees below the horizon (as the light
+  // itself does, lib/map/light.ts): the weather's lean follows it across.
+  const dw = smoothstep(-6, -1, sky.sun.altitude)
+  const overcast = mixHex("#d5dbe3", "#b7c0cb", c.rain)
+  const dayColour = mixHex(mixHex(base.color, overcast, s), "#e2c58f", c.dust * 0.55)
+  const nightColour = mixHex(mixHex(base.color, "#b7bac6", s), "#c9b89c", c.dust * 0.4)
+  const dayPolar = lerp(base.position[2], 30, s * 0.7)
+  const nightPolar = lerp(base.position[2], 40, s * 0.6)
+  const dayIntensity = base.intensity * (1 - 0.5 * s) * (1 - 0.25 * c.dust)
+  const nightIntensity = lerp(base.intensity, 0.13, s)
   return {
     ...base,
-    position: [base.position[0], base.position[1], lerp(base.position[2], 40, s * 0.6)],
-    color,
-    intensity: lerp(base.intensity, 0.13, s),
+    position: [base.position[0], base.position[1], lerp(nightPolar, dayPolar, dw)],
+    color: dw >= 1 ? dayColour : dw <= 0 ? nightColour : mixHex(nightColour, dayColour, dw),
+    intensity: lerp(nightIntensity, dayIntensity, dw),
   }
 }
 
@@ -229,14 +228,16 @@ function lean(c: SkyColours, to: SkyColours, t: number): SkyColours {
   return { sky: mixHex(c.sky, to.sky, t), horizon: mixHex(c.horizon, to.horizon, t), fog: mixHex(c.fog, to.fog, t) }
 }
 
+const mixNum = (a: number, b: number, t: number) => lerp(a, b, t)
+
 export function weatherSky(base: SkySpec, c: Conditions, sky: Sky): SkySpec {
   if (isClear(c)) return base
-  const p = sky.period
+  const at = (table: Record<Period, SkyColours>) => byTone(sky, table, lean)
   let col: SkyColours = { sky: base["sky-color"], horizon: base["horizon-color"], fog: base["fog-color"] }
-  col = lean(col, OVERCAST[p], greyOf(c))
-  col = lean(col, RAINY[p], c.rain)
-  col = lean(col, FOGGY[p], c.fog * 0.85)
-  col = lean(col, DUSTY[p], c.dust * 0.9)
+  col = lean(col, at(OVERCAST), greyOf(c))
+  col = lean(col, at(RAINY), c.rain)
+  col = lean(col, at(FOGGY), c.fog * 0.85)
+  col = lean(col, at(DUSTY), c.dust * 0.9)
   const soft = Math.max(greyOf(c), c.fog, c.dust)
   return {
     ...base,
@@ -276,16 +277,18 @@ const sunUp = (sky: Sky) => smoothstep(2, 15, sky.sun.altitude)
 
 export function groundFor(c: Conditions, sky: Sky, skySpec: SkySpec): Ground {
   if (isClear(c)) return NO_GROUND
-  const night = sky.period === "night"
-  const day = sky.period === "day" || sky.period === "golden"
+  const night = 1 - smoothstep(0, 1, sky.tone) // how much of the night it is
+  const day = smoothstep(1, 2, sky.tone) // how much of the lit day (golden hour on)
   const up = sunUp(sky)
   const s = shadeOf(c)
 
   // Veil: by day under cloud, a cool grey wash, darker in rain; dust a warm one. At night only
   // dust and fog, faintly: the night map keeps its contrast for the data on it.
-  const washes: [RGB, number][] = night || !day
-    ? [[rgb("#4a3a2a"), c.dust * 0.08], [rgb(skySpec["fog-color"]), c.fog * 0.1]]
-    : [[rgb("#c6ced8"), greyOf(c) * 0.06 * up], [rgb("#8f99a5"), c.rain * 0.1], [rgb("#d2b57e"), c.dust * 0.17], [rgb(skySpec["fog-color"]), c.fog * 0.14]]
+  const washes: [RGB, number][] = [
+    [rgb("#c6ced8"), greyOf(c) * 0.06 * up * day], [rgb("#8f99a5"), c.rain * 0.1 * day],
+    [mixRgb(rgb("#4a3a2a"), rgb("#d2b57e"), day), c.dust * lerp(0.08, 0.17, day)],
+    [rgb(skySpec["fog-color"]), c.fog * lerp(0.1, 0.14, day)],
+  ]
   let veilA = 0
   let veil: RGB = [0, 0, 0]
   for (const [col, a] of washes) {
@@ -301,7 +304,7 @@ export function groundFor(c: Conditions, sky: Sky, skySpec: SkySpec): Ground {
 
   // Haze: the air's own colour, the same as the sky's at the horizon, so ground and sky meet.
   const hazeK = 3.4 * Math.pow(c.fog, 1.25) + 1.3 * c.dust
-  const hazeMax = (night ? 0.6 : 0.82) * smoothstep(0, 0.15, Math.max(c.fog, c.dust))
+  const hazeMax = lerp(0.82, 0.6, night) * smoothstep(0, 0.15, Math.max(c.fog, c.dust))
   // At eye level the haze is the real one: Koschmieder's 3.912 / visibility, the visibility back
   // from the fog amount, and dust taking the view down to some 6 km at its thickest.
   const visibility = 10 ** (Math.log10(20000) - c.fog * (Math.log10(20000) - Math.log10(150)))
@@ -309,12 +312,12 @@ export function groundFor(c: Conditions, sky: Sky, skySpec: SkySpec): Ground {
 
   // Clouds in a tilted view's sky: lit white-grey by day, glowing warm at sunset, faintly lit
   // by the city at night.
-  const lit = { day: "#f1f3f5", golden: "#efb28a", twilight: "#8a6470", night: "#2b2c33" }[sky.period]
-  const base = { day: "#9aa3ae", golden: "#6d6170", twilight: "#2c2a38", night: "#14171e" }[sky.period]
-  const cloudLit = mixRgb(mixRgb(rgb(lit), rgb(base), c.rain * 0.7), rgb("#d9bf8c"), day ? c.dust * 0.5 : 0)
+  const lit = byTone(sky, { day: "#f1f3f5", golden: "#efb28a", twilight: "#8a6470", night: "#2b2c33" }, mixHex)
+  const base = byTone(sky, { day: "#9aa3ae", golden: "#6d6170", twilight: "#2c2a38", night: "#14171e" }, mixHex)
+  const cloudLit = mixRgb(mixRgb(rgb(lit), rgb(base), c.rain * 0.7), rgb("#d9bf8c"), c.dust * 0.5 * day)
   return {
     on: true,
-    dim: day ? c.rain * 0.08 + c.wet * 0.02 : 0,
+    dim: (c.rain * 0.08 + c.wet * 0.02) * day,
     veil, veilA,
     shadow,
     cover: shadowCover,
@@ -373,15 +376,15 @@ export function rainTuningOf(v: unknown): RainTuning {
 // stand out twice as much, so half that.
 export function rainFor(c: Conditions, sky: Sky, tune: RainTuning = RAIN_TUNING): Rain | null {
   if (c.rain <= 0.01) return null
-  const lit = sky.period === "day" || sky.period === "golden"
+  const lit = smoothstep(1, 2, sky.tone) // the lit day, golden hour on
   const snow = c.snow > 0.5
-  const alpha = snow ? 0.75 : lit ? 0.45 + 0.25 * c.rain : 0.22 + 0.18 * c.rain
+  const alpha = snow ? 0.75 : lerp(0.22 + 0.18 * c.rain, 0.45 + 0.25 * c.rain, lit)
   return {
     share: lerp(0.2, 1, c.rain) * tune.amount,
     fall: snow ? 0.16 : 1,
     streak: (snow ? 0.15 : lerp(0.7, 1.15, c.rain)) * tune.length,
     alpha: Math.min(1, alpha * tune.clarity),
-    color: rgb(snow ? "#f4f7fb" : lit ? "#f1f5fa" : "#a9b8cf"),
+    color: rgb(snow ? "#f4f7fb" : mixHex("#a9b8cf", "#f1f5fa", lit)),
     windTo: c.windTo,
     slant: clamp01(c.windKmh / 45) * 0.8,
   }
@@ -401,12 +404,12 @@ export type Lightning = {
 // every 5. By day a flash barely lifts the light; at night it lights up the whole city.
 export function lightningFor(c: Conditions, sky: Sky): Lightning | null {
   if (c.storm <= 0.05) return null
-  const glow = { day: 0.16, golden: 0.24, twilight: 0.38, night: 0.5 }[sky.period]
+  const glow = byTone(sky, { day: 0.16, golden: 0.24, twilight: 0.38, night: 0.5 }, mixNum)
   return {
     every: lerp(14, 5, c.storm),
     strikes: lerp(0.35, 0.6, c.storm),
     glow: glow * lerp(0.7, 1, c.storm),
-    bolt: sky.period === "day" ? 0.85 : 1,
+    bolt: lerp(1, 0.85, smoothstep(2, 3, sky.tone)),
   }
 }
 
