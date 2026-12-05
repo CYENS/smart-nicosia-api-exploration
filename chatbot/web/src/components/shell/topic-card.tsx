@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { send, useChat } from "@/lib/chat"
 import { isFutureAt, useClock } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
-import { PHONE_GAP, setChatOpen, useLayout } from "@/lib/layout"
+import { GAP, PHONE_GAP, STRIP_H, setChatOpen, useLayout } from "@/lib/layout"
 import { selectTopic, useTopics } from "@/lib/registries/topics"
 import { cn } from "@/lib/utils"
 
@@ -45,7 +45,8 @@ export function TopicCard() {
   // "Parking now", "Parking then", or "Parking forecast".
   const title = topic.title ?? `${topic.label} ${future ? "forecast" : past ? "then" : "now"}`
   const style = g.desktop
-    ? { left: g.left, bottom: g.cardBottom, width: g.sideW }
+    // No taller than the room under the chips: a long card (Outside) scrolls inside.
+    ? { left: g.left, bottom: g.cardBottom, width: g.sideW, maxHeight: `calc(100% - ${g.cardBottom + STRIP_H + GAP}px)` }
     : { left: PHONE_GAP, right: PHONE_GAP, bottom: PHONE_GAP, maxHeight: "50%" }
 
   return (

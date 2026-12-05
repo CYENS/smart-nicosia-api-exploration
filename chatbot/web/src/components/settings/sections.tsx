@@ -2,9 +2,10 @@
    its control on the right (stacked on a phone). Every setting here is kept on this device and
    is the same one the rest of the page uses: the base map and 3D view the Layers sheet switches,
    the weather and its rain, the alerts' notifications and the name an incident's history shows. */
-import { MoonIcon, RotateCcwIcon, SunIcon, SunMoonIcon } from "lucide-react"
-import { Fragment, useEffect, useId, useMemo, type ReactNode } from "react"
+import { RotateCcwIcon } from "lucide-react"
+import { Fragment, useEffect, useId, type ReactNode } from "react"
 
+import { MapLightToggle, useLightDescription } from "@/components/map-light"
 import { useCameraAngles, set3dView } from "@/components/shell/map-controls"
 import { ShortcutList, useShortcutRows } from "@/components/shortcuts"
 import { Button } from "@/components/ui/button"
@@ -14,9 +15,6 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useClock } from "@/lib/clock"
-import type { Basemap } from "@/lib/map/basemap"
-import { nicosiaTime, setBasemapMode, useMapUi } from "@/lib/map/engine"
-import { skyAt } from "@/lib/map/sky"
 import { setName, useWatch } from "@/lib/watch/store"
 import { setNotify, useNotify } from "@/lib/watch/stream"
 import { RAIN_TUNING_RANGE, conditionsOf, type RainTuning } from "@/lib/weather/look"
@@ -61,32 +59,14 @@ export function Rows({ children }: { children: ReactNode[] }) {
 // -- Map ---------------------------------------------------------------------------------------
 
 export function MapSettings() {
-  const mode = useMapUi((s) => s.basemapMode)
-  const clockAt = useClock((s) => s.at)
-  const skyNow = useMapUi((s) => s.skyNow)
-  const sky = useMemo(() => (clockAt === null ? skyNow : skyAt(new Date(clockAt))), [clockAt, skyNow])
+  const description = useLightDescription()
   const { pitch } = useCameraAngles()
   const baseId = useId()
   return (
     <Rows>
       {[
-        <Row key="base" label="Base map" labelId={baseId} description={
-          mode === "auto"
-            ? `Follows the sun${clockAt === null ? "" : " at the clock's moment"}: ${sky.dark ? "night" : "day"} until ${nicosiaTime(sky.next.at)}`
-            : mode === "night" ? "Night, whatever the time" : "Day, whatever the time"
-        }>
-          <ToggleGroup
-            aria-labelledby={baseId}
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={[mode]}
-            onValueChange={(v) => { if (v[0] && v[0] !== mode) setBasemapMode(v[0] as "auto" | Basemap) }}
-          >
-            <ToggleGroupItem value="auto"><SunMoonIcon />Auto</ToggleGroupItem>
-            <ToggleGroupItem value="night"><MoonIcon />Night</ToggleGroupItem>
-            <ToggleGroupItem value="day"><SunIcon />Day</ToggleGroupItem>
-          </ToggleGroup>
+        <Row key="base" label="Map light" labelId={baseId} description={description}>
+          <MapLightToggle labelledBy={baseId} />
         </Row>,
         <Row key="3d" label="3D buildings" id="settings-3d" description="Tilt the map so the buildings stand up">
           <Switch id="settings-3d" checked={pitch > 10} onCheckedChange={(on) => set3dView(on)} />
