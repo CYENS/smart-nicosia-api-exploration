@@ -127,9 +127,8 @@ def spot_cross_check(ctx: ToolContext, lat: float, lon: float, t: int) -> dict |
       "snow), the places (Mount Olympos, Troodos square, Prodromos, Platres...) with their temperature, "
       "a layer_ref of where snow falls (areas) and the places, and a data_ref of the hours ahead at Mount "
       "Olympos and Troodos square: time, snowing, snow_cm_h, temp_c, snow_line_m, for a chart over time. "
-      "With a range (from and to) it says which hours snow and moves the clock to the first. It flies the "
-      "map to Troodos with the ground raised, where the flakes fall at the clock's moment (fly false to "
-      "stay). Use it for any question about snow; forecast_map and forecast_at follow the same rule.",
+      "With a range (from and to) it says which hours snow and moves the clock to the first. While it "
+      "snows at that moment it flies the map to Troodos with the ground raised, where the flakes fall. Use it for any question about snow; forecast_map and forecast_at follow the same rule.",
       obj({"at": {"type": "string", "description": "A moment, local time (2026-12-06T14:00). Left out: now, or the "
                                                   "range's first snowy hour."},
            "from": {"type": "string", "description": "Start of a range to look through, local time (a weekend: "
@@ -137,7 +136,8 @@ def spot_cross_check(ctx: ToolContext, lat: float, lon: float, t: int) -> dict |
            "to": {"type": "string", "description": "End of the range, local time."},
            "hours": {"type": "integer", "minimum": 6, "maximum": 120,
                      "description": "Hours ahead in the data_ref's chart (default 48, or the range)."},
-           "fly": {"type": "boolean", "description": "Fly the map to Troodos (default true)."}}))
+           "fly": {"type": "boolean", "description": "Fly the map to Troodos with the ground raised (default: "
+                                                    "while it snows at the moment answered)."}}))
 def h_get_snow(ctx: ToolContext, a: dict) -> dict:
     sn = snow_service(ctx)
     now = now_of(ctx)
@@ -219,7 +219,8 @@ def h_get_snow(ctx: ToolContext, a: dict) -> dict:
     if at is not None and abs(at - t_now) > 30 * 60:
         ctx.emit({"type": "ui", "action": "clock", "live": False, "at": local_iso(at), "range": None, "play": False,
                   "speed": 1, "compare": None, "compare_offset_min": None})
-    if a.get("fly", True):
+    # Flies there by default while snow falls at the moment answered, so the flakes are seen.
+    if a.get("fly", ans["state"] == "snowing"):
         ctx.emit({"type": "ui", "action": "view", "view": view_of(ans)})
         res["flown"] = "the map flies to Troodos with the ground raised; flakes fall where it snows at the clock's moment"
     res["spoken"] = spoken(ans, sq, now, at)
