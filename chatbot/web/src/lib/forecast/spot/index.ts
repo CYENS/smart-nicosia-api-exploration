@@ -8,7 +8,7 @@ import { WindIcon, LocateIcon, MapPinnedIcon, MountainIcon, SailboatIcon, WavesI
 import "@/components/forecast/spot/sections"
 import { KINDS, registerPlaceholder, type Entity } from "@/lib/entities"
 import { forecastId, forecastWhere, inBox, searchPlaces } from "@/lib/forecast/spot/api"
-import { setWide, useSpotChoices } from "@/lib/forecast/spot/store"
+import { setCompare, setSportRows, setWide, useSpotChoices } from "@/lib/forecast/spot/store"
 import { inspect, useInspector } from "@/lib/inspector"
 import { searchOpenerElement } from "@/lib/layout"
 import { getCamera, registerMapMenuItem } from "@/lib/map/engine"
@@ -32,8 +32,10 @@ export function openForecast(lat: number, lon: number, opts: { focus?: boolean; 
 }
 
 // The wide view's deep link, for a link and for the chat (`inspect` with the id):
-// fcw-34.92391-32.88173 opens the spot in the inspector and its table wide.
-const WIDE_ID = /^fcw-(-?\d{1,2}\.\d{1,6})-(-?\d{1,3}\.\d{1,6})$/i
+// fcw-34.92391-32.88173 opens the spot in the inspector and its table wide; ~sport after it
+// turns the kite and sea breeze rows on there, ~compare compares the models
+// (fcw-34.60500-33.00800~sport~compare, as forecast_at sends for "Is it kiteable this weekend?").
+const WIDE_ID = /^fcw-(-?\d{1,2}\.\d{1,6})-(-?\d{1,3}\.\d{1,6})((?:~(?:sport|compare))*)$/i
 
 export function wideId(fcId: string) {
   return fcId.replace(/^fc-/, "fcw-")
@@ -46,6 +48,9 @@ registerInspectRoute({
     const m = WIDE_ID.exec(id)!
     const lat = Number(m[1]), lon = Number(m[2])
     const fc = forecastId(lat, lon)
+    const flags = (m[3] ?? "").toLowerCase().split("~")
+    if (flags.includes("sport")) setSportRows(fc, true)
+    if (flags.includes("compare")) setCompare(true)
     setWide(fc)
     inspect({ id: fc, at: [lon, lat] }, { fly: opts.fly, focus: opts.focus, opener: opts.opener })
   },

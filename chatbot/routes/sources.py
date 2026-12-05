@@ -466,6 +466,15 @@ def _forecast_grids(agent) -> dict:
     return grid_status(freshness(agent.settings))
 
 
+def _tides(agent) -> dict:
+    """The tide gauges, from what the spot forecast has read of them."""
+    from chatbot import spotcast
+    from chatbot.spotcast import tides
+
+    h = tides.health(spotcast.of_agent(agent).cache, int(time.time() * 1000))
+    return status(h["state"], h["as_of"], h["note"])
+
+
 PROBES: dict[str, Callable] = {
     "met_stations": lambda a: _station_feed(a, "met"),
     "eea_air": lambda a: _station_feed(a, "eea"),
@@ -492,6 +501,7 @@ PROBES: dict[str, Callable] = {
     "twin_memory": _memory,
     "overture": _overture,
     "rainviewer": _radar,
+    "ioc_sea_level": _tides,
     # The street rules' inventories (chatbot/streets).
     "speed_limits": _street_feed("speed_limits"),
     "slow_zones": _street_feed("zones", "zone_entrances"),
