@@ -26,7 +26,7 @@ import { setField, setProbe, shown, useForecast, type Probe, type Shown } from "
 import {
   accumulate, frameIndex, framePosition, positionAt, runMarks, stepAt, type FramePosition,
 } from "@/lib/forecast/time"
-import { BASE_SOURCE } from "@/lib/map/basemap"
+import { BASE_SOURCE, firstStreetLayer as firstStreet } from "@/lib/map/basemap"
 import { firstLabelLayer, getMap, onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
 import { hillshadeSourceSpec } from "@/lib/map/terrain"
 import { setTrackMarks } from "@/lib/registries/track-marks"
@@ -51,7 +51,7 @@ let raf = 0
 // -- where the layers sit ----------------------------------------------------------------------
 
 function firstStreetLayer(map: MlMap) {
-  return map.getLayersOrder().find((id) => /^(night|day)\.\d+\/(tunnel|road|bridge|highway|aeroway_runway|building)/.test(id))
+  return firstStreet(map.getLayersOrder())
 }
 
 // Hillshade over the land and the water and under the streets; the field and the coastline over

@@ -26,7 +26,7 @@ import {
 } from "@/lib/map/engine"
 import { GroundLayer, WET_LAYER, placeWeather, type GroundFrame } from "@/lib/weather/ground"
 import {
-  CLEAR, RAIN_TUNING, clearSkyFor, conditionsOf, groundFor, isClear, lampsFor, lightningFor, mixConditions, rainFor, rainTuningOf,
+  CLEAR, RAIN_TUNING, clearSkyFor, smoothstep, conditionsOf, groundFor, isClear, lampsFor, lightningFor, mixConditions, rainFor, rainTuningOf,
   sunlightFor, weatherLight, weatherSky, weatherWord, type Conditions, type RainTuning, type Weather,
 } from "@/lib/weather/look"
 import { LightningOverlay } from "@/lib/weather/lightning"
@@ -277,11 +277,12 @@ function apply() {
   sound.set(heard, c.rain, c.storm, s.sound.volume)
   const seen = s.flashes && moving()
   lightning.set(seen || heard ? lightningFor(c, sky) : null, seen)
-  // Wet roads by day.
-  const wet = sky.period === "day" || sky.period === "golden" ? c.wet : 0
-  if (map.getLayer(WET_LAYER) && Math.abs(wet - lastWet) > 0.01) {
+  // Wet roads by day, fading with the light. Faded rather than hidden: showing or hiding a layer
+  // of the base map's tiles makes MapLibre work them all again.
+  const wet = Math.round(c.wet * smoothstep(1, 2, sky.tone) * 100) / 100
+  if (map.getLayer(WET_LAYER) && wet !== lastWet) {
     lastWet = wet
-    map.setLayoutProperty(WET_LAYER, "visibility", wet > 0.02 ? "visible" : "none")
+    if (map.getLayoutProperty(WET_LAYER, "visibility") === "none") map.setLayoutProperty(WET_LAYER, "visibility", "visible")
     map.setPaintProperty(WET_LAYER, "line-opacity", 0.22 * wet)
   }
   map.triggerRepaint()
@@ -345,6 +346,7 @@ window.setInterval(() => {
 
 export function startWeatherMap() {
   onWeather({
+    air: () => get().shown,
     light: (l, sky) => weatherLight(l, get().shown, sky),
     sky: (s, sky) => {
       lastSkyBase = s

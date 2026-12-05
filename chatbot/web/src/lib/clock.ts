@@ -12,6 +12,7 @@ import {
   clockKinds, clockTrafficDays, onClock, putLamps, putStates, putTrafficDay, setClockView, setSwipeAt,
   type FC, type StatesAt, type TrafficDayHours,
 } from "@/lib/map/engine"
+import { LAMPS_FROM_ALTITUDE } from "@/lib/map/light"
 import { nicosiaWallToDate, skyAt } from "@/lib/map/sky"
 import type { Playback } from "@/lib/map/answer-geometry"
 import { stepInstant } from "@/lib/plot-time"
@@ -495,7 +496,8 @@ async function loadMoment(t: number, signal: AbortSignal) {
   }
   const jobs: Promise<unknown>[] = []
   if (!stripCache.has(t)) jobs.push(json<Strip>(`/api/overview?${q}`, signal).then((s) => remember(stripCache, t, s)))
-  const dark = skyAt(new Date(t)).dark
+  // The lamps as they were, from when the first of them come on (the sun about to set) to dawn.
+  const dark = skyAt(new Date(t)).sun.altitude < LAMPS_FROM_ALTITUDE
   if (dark && !lampsCache.has(t)) jobs.push(json<FC>(`/api/lamps?${q}`, signal).then((fc) => remember(lampsCache, t, fc)))
   const kinds = clockKinds(t)
   for (const kind of kinds) {
@@ -648,7 +650,9 @@ export function startClock() {
     if (!liveTick && next.at === last.at && next.compare === last.compare) return
     const keyed = s.playing || (last.at === null) !== (next.at === null)
     last = next
-    setClockView(next.at, next.compare)
+    // The map's light glides to the new moment: across a played step in the step's time, so a
+    // time-lapse through dusk never jumps.
+    setClockView(next.at, next.compare, s.playing ? FRAME_MS / s.speed : 260)
     if (next.compare === null) set({ compareStrip: null })
     if (!liveTick) load(keyed)
   })
