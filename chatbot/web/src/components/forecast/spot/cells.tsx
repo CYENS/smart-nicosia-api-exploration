@@ -88,15 +88,18 @@ function TideCell({ spot, i }: { spot: SpotForecast; i: number }) {
   const y = (m: number) => TIDE_H / 2 - (m / top) * (TIDE_H / 2 - 5)
   const mark = tideMark(tide, col.ms, span / 3600e3)
   return (
-    <svg aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${TIDE_H}`} preserveAspectRatio="none">
-      <line x1="0" x2="100" y1={TIDE_H / 2} y2={TIDE_H / 2} stroke="currentColor" strokeOpacity="0.12" vectorEffect="non-scaling-stroke" />
-      <polyline points={pts.map((p) => `${(p.x * 100).toFixed(2)},${y(p.m).toFixed(2)}`).join(" ")} fill="none"
-        stroke={LINE.bar} strokeWidth="1.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-      {mark && (
-        <circle cx={((mark.ms - col.ms) / span) * 100} cy={y(mark.m)} r="2.2" fill={mark.kind === "high" ? LINE.ink : LINE.muted}
-          vectorEffect="non-scaling-stroke" style={{ transform: "scaleX(1)" }} />
+    <>
+      <svg aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${TIDE_H}`} preserveAspectRatio="none">
+        <line x1="0" x2="100" y1={TIDE_H / 2} y2={TIDE_H / 2} stroke="currentColor" strokeOpacity="0.12" vectorEffect="non-scaling-stroke" />
+        <polyline points={pts.map((p) => `${(p.x * 100).toFixed(2)},${y(p.m).toFixed(2)}`).join(" ")} fill="none"
+          stroke={LINE.bar} strokeWidth="1.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      </svg>
+      {mark && ( // high water a filled dot, low water a ring: round, whatever the column's width
+        <span aria-hidden="true" className="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+          style={{ left: `${((mark.ms - col.ms) / span) * 100}%`, top: y(mark.m),
+            background: mark.kind === "high" ? LINE.ink : "transparent", boxShadow: `inset 0 0 0 1.5px ${LINE.ink}` }} />
       )}
-    </svg>
+    </>
   )
 }
 

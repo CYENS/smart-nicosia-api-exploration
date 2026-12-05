@@ -387,3 +387,14 @@ def test_the_days_agreement_rides_on_the_days(tmp_path):
     assert first["models"] >= 2 and first["words"].startswith("Models ")
     assert first["mean_wind_ms"] is not None
     assert timedelta(0) <= datetime.fromisoformat(fc["columns"][0]["t"]).replace(tzinfo=TZ) - NOW + timedelta(hours=1)
+
+
+def test_the_gauges_freshness_from_what_was_read(tmp_path):
+    cache = Cached(60, tmp_path)
+    now_ms = int(datetime(2026, 12, 5, 9, 20, tzinfo=TZ).timestamp() * 1000)
+    assert tides.health(cache, now_ms)["state"] == "waiting"
+    tides.build(Settings(), GaugeFetch(), cache, lat=34.6705, lon=33.0410, kind="marina", coastal=True,
+                sea=None, now=datetime(2026, 12, 5, 9, 20, tzinfo=TZ))
+    h = tides.health(cache, now_ms)
+    assert h["state"] == "live" and h["note"] == "Limassol: newest reading 10 minutes old"
+    assert tides.health(cache, now_ms + 6 * 3_600_000)["state"] == "stalled"

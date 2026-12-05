@@ -258,7 +258,7 @@ function SecondWaveNotes({ spot }: { spot: SpotForecast }) {
             <path d={sparkPath(measured, 72, 18)} fill="none" stroke="currentColor" strokeWidth="1.3" />
           </svg>
         )}
-        <span aria-live="polite">{words} The tide line in the table is modelled (the tide and the air's pressure), drawn about its mean.</span>
+        <span aria-live="polite">{words}{tide?.ahead?.length ? " The tide line in the table is modelled (the tide and the air's pressure), drawn about its mean." : ""}</span>
       </li>,
     )
   }
