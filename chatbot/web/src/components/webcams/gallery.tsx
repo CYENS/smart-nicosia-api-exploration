@@ -59,7 +59,7 @@ function Tile({ cam }: { cam: Webcam & { distance_km?: number | null } }) {
         onClick={(e) => { returnTo = cam.id; inspectId(cam.id, { fly: true, focus: true, opener: e.currentTarget }) }}
       >
         {pic ? (
-          <img src={pic} alt="" loading="lazy" className="aspect-video w-full bg-night object-cover" onError={pictureFailed} />
+          <img key={`${pic}|${cam.taken_at ?? ""}`} src={pic} alt="" loading="lazy" className="aspect-video w-full bg-night object-cover" onError={pictureFailed} />
         ) : (
           <span className="flex aspect-video w-full items-center justify-center bg-night/70 text-[#6fd3c1]" aria-hidden="true">
             <WebcamIcon className="size-6 opacity-70" />

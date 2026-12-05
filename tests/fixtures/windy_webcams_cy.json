@@ -1,67 +1,270 @@
 {
-  "_note": "Built from Windy's documented schema (OpenAPI WebcamsResponseDto at https://api.windy.com/webcams/docs and the v3 schema in /webcams/version-transfer, read 2026-12-05), not captured: there was no key. Ids, titles and places are real Cyprus cameras; positions are the twin's inventory's. Picture links carry token=REDACTED in place of Windy's token.",
-  "list": {
-    "total": 4,
-    "webcams": [
-      {"webcamId": 1611067697, "title": "Limassol District: Troodos Mountains", "status": "active", "viewCount": 146962,
-       "lastUpdatedOn": "2026-12-05T07:55:00.000Z",
-       "categories": [{"id": "mountain", "name": "Mountain"}, {"id": "meteo", "name": "Weather"}],
-       "location": {"latitude": 34.9244, "longitude": 32.8771, "city": "Troodos", "city_code": "", "region": "Limassol District",
-                    "region_code": "CY.04", "country": "Cyprus", "country_code": "CY", "continent": "Asia", "continent_code": "AS"},
-       "player": {"day": "https://webcams.windy.com/webcams/public/embed/player/1611067697/day",
-                  "month": "https://webcams.windy.com/webcams/public/embed/player/1611067697/month",
-                  "year": "https://webcams.windy.com/webcams/public/embed/player/1611067697/year",
-                  "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1611067697/lifetime"},
-       "urls": {"detail": "https://www.windy.com/webcams/1611067697", "edit": "https://webcams-admin.windy.com/webcams/1611067697",
-                "provider": "https://www.kitasweather.com/troodos-jubilee-hotel-cam/"}},
-      {"webcamId": 1671723030, "title": "Pera Pedi › North", "status": "active", "viewCount": 40211,
-       "lastUpdatedOn": "2026-12-05T07:50:00.000Z",
-       "categories": [{"id": "village", "name": "Village"}],
-       "location": {"latitude": 34.8619, "longitude": 32.8738, "city": "Pera Pedi", "city_code": "", "region": "Limassol District",
-                    "region_code": "CY.04", "country": "Cyprus", "country_code": "CY", "continent": "Asia", "continent_code": "AS"},
-       "player": {"day": "https://webcams.windy.com/webcams/public/embed/player/1671723030/day",
-                  "month": "https://webcams.windy.com/webcams/public/embed/player/1671723030/month",
-                  "year": "https://webcams.windy.com/webcams/public/embed/player/1671723030/year",
-                  "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1671723030/lifetime"},
-       "urls": {"detail": "https://www.windy.com/webcams/1671723030", "edit": "https://webcams-admin.windy.com/webcams/1671723030", "provider": ""}},
-      {"webcamId": 1706342674, "title": "Ayia Napa › South-east: Nissi Beach", "status": "active", "viewCount": 90120,
-       "lastUpdatedOn": "2026-12-02T05:10:00.000Z",
-       "categories": [{"id": "beach", "name": "Beach"}],
-       "location": {"latitude": 34.9881, "longitude": 33.9674, "city": "Ayia Napa", "city_code": "", "region": "Famagusta District",
-                    "region_code": "CY.03", "country": "Cyprus", "country_code": "CY", "continent": "Asia", "continent_code": "AS"},
-       "player": {"day": "https://webcams.windy.com/webcams/public/embed/player/1706342674/day",
-                  "month": "https://webcams.windy.com/webcams/public/embed/player/1706342674/month",
-                  "year": "https://webcams.windy.com/webcams/public/embed/player/1706342674/year",
-                  "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1706342674/lifetime"},
-       "urls": {"detail": "https://www.windy.com/webcams/1706342674", "edit": "https://webcams-admin.windy.com/webcams/1706342674", "provider": ""}},
-      {"webcamId": 1700000001, "title": "Larnaca › South: Finikoudes", "status": "inactive", "viewCount": 15,
-       "lastUpdatedOn": "2026-10-01T09:00:00.000Z",
-       "categories": [{"id": "coast", "name": "Coast"}],
-       "location": {"latitude": 34.9135, "longitude": 33.6375, "city": "Larnaca", "city_code": "", "region": "Larnaca District",
-                    "region_code": "CY.02", "country": "Cyprus", "country_code": "CY", "continent": "Asia", "continent_code": "AS"},
-       "player": {"day": "https://webcams.windy.com/webcams/public/embed/player/1700000001/day",
-                  "month": "https://webcams.windy.com/webcams/public/embed/player/1700000001/month",
-                  "year": "https://webcams.windy.com/webcams/public/embed/player/1700000001/year",
-                  "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1700000001/lifetime"},
-       "urls": {"detail": "https://www.windy.com/webcams/1700000001", "edit": "https://webcams-admin.windy.com/webcams/1700000001", "provider": ""}}
-    ]
+ "_note": "Captured from Windy's Webcams API v3 on 6 December 2026 with the free key (GET /webcams/api/v3/webcams?countries=CY&limit=50&include=categories,location,player,urls and ?webcamIds=...&include=images), trimmed from the island's 12 cameras to 4. The picture links carried no token: their only query is the version ?v=2, kept as the API gave it; any token or signed query would have been stripped.",
+ "list": {
+  "total": 4,
+  "webcams": [
+   {
+    "title": "Limassol District: Troodos Mountains",
+    "viewCount": 148582,
+    "webcamId": 1611067697,
+    "status": "active",
+    "lastUpdatedOn": "2026-12-05T22:53:33.000Z",
+    "categories": [
+     {
+      "id": "forest",
+      "name": "Forest"
+     }
+    ],
+    "location": {
+     "city": "unknown",
+     "region": "Cyprus",
+     "region_code": "R3263726",
+     "country": "Cyprus",
+     "country_code": "CY",
+     "continent": "Europe",
+     "continent_code": "EU",
+     "latitude": 34.92538,
+     "longitude": 32.87735
+    },
+    "player": {
+     "live": "https://webcams.windy.com/webcams/public/embed/player/1611067697/live",
+     "day": "https://webcams.windy.com/webcams/public/embed/player/1611067697/day",
+     "month": "https://webcams.windy.com/webcams/public/embed/player/1611067697/month",
+     "year": "https://webcams.windy.com/webcams/public/embed/player/1611067697/year",
+     "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1611067697/lifetime"
+    },
+    "urls": {
+     "detail": "https://windy.com/webcams/1611067697",
+     "edit": "https://webcams-admin.windy.com/webcams/1611067697",
+     "provider": "https://www.kitasweather.com/troodos-jubilee-hotel-cam/"
+    }
+   },
+   {
+    "title": "Pera Pedi › North",
+    "viewCount": 73994,
+    "webcamId": 1671723030,
+    "status": "active",
+    "lastUpdatedOn": "2026-12-05T22:59:10.000Z",
+    "categories": [
+     {
+      "id": "meteo",
+      "name": "Weather"
+     },
+     {
+      "id": "landscape",
+      "name": "Landscape"
+     }
+    ],
+    "location": {
+     "city": "Pera Pedi",
+     "region": "Cyprus",
+     "region_code": "R3263726",
+     "country": "Cyprus",
+     "country_code": "CY",
+     "continent": "Europe",
+     "continent_code": "EU",
+     "latitude": 34.86212,
+     "longitude": 32.87422
+    },
+    "player": {
+     "live": "https://webcams.windy.com/webcams/public/embed/player/1671723030/live",
+     "day": "https://webcams.windy.com/webcams/public/embed/player/1671723030/day",
+     "month": "https://webcams.windy.com/webcams/public/embed/player/1671723030/month",
+     "year": "https://webcams.windy.com/webcams/public/embed/player/1671723030/year",
+     "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1671723030/lifetime"
+    },
+    "urls": {
+     "detail": "https://windy.com/webcams/1671723030",
+     "edit": "https://webcams-admin.windy.com/webcams/1671723030",
+     "provider": "https://www.kitasweather.com/pera-pedi-cam/"
+    }
+   },
+   {
+    "title": "Ayia Napa › South-east: Nissi Beach",
+    "viewCount": 56310,
+    "webcamId": 1706342674,
+    "status": "active",
+    "lastUpdatedOn": "2026-12-05T22:56:17.000Z",
+    "categories": [
+     {
+      "id": "beach",
+      "name": "Beach"
+     },
+     {
+      "id": "coast",
+      "name": "Coast"
+     }
+    ],
+    "location": {
+     "city": "Ayia Napa",
+     "region": "Cyprus",
+     "region_code": "R3263726",
+     "country": "Cyprus",
+     "country_code": "CY",
+     "continent": "Europe",
+     "continent_code": "EU",
+     "latitude": 34.98792,
+     "longitude": 33.96827
+    },
+    "player": {
+     "live": "https://webcams.windy.com/webcams/public/embed/player/1706342674/live",
+     "day": "https://webcams.windy.com/webcams/public/embed/player/1706342674/day",
+     "month": "https://webcams.windy.com/webcams/public/embed/player/1706342674/month",
+     "year": "https://webcams.windy.com/webcams/public/embed/player/1706342674/year",
+     "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1706342674/lifetime"
+    },
+    "urls": {
+     "detail": "https://windy.com/webcams/1706342674",
+     "edit": "https://webcams-admin.windy.com/webcams/1706342674",
+     "provider": "https://vassosnissiplage.com/live-camera/"
+    }
+   },
+   {
+    "title": "Ayia Napa",
+    "viewCount": 63754,
+    "webcamId": 1656239810,
+    "status": "active",
+    "lastUpdatedOn": "2026-12-05T18:50:45.000Z",
+    "categories": [
+     {
+      "id": "beach",
+      "name": "Beach"
+     },
+     {
+      "id": "coast",
+      "name": "Coast"
+     }
+    ],
+    "location": {
+     "city": "Ayia Napa",
+     "region": "Cyprus",
+     "region_code": "R3263726",
+     "country": "Cyprus",
+     "country_code": "CY",
+     "continent": "Europe",
+     "continent_code": "EU",
+     "latitude": 34.98981,
+     "longitude": 33.9636
+    },
+    "player": {
+     "live": "https://webcams.windy.com/webcams/public/embed/player/1656239810/live",
+     "day": "https://webcams.windy.com/webcams/public/embed/player/1656239810/day",
+     "month": "https://webcams.windy.com/webcams/public/embed/player/1656239810/month",
+     "year": "https://webcams.windy.com/webcams/public/embed/player/1656239810/year",
+     "lifetime": "https://webcams.windy.com/webcams/public/embed/player/1656239810/lifetime"
+    },
+    "urls": {
+     "detail": "https://windy.com/webcams/1656239810",
+     "edit": "https://webcams-admin.windy.com/webcams/1656239810",
+     "provider": "http://www.newsincyprus.com/cyprus-cams/"
+    }
+   }
+  ]
+ },
+ "images": {
+  "1611067697": {
+   "current": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/current/1611067697/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/current/1611067697/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/current/1611067697/original.jpg?v=2"
+   },
+   "sizes": {
+    "icon": {
+     "width": 48,
+     "height": 48
+    },
+    "thumbnail": {
+     "width": 200,
+     "height": 112
+    },
+    "preview": {
+     "width": 400,
+     "height": 224
+    }
+   },
+   "daylight": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/daylight/1611067697/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/daylight/1611067697/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/daylight/1611067697/original.jpg?v=2"
+   }
   },
-  "images": {
-    "1611067697": {"current": {"icon": "https://images-webcams.windy.com/97/1611067697/current/icon/1611067697.jpg?token=REDACTED",
-                               "thumbnail": "https://images-webcams.windy.com/97/1611067697/current/thumbnail/1611067697.jpg?token=REDACTED",
-                               "preview": "https://images-webcams.windy.com/97/1611067697/current/preview/1611067697.jpg?token=REDACTED"},
-                   "daylight": {"icon": "https://images-webcams.windy.com/97/1611067697/daylight/icon/1611067697.jpg?token=REDACTED",
-                                "thumbnail": "https://images-webcams.windy.com/97/1611067697/daylight/thumbnail/1611067697.jpg?token=REDACTED",
-                                "preview": "https://images-webcams.windy.com/97/1611067697/daylight/preview/1611067697.jpg?token=REDACTED"},
-                   "sizes": {"icon": {"width": 48, "height": 48}, "thumbnail": {"width": 200, "height": 112}, "preview": {"width": 400, "height": 224}}},
-    "1671723030": {"current": {"icon": "https://images-webcams.windy.com/30/1671723030/current/icon/1671723030.jpg?token=REDACTED",
-                               "thumbnail": "https://images-webcams.windy.com/30/1671723030/current/thumbnail/1671723030.jpg?token=REDACTED",
-                               "preview": "https://images-webcams.windy.com/30/1671723030/current/preview/1671723030.jpg?token=REDACTED"},
-                   "daylight": {},
-                   "sizes": {"icon": {"width": 48, "height": 48}, "thumbnail": {"width": 200, "height": 112}, "preview": {"width": 400, "height": 224}}},
-    "1706342674": {"current": {"icon": "https://images-webcams.windy.com/74/1706342674/current/icon/1706342674.jpg?token=REDACTED",
-                               "preview": "https://images-webcams.windy.com/74/1706342674/current/preview/1706342674.jpg?token=REDACTED"},
-                   "daylight": {},
-                   "sizes": {"icon": {"width": 48, "height": 48}, "preview": {"width": 400, "height": 224}}}
+  "1671723030": {
+   "current": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/current/1671723030/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/current/1671723030/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/current/1671723030/original.jpg?v=2"
+   },
+   "sizes": {
+    "icon": {
+     "width": 48,
+     "height": 48
+    },
+    "thumbnail": {
+     "width": 200,
+     "height": 112
+    },
+    "preview": {
+     "width": 400,
+     "height": 224
+    }
+   },
+   "daylight": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/daylight/1671723030/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/daylight/1671723030/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/daylight/1671723030/original.jpg?v=2"
+   }
+  },
+  "1656239810": {
+   "current": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/current/1656239810/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/current/1656239810/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/current/1656239810/original.jpg?v=2"
+   },
+   "sizes": {
+    "icon": {
+     "width": 48,
+     "height": 48
+    },
+    "thumbnail": {
+     "width": 200,
+     "height": 112
+    },
+    "preview": {
+     "width": 400,
+     "height": 224
+    }
+   },
+   "daylight": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/daylight/1656239810/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/daylight/1656239810/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/daylight/1656239810/original.jpg?v=2"
+   }
+  },
+  "1706342674": {
+   "current": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/current/1706342674/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/current/1706342674/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/current/1706342674/original.jpg?v=2"
+   },
+   "sizes": {
+    "icon": {
+     "width": 48,
+     "height": 48
+    },
+    "thumbnail": {
+     "width": 200,
+     "height": 112
+    },
+    "preview": {
+     "width": 400,
+     "height": 224
+    }
+   },
+   "daylight": {
+    "icon": "https://imgproxy.windy.com/_/icon/plain/daylight/1706342674/original.jpg?v=2",
+    "thumbnail": "https://imgproxy.windy.com/_/thumbnail/plain/daylight/1706342674/original.jpg?v=2",
+    "preview": "https://imgproxy.windy.com/_/preview/plain/daylight/1706342674/original.jpg?v=2"
+   }
   }
+ }
 }

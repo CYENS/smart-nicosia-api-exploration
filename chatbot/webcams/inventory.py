@@ -18,7 +18,7 @@ from chatbot.webcams.model import ID_RE, SHOW_MODES, SHOWS, Cam, windy_cam_id
 PATH = ROOT / "data" / "webcams_cyprus.json"
 BOX = (34.4, 32.2, 35.75, 34.65)  # lat_min, lon_min, lat_max, lon_max: the island and its capes
 WINDY_PLAYER = "https://webcams.windy.com/webcams/public/embed/player/{id}/{kind}"
-WINDY_PAGE = "https://www.windy.com/webcams/{id}"
+WINDY_PAGE = "https://windy.com/webcams/{id}"  # as the API gives urls.detail
 WINDY_CREDIT = "Webcams provided by windy.com"
 
 

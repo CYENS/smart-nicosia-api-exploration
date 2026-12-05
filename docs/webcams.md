@@ -54,7 +54,7 @@ page) and shows each camera only the way its operator allows.
 
 ## Providers and the key
 
-`CHATBOT_WEBCAMS` picks one; when it is unset, `windy` if `WINDY_WEBCAMS_KEY` is set, else
+`CHATBOT_WEBCAMS` picks one; when it is unset, `windy` if `WINDY_WEBCAMS_API_KEY` is set, else
 `curated`.
 
 | Provider | What runs |
@@ -64,7 +64,8 @@ page) and shows each camera only the way its operator allows.
 | `fake` | The inventory with generated SVG pictures (`/api/webcams/fake/<id>.svg`) and a generated timelapse in place of the player; one camera stale, one offline, the link-only ones still links. Every test, browser check and screenshot uses it. |
 
 **Getting a key.** Make an account at <https://api.windy.com/keys> and create a Webcams API key
-(free tier). Add it to the server's `.env` as `WINDY_WEBCAMS_KEY=...` and restart. It may take a
+(free tier). Add it to the server's `.env` as `WINDY_WEBCAMS_API_KEY=...` and restart (the older name `WINDY_WEBCAMS_KEY` is still
+accepted; `WINDY_API_KEY`, the key of Windy's other APIs, is never used for webcams). It may take a
 few minutes before a new key works everywhere. The key is read from the environment only, sent
 only in the `x-windy-api-key` header, and never logged or shown. The data sources panel says
 whether the twin has one (Webcams provided by windy.com).
