@@ -26,6 +26,7 @@ def routers() -> list:
     from chatbot.routes import energy
     from chatbot.routes import hazards
     from chatbot.routes import fields
+    from chatbot.routes import satellite
     from chatbot.routes import tonight
     from chatbot.routes import sky
     from chatbot.routes import voice
@@ -36,5 +37,5 @@ def routers() -> list:
             clock.router, mobility.router, sources.router, devices.router, watch.router,
             environment.router, here.router, views.router, scenarios.router,
             streets.router, reports.router, spotcast.router, facilities.router, energy.router, hazards.router,
-            fields.router, tonight.router, sky.router, fabric.router, collectors.router, traffic_lines.router,
+            fields.router, satellite.router, tonight.router, sky.router, fabric.router, collectors.router, traffic_lines.router,
             voice.router, accommodation.router, weather.router]
