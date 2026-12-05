@@ -271,6 +271,20 @@ Four overlays from `lib/forecast/lines-and-numbers.ts`, their rules pure and tes
   back to the disc so the sodium ring has something to sit on (`markLook` in station-rules.ts).
   The switch's hint says why. Crowded marks give way to those with a reading.
 
+## Measured layers (wave 3)
+
+A layer of the list can be measured rather than forecast: the Satellite
+([weather-satellite.md](weather-satellite.md)). Its entry in `layers.ts` carries
+`measured: { stepMs }`; `lib/forecast/map.ts` then stands the colour field aside, sets the clock's
+grain to the frames' step (`setClockGrain` in `lib/clock.ts`) over a 6 hour span, and gives the
+reader's span back when a forecast layer is shown again. The module that draws it registers its
+pieces with `registerMeasuredLayer(id, { Panel, Legend, RowSummary, RowLegend, probe, Overlay })`
+from `lib/forecast/measured.ts`: the panel shows its `Panel` where a forecast layer shows its model
+(and hides the 1 or 3 hour step), the map its `Legend` and `Overlay`, the Layers sheet its row
+pieces, and a click on the map calls its `probe`. Overlays name it in `layers` like any layer
+(streamlines and isobars go over it; values on the map leave it out). The Lightning overlay
+(`lightning`, order 20, on by default over Thunder) is measured too and goes over every layer.
+
 ## Known limits
 
 - Direction is drawn by the motion overlays (streamlines, wave ticks, barbs:

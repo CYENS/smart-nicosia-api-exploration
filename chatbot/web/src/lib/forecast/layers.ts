@@ -6,7 +6,7 @@
 import type { RampId } from "./ramps.ts"
 import type { Quantity } from "./units.ts"
 
-export type LayerId = "wind" | "temperature" | "rain" | "clouds" | "waves" | "sea_temp" | "air" | "thunder"
+export type LayerId = "wind" | "temperature" | "rain" | "clouds" | "satellite" | "waves" | "sea_temp" | "air" | "thunder"
 export type ModelGroup = "weather" | "marine" | "air"
 
 export type LayerOption = {
@@ -29,6 +29,9 @@ export type ForecastLayer = {
   hint: string // one muted line under the layer in the list
   group: ModelGroup
   options: LayerOption[]
+  // Measured, not forecast (the satellite): drawn by its own module (lib/forecast/measured.ts)
+  // instead of the colour field, from frames that come every stepMs, which the clock then steps by.
+  measured?: { stepMs: number }
 }
 
 const SMOOTH = "Drawn smooth between the model's points."
@@ -63,6 +66,16 @@ export const LAYERS: ForecastLayer[] = [
       { id: "low", label: "Low", title: "Low cloud", vars: ["cloud_low", "cloud_cover_low"], ramp: "cloud_low", quantity: "percent", notes: ["Cloud and fog up to about 3 km.", SMOOTH] },
       { id: "mid", label: "Middle", title: "Middle cloud", vars: ["cloud_mid", "cloud_cover_mid"], ramp: "cloud_mid", quantity: "percent", notes: ["Cloud from about 3 to 8 km.", SMOOTH] },
       { id: "high", label: "High", title: "High cloud", vars: ["cloud_high", "cloud_cover_high"], ramp: "cloud_high", quantity: "percent", notes: ["Cloud above about 8 km: thin veils the stars can show through.", SMOOTH] },
+    ],
+  },
+  {
+    // The sky from space (lib/forecast/satellite): no variable, ramp or model of its own; the
+    // infrared is drawn as the clouds' white, so ramp and quantity name the Clouds layer's.
+    id: "satellite", label: "Satellite", rowLabel: "Satellite pictures", hint: "Measured from space, every 10 minutes", group: "weather",
+    measured: { stepMs: 10 * 60e3 },
+    options: [
+      { id: "visible", label: "Visible", title: "Satellite, visible", vars: [], ramp: "cloud", quantity: "percent", notes: ["By day as the eye would see it from space; by night the city lights, with the cloud the infrared sees."] },
+      { id: "infrared", label: "Infrared", title: "Satellite, infrared", vars: [], ramp: "cloud", quantity: "percent", notes: ["Cloud by the cold of its top, day and night alike: the colder and higher, the whiter."] },
     ],
   },
   {
@@ -111,6 +124,12 @@ export function variableFor<T extends { id: string }>(option: LayerOption, varia
     if (found) return found
   }
   return null
+}
+
+// Whether an option can be chosen: a forecast option needs a model with its variable (none
+// while the catalogue is still on its way); a measured layer's options always can.
+export function optionAvailable(layer: ForecastLayer, option: LayerOption, variables: { id: string }[] | null) {
+  return !!layer.measured || !variables || !!variableFor(option, variables)
 }
 
 // The models known by name, for when the catalogue doesn't say: what it is and its grid.

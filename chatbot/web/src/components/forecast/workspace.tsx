@@ -24,8 +24,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { fmtMoment, setAt, useClock } from "@/lib/clock"
 import { modelById, type ModelRun } from "@/lib/forecast/catalog"
-import { LAYERS, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
+import { LAYERS, optionAvailable, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
+import { useMeasuredParts } from "@/lib/forecast/measured"
 import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
 import { useOverlayHints, useOverlays } from "@/lib/forecast/overlays"
 import {
@@ -78,7 +79,7 @@ function LayerRow({ layer, sh }: { layer: ForecastLayer; sh: Shown | null }) {
           onValueChange={(v) => { if (v[0]) setOption(layer.id, v[0] as string) }}
         >
           {layer.options.map((o) => {
-            const none = !!catalog && !variableFor(o, catalog.variables)
+            const none = !optionAvailable(layer, o, catalog?.variables ?? null)
             return (
               <ToggleGroupItem key={o.id} value={o.id} disabled={none} className="h-7 flex-1 px-1.5 text-[12.5px]"
                 aria-label={none ? `${o.label}: in no model yet` : o.label}>
@@ -352,12 +353,13 @@ export function WeatherPanel() {
           <FieldStatus />
         </section>
         {sh && catalog && <OverlaySeparated sh={sh} />}
-        {sh && catalog && (
+        {sh?.layer.measured ? <MeasuredSection sh={sh} /> : sh && catalog && (
           <>
             <Separator />
             <ModelSection sh={sh} />
           </>
         )}
+        {!sh?.layer.measured && (<>{/* a measured layer steps by its own frames and says so */}
         <Separator />
         <section aria-labelledby="wx-time" className="flex flex-col gap-2">
           <h3 id="wx-time" className="text-[13px] font-semibold">Time</h3>
@@ -371,6 +373,7 @@ export function WeatherPanel() {
             <FieldDescription>Left and Right on the clock's track step it, Space plays the days ahead.</FieldDescription>
           </Field>
         </section>
+        </>)}
         <Separator />
         <section aria-labelledby="wx-show" className="flex flex-col gap-4">
           <h3 id="wx-show" className="text-[13px] font-semibold">Units and colours</h3>
@@ -404,6 +407,19 @@ export function WeatherPanel() {
   )
 }
 
+// A measured layer's own section (the satellite's frame, its age and its time), where a forecast
+// layer shows its model.
+function MeasuredSection({ sh }: { sh: Shown }) {
+  const parts = useMeasuredParts(sh.layer.id)
+  if (!parts) return null
+  return (
+    <>
+      <Separator />
+      <parts.Panel />
+    </>
+  )
+}
+
 // The overlay switches with their separator, or nothing while no overlay goes over this layer.
 function OverlaySeparated({ sh }: { sh: Shown }) {
   const any = useOverlays((s) => s.list.some((o) => appliesTo(o, sh.layer.id)))
@@ -421,10 +437,20 @@ export function WeatherPanels() {
   const g = useGeometry()
   const sh = useShown()
   const field = useForecast((s) => s.field)
+  const measured = useMeasuredParts(sh?.layer.measured ? sh.layer.id : null)
   const show = !!sh && !!sh.model && field.status !== "missing" && field.status !== "idle"
   const bottom = Math.max(g.insets.bottom, g.overlayBottom) + 34
   return (
     <>
+      {measured && (g.desktop ? (
+        <div className="pointer-events-none absolute z-10" style={{ right: g.controlsRight, bottom }}>
+          <measured.Legend phone={false} />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute z-20" style={{ left: 8, right: 8, bottom: g.sheetH + 16 }}>
+          <measured.Legend phone />
+        </div>
+      ))}
       {show && sh && (g.desktop ? (
         <div className="pointer-events-none absolute z-10" style={{ right: g.controlsRight, bottom }}>
           <LegendStack sh={sh} />
@@ -434,6 +460,7 @@ export function WeatherPanels() {
           <LegendStrip sh={sh} />
         </div>
       ))}
+      {measured?.Overlay && <measured.Overlay />}
       <ForecastProbe />
     </>
   )
