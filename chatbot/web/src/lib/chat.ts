@@ -70,6 +70,7 @@ export const TOOL_LABELS: Record<string, string> = {
   search_accommodation: "Searching accommodation",
   get_accommodation_details: "Checking room rates and details",
   get_accommodation_price_trends: "Checking seasonal accommodation prices",
+  satellite_map: "Reading the satellite", // the sky from space (chatbot/tools/satellite.py)
   // The weather forecast over Cyprus (chatbot/tools/forecast.py).
   forecast_map: "Reading the forecast map", forecast_at: "Reading the spot forecast",
   forecast_vs_measured: "Checking the forecast against the station",

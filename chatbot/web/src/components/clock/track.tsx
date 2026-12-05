@@ -12,7 +12,7 @@ import SunCalc from "suncalc"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import {
-  STEP_MS, compareAt, earliest, fmtMoment, fmtTime, goLive, isFutureAt, latest, setAt, spanMs,
+  STEP_MS, compareAt, earliest, fmtMoment, fmtTime, goLive, grainMs, isFutureAt, latest, setAt, spanMs,
   stepBy, stepClock, togglePlay, useClock, type Track,
 } from "@/lib/clock"
 import { allTrackMarks, ribbonAt, useTrackMarks, useTrackRibbons, type TrackMark, type TrackRibbon } from "@/lib/registries/track-marks"
@@ -152,8 +152,9 @@ export function ClockTrack({ className }: { className?: string }) {
   const markSets = useTrackMarks((m) => m.sets)
   const flags = useMemo(() => allTrackMarks(markSets).filter((m) => m.t >= start && m.t <= end), [markSets, start, end])
 
-  // Timed geometry uses its own step, with an exact final instant even for a partial step.
-  const step = range?.step ?? STEP_MS
+  // Timed geometry uses its own step, with an exact final instant even for a partial step; the
+  // satellite's ten minutes when a layer on show asks for a finer grain.
+  const step = range?.step ?? grainMs(s)
   const steps = range ? Math.ceil(ms / step) : Math.round(ms / step)
   const value = at >= end ? steps : Math.max(0, Math.min(steps, Math.round((at - start) / step)))
   const toTime = (v: number) => range ? Math.min(end, start + v * step) : start + v * step

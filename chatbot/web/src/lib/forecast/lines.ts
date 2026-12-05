@@ -33,7 +33,7 @@ import { registerActiveSources } from "@/lib/sources"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const ATMOSPHERE: LayerId[] = ["wind", "temperature", "rain", "clouds", "air", "thunder"]
+const ATMOSPHERE: LayerId[] = ["wind", "temperature", "rain", "clouds", "satellite", "air", "thunder"]
 const FADE_MS = 280
 const EMPTY = { type: "FeatureCollection", features: [] } as any
 

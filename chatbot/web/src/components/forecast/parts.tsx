@@ -16,6 +16,7 @@ import { runLine, type ModelRun } from "@/lib/forecast/catalog"
 import { hexRgb, inkOn, lightness, mixRgb, rgbHex } from "@/lib/forecast/color"
 import { listWords, modelGives, type LayerId } from "@/lib/forecast/layers"
 import { totalSpan } from "@/lib/forecast/map"
+import { useMeasuredParts } from "@/lib/forecast/measured"
 import { useOverlayLegendLines } from "@/lib/forecast/overlays"
 import { cssGradient, legendBoxes, rampFor, type LegendBox } from "@/lib/forecast/ramps"
 import { setModel, setSpeedUnit, useForecast, useShown, type Shown } from "@/lib/forecast/store"
@@ -240,6 +241,8 @@ export function ForecastRowLegend() {
   const sh = useShown()
   const unit = useUnit(sh)
   const colourBlind = useForecast((s) => s.colourBlind)
+  const measured = useMeasuredParts(sh?.layer.measured ? sh.layer.id : null)
+  if (measured) return measured.RowLegend ? <measured.RowLegend /> : null
   if (!sh) return null
   const ramp = rampFor(sh.option.ramp, colourBlind)
   const vis = ramp.stops.filter((s) => (s.a ?? 1) > 0)
@@ -264,6 +267,8 @@ export function ForecastRowSummary({ layer }: { layer: LayerId }) {
   const sh = useShown()
   const open = useForecast((s) => s.open)
   const on = open && sh?.layer.id === layer
+  const measured = useMeasuredParts(on && sh?.layer.measured ? layer : null)
+  if (measured?.RowSummary) return <measured.RowSummary />
   if (!on || !sh) return <>{LAYER_HINTS[layer]}</>
   if (!sh.model) return <>{sh.option.title}: {sh.chosen ? `${sh.chosen.short} doesn't have it` : "no model has it yet"}</>
   return <>{sh.option.title} from {sh.model.short}</>
@@ -274,6 +279,7 @@ const LAYER_HINTS: Record<LayerId, string> = {
   temperature: "Air temperature, corrected for the ground's height",
   rain: "Rain as it falls, or added up",
   clouds: "All cloud, or low, middle and high",
+  satellite: "The sky from space: visible or infrared, measured",
   waves: "Waves, swell and wind waves over the sea",
   sea_temp: "The sea's surface temperature",
   air: "PM2.5, PM10, Saharan dust and UV",

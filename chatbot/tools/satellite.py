@@ -16,6 +16,7 @@ the tool says to use forecast_map's clouds for it instead.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 
 from chatbot import gazetteer
@@ -368,4 +369,24 @@ def spoken(res: dict, layer_id: str, lightning: bool, here: dict) -> str:
     return " ".join(parts)
 
 
-__all__ = ["TOOLS"]
+WALL = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+
+
+def context_line(value: object) -> str | None:
+    """What the Weather workspace shows from space, from the page ({"layer", "picture", "lightning"}),
+    as one line of <context>, so "and an hour ago?" changes the same view. Only known values pass."""
+    if not isinstance(value, dict):
+        return None
+    layer = value.get("layer") if value.get("layer") in ("visible", "infrared") else None
+    lightning = value.get("lightning") is True
+    if not layer and not lightning:
+        return None
+    parts = []
+    if layer:
+        pic = value.get("picture")
+        parts.append(f"the {layer} satellite" + (f", picture of {pic}" if isinstance(pic, str) and WALL.match(pic) else ""))
+    parts.append("lightning on" if lightning else "lightning off")
+    return "; ".join(parts)
+
+
+__all__ = ["TOOLS", "context_line"]

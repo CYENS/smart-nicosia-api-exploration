@@ -26,6 +26,7 @@ import { fmtMoment, setAt, useClock } from "@/lib/clock"
 import { modelById, type ModelRun } from "@/lib/forecast/catalog"
 import { LAYERS, lacksLayer, lacksOption, variableFor, type ForecastLayer } from "@/lib/forecast/layers"
 import { retryField } from "@/lib/forecast/map"
+import { useMeasuredParts } from "@/lib/forecast/measured"
 import { appliesTo, overlayOn } from "@/lib/forecast/overlay-state"
 import { useOverlayHints, useOverlays } from "@/lib/forecast/overlays"
 import {
@@ -377,7 +378,7 @@ export function WeatherPanel() {
           <FieldStatus />
         </section>
         {sh && catalog && <OverlaySeparated sh={sh} />}
-        {sh && catalog && (
+        {sh?.layer.measured ? <MeasuredSection sh={sh} /> : sh && catalog && (
           <>
             <Separator />
             <ModelSection sh={sh} />
@@ -432,6 +433,19 @@ export function WeatherPanel() {
   )
 }
 
+// A measured layer's own section (the satellite's frame, its age and its time), where a forecast
+// layer shows its model.
+function MeasuredSection({ sh }: { sh: Shown }) {
+  const parts = useMeasuredParts(sh.layer.id)
+  if (!parts) return null
+  return (
+    <>
+      <Separator />
+      <parts.Panel />
+    </>
+  )
+}
+
 // The overlay switches with their separator, or nothing while no overlay goes over this layer.
 function OverlaySeparated({ sh }: { sh: Shown }) {
   const any = useOverlays((s) => s.list.some((o) => appliesTo(o, sh.layer.id)))
@@ -449,6 +463,7 @@ export function WeatherPanels() {
   const g = useGeometry()
   const sh = useShown()
   const field = useForecast((s) => s.field)
+  const measured = useMeasuredParts(sh?.layer.measured ? sh.layer.id : null)
   const show = !!sh && !!sh.model && field.status !== "missing" && field.status !== "idle"
   const missing = !!sh && field.status === "missing" && !!sh.chosen
   const bottom = Math.max(g.insets.bottom, g.overlayBottom) + 34
@@ -461,6 +476,13 @@ export function WeatherPanels() {
       ) : (
         <div className="pointer-events-none absolute z-20" style={{ left: 8, right: 8, bottom: g.sheetH + 16 }}>
           <LegendMissing sh={sh} phone />
+      {measured && (g.desktop ? (
+        <div className="pointer-events-none absolute z-10" style={{ right: g.controlsRight, bottom }}>
+          <measured.Legend phone={false} />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute z-20" style={{ left: 8, right: 8, bottom: g.sheetH + 16 }}>
+          <measured.Legend phone />
         </div>
       ))}
       {show && sh && (g.desktop ? (
