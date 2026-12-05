@@ -384,6 +384,7 @@ export function WeatherPanel() {
             <ModelSection sh={sh} />
           </>
         )}
+        {!sh?.layer.measured && (<>{/* a measured layer steps by its own frames and says so */}
         <Separator />
         <section aria-labelledby="wx-time" className="flex flex-col gap-2">
           <h3 id="wx-time" className="text-[13px] font-semibold">Time</h3>
@@ -400,6 +401,7 @@ export function WeatherPanel() {
             </FieldDescription>
           </Field>
         </section>
+        </>)}
         <Separator />
         <section aria-labelledby="wx-show" className="flex flex-col gap-4">
           <h3 id="wx-show" className="text-[13px] font-semibold">Units and colours</h3>
