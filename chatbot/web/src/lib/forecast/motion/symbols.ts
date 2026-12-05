@@ -27,7 +27,7 @@ export type LatticeOptions = {
 export type LatticeSymbols = {
   layerId: string
   update: () => void // the moment, the frames or the field changed: draw again (soon)
-  recolour: (base: "night" | "day") => void
+  recolour: (ink: Ink) => void // its colours under the light (lib/forecast/motion/index.ts sideInk)
   count: () => number // symbols on the map now
   images: () => number // images it has added
   remove: () => void
@@ -109,9 +109,8 @@ export function latticeSymbols(map: MlMap, o: LatticeOptions): LatticeSymbols {
   return {
     layerId: o.id,
     update: soon,
-    recolour: (base) => {
-      const next = INKS[base]
-      if (next === ink) return
+    recolour: (next) => {
+      if (next.ink === ink.ink && next.halo === ink.halo) return
       ink = next
       for (const name of images) {
         const key = name.slice(o.id.length + 1)

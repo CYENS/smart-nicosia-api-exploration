@@ -28,7 +28,7 @@ import {
   accumulate, finestStep, frameIndex, framePosition, positionAt, runMarks, stepAt, type FramePosition,
 } from "@/lib/forecast/time"
 import { BASE_SOURCE, firstStreetLayer as firstStreet } from "@/lib/map/basemap"
-import { firstLabelLayer, getMap, onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
+import { firstLabelLayer, getMap, mapLightNow, onMapLight, onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
 import { hillshadeSourceSpec } from "@/lib/map/terrain"
 import { setTrackMarks } from "@/lib/registries/track-marks"
 
@@ -105,8 +105,10 @@ function removeLayers(map: MlMap) {
 
 // -- opacity by zoom ---------------------------------------------------------------------------------
 
-// About 0.85 at zoom 9 and below, 0.6 at 11, 0.3 at 13, gone at 14; a little lighter on Day.
-export function fieldOpacity(zoom: number, basemap: string) {
+// About 0.85 at zoom 9 and below, 0.6 at 11, 0.3 at 13, gone at 14; a little lighter as the map
+// goes to its day colours (`day`, lib/map/light.ts; or a side).
+export function fieldOpacity(zoom: number, day: number | string) {
+  const d = typeof day === "number" ? Math.min(1, Math.max(0, day)) : day === "day" ? 1 : 0
   const stops: [number, number][] = [[9, 0.85], [11, 0.6], [13, 0.3], [14, 0]]
   let o = stops[0][1]
   if (zoom >= 14) o = 0
@@ -114,13 +116,13 @@ export function fieldOpacity(zoom: number, basemap: string) {
     const [z0, a0] = stops[i], [z1, a1] = stops[i + 1]
     if (zoom >= z0 && zoom <= z1) o = a0 + ((zoom - z0) / (z1 - z0)) * (a1 - a0)
   }
-  return o * (basemap === "day" ? 0.9 : 1)
+  return o * (1 - 0.1 * d)
 }
 
 function syncOpacity() {
   const map = getMap()
   if (!map) return
-  const o = on && current ? fieldOpacity(map.getZoom(), useMapUi.getState().basemap) : 0
+  const o = on && current ? fieldOpacity(map.getZoom(), mapLightNow().day) : 0
   field.setOpacity(o)
   if (field.failed) simple.setOpacity(map, o)
 }
@@ -790,11 +792,20 @@ export function startForecastMap() {
     if (glide) { glide = null; if (current) syncTime(false) }
     emit("motion")
   })
+  // The field lightens a touch as the map goes to its day colours.
+  let lastDay = mapLightNow().day
+  onMapLight((l) => {
+    if (l.day === lastDay || (Math.abs(l.day - lastDay) < 0.02 && l.day > 0 && l.day < 1)) return
+    lastDay = l.day
+    if (on) syncOpacity()
+  })
+  // The overlays' own colours (lines, labels, particles) follow the side by themselves; the
+  // places of the layers among the base map's do not change.
   let lastBase = useMapUi.getState().basemap
   useMapUi.subscribe((st) => {
     if (st.basemap === lastBase) return
     lastBase = st.basemap
-    onStyleReady(() => { if (on) { addLayers(getMap()); syncOpacity(); emit("place") } })
+    if (on) emit("place")
   })
   const hook = () => {
     const map = getMap()

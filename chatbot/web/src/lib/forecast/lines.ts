@@ -19,7 +19,7 @@ import type { GeoJSONSource, LayerSpecification, Map as MlMap } from "maplibre-g
 import { create } from "zustand"
 
 import { modelById, type Catalog, type ModelRun } from "@/lib/forecast/catalog"
-import { drawLabel, fontsReady, imageText, provideImages, redrawImages } from "@/lib/forecast/label-images"
+import { drawLabel, fontsReady, imageText, provideImages, refreshImages } from "@/lib/forecast/label-images"
 import type { LayerId } from "@/lib/forecast/layers"
 import {
   indexUrl, isobarNote, isobarStep, levelsInView, lineFrame, linesModel, linesUrl, stampOf,
@@ -28,7 +28,7 @@ import {
   refreshForecastOverlays, registerForecastOverlay, setOverlayHint, setOverlayLegend, type OverlayContext,
 } from "@/lib/forecast/overlays"
 import { shown, useForecast } from "@/lib/forecast/store"
-import { onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
+import { onSide, onStyleReady, sideColour, themedPaint } from "@/lib/map/engine"
 import { registerActiveSources } from "@/lib/sources"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -72,36 +72,33 @@ function lineSource(kind: string, source: string | null) {
   }, true)
 }
 
-const theme = () => (useMapUi.getState().basemap === "day" ? "day" : "night")
-
 // -- the pills, the H and L marks and the freezing line's label -------------------------------------------
 
-const PILL = "wx-isobar-pill-" // + theme + "-" + level
-const CENTRE = "wx-isobar-centre-" // + theme + "-" + H or L + "-" + value
-const FREEZE = "wx-freezing-label-" // + theme
+// Their colours follow the map's switch between night and day (lib/map/engine.ts `sideColour`):
+// the images keep their names and are drawn again in place as it moves.
+const PILL = "wx-isobar-pill-" // + level
+const CENTRE = "wx-isobar-centre-" // + H or L + "-" + value
+const FREEZE = "wx-freezing-label-"
 
 function pillImage(id: string) {
-  const [t, level] = imageText(PILL, id).split("-")
-  const night = t !== "day"
+  const level = imageText(PILL, id)
   return drawLabel([{ text: level, size: 11.5, weight: 600 }], {
-    ink: night ? "#e4ebf4" : "#1d2c44", fill: night ? "rgba(21,35,58,0.92)" : "rgba(255,255,255,0.94)",
-    stroke: night ? "rgba(228,235,244,0.38)" : "rgba(29,44,68,0.35)", padX: 4, padY: 1,
+    ink: sideColour("#e4ebf4", "#1d2c44", "text"), fill: sideColour("rgba(21,35,58,0.92)", "rgba(255,255,255,0.94)", "halo"),
+    stroke: sideColour("rgba(228,235,244,0.38)", "rgba(29,44,68,0.35)", "text"), padX: 4, padY: 1,
   })
 }
 
 function centreImage(id: string) {
-  const [t, mark, value] = imageText(CENTRE, id).split("-")
-  const night = t !== "day"
+  const [mark, value] = imageText(CENTRE, id).split("-")
   return drawLabel([{ text: mark, size: 21, weight: 700 }, { text: value, size: 11, weight: 600 }], {
-    ink: night ? "#e4ebf4" : "#1d2c44", halo: night ? "rgba(14,24,40,0.85)" : "rgba(255,255,255,0.9)", haloWidth: 2.5,
+    ink: sideColour("#e4ebf4", "#1d2c44", "text"), halo: sideColour("rgba(14,24,40,0.85)", "rgba(255,255,255,0.9)", "halo"), haloWidth: 2.5,
   })
 }
 
-function freezeImage(id: string) {
-  const night = imageText(FREEZE, id) !== "day"
+function freezeImage() {
   return drawLabel([{ text: "Freezing, 0 °C", size: 11.5, weight: 600 }], {
-    ink: night ? "#f4f8ff" : "#14243d", fill: night ? "rgba(14,24,40,0.88)" : "rgba(255,255,255,0.94)",
-    stroke: night ? "rgba(244,248,255,0.55)" : "rgba(20,36,61,0.45)", padX: 5, padY: 1,
+    ink: sideColour("#f4f8ff", "#14243d", "text"), fill: sideColour("rgba(14,24,40,0.88)", "rgba(255,255,255,0.94)", "halo"),
+    stroke: sideColour("rgba(244,248,255,0.55)", "rgba(20,36,61,0.45)", "text"), padX: 5, padY: 1,
   })
 }
 
@@ -110,11 +107,11 @@ function freezeImage(id: string) {
 type Kind = "isobars" | "freezing"
 type Pick = { url: string; model: ModelRun; next: string | null } | { none: string }
 
-// The image a symbol layer's part names, in the base map's theme.
-function iconImage(part: string, t: string): any {
-  if (part === "pills") return ["concat", PILL, t, "-", ["to-string", ["get", "level"]]]
-  if (part === "centres") return ["concat", CENTRE, t, "-", ["get", "mark"], "-", ["to-string", ["round", ["get", "value"]]]]
-  return `${FREEZE}${t}`
+// The image a symbol layer's part names.
+function iconImage(part: string): any {
+  if (part === "pills") return ["concat", PILL, ["to-string", ["get", "level"]]]
+  if (part === "centres") return ["concat", CENTRE, ["get", "mark"], "-", ["to-string", ["round", ["get", "value"]]]]
+  return `${FREEZE}label`
 }
 
 function layersFor(kind: Kind, src: string): LayerSpecification[] {
@@ -132,7 +129,7 @@ function layersFor(kind: Kind, src: string): LayerSpecification[] {
       {
         id: id("pills"), type: "symbol", source: src, filter: ["==", ["get", "kind"], "isobar"],
         layout: {
-          "symbol-placement": "line", "symbol-spacing": 340, "icon-image": iconImage("pills", theme()),
+          "symbol-placement": "line", "symbol-spacing": 340, "icon-image": iconImage("pills"),
           "icon-rotation-alignment": "viewport", "icon-allow-overlap": false, "icon-padding": 2,
         },
         paint: { "icon-opacity": 0, "icon-opacity-transition": { duration: FADE_MS, delay: 0 } },
@@ -140,7 +137,7 @@ function layersFor(kind: Kind, src: string): LayerSpecification[] {
       {
         id: id("centres"), type: "symbol", source: src, filter: ["in", ["get", "kind"], ["literal", ["high", "low"]]],
         layout: {
-          "icon-image": iconImage("centres", theme()),
+          "icon-image": iconImage("centres"),
           "icon-allow-overlap": true, "icon-ignore-placement": false,
         },
         paint: { "icon-opacity": 0, "icon-opacity-transition": { duration: FADE_MS, delay: 0 } },
@@ -165,7 +162,7 @@ function layersFor(kind: Kind, src: string): LayerSpecification[] {
     {
       id: id("label"), type: "symbol", source: src,
       layout: {
-        "symbol-placement": "line", "symbol-spacing": 420, "icon-image": iconImage("label", theme()),
+        "symbol-placement": "line", "symbol-spacing": 420, "icon-image": iconImage("label"),
         "icon-rotation-alignment": "viewport", "icon-allow-overlap": false, "icon-padding": 2,
       },
       paint: { "icon-opacity": 0, "icon-opacity-transition": { duration: FADE_MS, delay: 0 } },
@@ -340,28 +337,19 @@ function attachLines(ctx: OverlayContext, kind: Kind): () => void {
   })
   const onMove = () => restep()
   map.on("moveend", onMove)
-  let lastTheme = theme()
   const stop = ctx.onChange((what) => {
     if (what === "moment" || what === "field" || what === "frames") void update()
     else if (what === "motion") show(active, true)
-    else if (what === "place") {
-      onStyleReady(() => { if (!disposed) { addAll(); void update() } })
-      if (theme() !== lastTheme) {
-        lastTheme = theme()
-        for (const s of slots) {
-          for (const l of s.layers) {
-            if (l.type === "symbol" && map.getLayer(l.id)) map.setLayoutProperty(l.id, "icon-image", iconImage(l.id.slice(s.src.length + 1), lastTheme))
-          }
-        }
-        for (const prefix of kind === "isobars" ? [PILL, CENTRE] : [FREEZE]) redrawImages(map, prefix)
-      }
-    }
+    else if (what === "place") onStyleReady(() => { if (!disposed) { addAll(); void update() } })
   })
+  // The labels' colours follow the map's switch between night and day.
+  const stopSide = onSide(() => { for (const prefix of kind === "isobars" ? [PILL, CENTRE] : [FREEZE]) refreshImages(map, prefix) })
 
   return () => {
     disposed = true
     window.clearTimeout(retry)
     stop()
+    stopSide()
     map.off("moveend", onMove)
     for (const s of slots) {
       for (const l of s.layers) if (map.getLayer(l.id)) map.removeLayer(l.id)

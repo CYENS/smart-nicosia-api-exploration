@@ -19,7 +19,7 @@ import {
 } from "@/lib/forecast/satellite/rules"
 import { errorOf, loadSatCatalog, useSatellite } from "@/lib/forecast/satellite/store"
 import { useForecast } from "@/lib/forecast/store"
-import { firstLabelLayer, getMap, onStyleReady, useMapUi } from "@/lib/map/engine"
+import { firstLabelLayer, getMap, mapLightNow, onMapLight, onStyleReady } from "@/lib/map/engine"
 
 const SRC = { a: "satellite-a-src", b: "satellite-b-src" } as const
 const LAYER = { a: "satellite-a", b: "satellite-b" } as const
@@ -143,12 +143,13 @@ function removeLayers(map: MlMap) {
 
 function opacityNow() {
   const map = getMap()
-  return map ? pictureOpacity(map.getZoom(), satelliteOption(), useMapUi.getState().basemap === "day" ? "day" : "night") : 1
+  return map ? pictureOpacity(map.getZoom(), satelliteOption(), mapLightNow().day) : 1
 }
 
-// On the Day map the infrared's white cloud would be faint on the light ground: it turns grey there.
+// On the day map the infrared's white cloud would be faint on the light ground: it turns grey there,
+// as the map lightens.
 function syncBrightness(map: MlMap) {
-  const max = satelliteOption() === "infrared" && useMapUi.getState().basemap === "day" ? 0.58 : 1
+  const max = satelliteOption() === "infrared" ? Math.round((1 - 0.42 * mapLightNow().day) * 100) / 100 : 1
   for (const k of ["a", "b"] as Slot[]) {
     if (map.getLayer(LAYER[k]) && map.getPaintProperty(LAYER[k], "raster-brightness-max") !== max) map.setPaintProperty(LAYER[k], "raster-brightness-max", max)
   }
@@ -323,18 +324,16 @@ export function startSatelliteMap() {
     if (s.range !== p.range && s.range && (!p.range || s.range.start !== p.range.start)) prefetchRange()
     if (s.playing && !p.playing) syncTime()
   })
-  let lastBase = useMapUi.getState().basemap
-  useMapUi.subscribe((st) => {
-    if (st.basemap === lastBase) return
-    lastBase = st.basemap
-    onStyleReady(() => {
-      const map = getMap()
-      if (!map || !satelliteOn()) return
-      // A new style dropped the sources: show the frame again from scratch.
-      if (!map.getSource(SRC.a)) { front = null; urlOf.a = urlOf.b = null }
-      syncTime()
-      syncOpacity()
-    })
+  // The pictures follow the map's light (a grey infrared on the light ground), in hundredths.
+  let lastDay = mapLightNow().day
+  onMapLight((l) => {
+    if (Math.abs(l.day - lastDay) < 0.02 && !(l.day === 0 || l.day === 1) ) return
+    if (l.day === lastDay) return
+    lastDay = l.day
+    const map = getMap()
+    if (!map || !satelliteOn()) return
+    syncBrightness(map)
+    syncOpacity()
   })
   reduce.addEventListener("change", syncOpacity)
   const hook = () => {

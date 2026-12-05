@@ -133,9 +133,23 @@ export function provideImages(map: MlMap, prefix: string, make: Maker): () => vo
   }
 }
 
-// Forget the prefix's images so they are drawn again (the base map changed, so their colours).
+// Forget the prefix's images so they are drawn again.
 export function redrawImages(map: MlMap, prefix: string) {
   for (const id of map.listImages()) if (id.startsWith(prefix)) map.removeImage(id)
+}
+
+// Draw the prefix's images again in place (the light moved their colours): an image of the same
+// size is patched where it is, so no label is placed again; one that changed size is drawn anew.
+export function refreshImages(map: MlMap, prefix: string) {
+  const make = makers.get(prefix)
+  if (!make) return
+  for (const id of map.listImages()) {
+    if (!id.startsWith(prefix)) continue
+    const img = make(id)
+    const had = map.getImage(id)?.data
+    if (img && had && had.width === img.width && had.height === img.height) map.updateImage(id, img)
+    else map.removeImage(id)
+  }
 }
 
 // An id that can carry any text: the prefix, then the text percent encoded.

@@ -30,7 +30,9 @@ import {
   registerForecastOverlay, setOverlayLegend, type ForecastOverlay, type OverlayContext, type OverlayFrames,
 } from "@/lib/forecast/overlays"
 import { useForecast } from "@/lib/forecast/store"
-import { useMapUi } from "@/lib/map/engine"
+import { INKS, type Ink } from "@/lib/forecast/motion/sprites"
+import { parseColour } from "@/lib/map/colour"
+import { onSide, sideColour } from "@/lib/map/engine"
 
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
 
@@ -48,12 +50,18 @@ const WAVE_LOOK: FlowLook = {
   trail: 1, tick: [8, 1.3], alpha: [0.62, 0.9], alphaSpeed: [6, 16], sea: true,
 }
 
-const INK_RGB: Record<"night" | "day", [number, number, number]> = {
-  night: [0.93, 0.95, 0.98],
-  day: [0.11, 0.17, 0.27],
+// The particles' and the symbols' ink: pale on the night map, deep on the day map, going over as
+// the map's labels do (lib/map/engine.ts `sideColour`).
+const PARTICLE_INK = { night: "#edf2fa", day: "#1c2b45" }
+
+function particleInk(): [number, number, number] {
+  const c = parseColour(sideColour(PARTICLE_INK.night, PARTICLE_INK.day, "text"))!
+  return [c[0], c[1], c[2]]
 }
 
-const baseOf = (): "night" | "day" => (useMapUi.getState().basemap === "day" ? "day" : "night")
+function sideInk(): Ink {
+  return { ink: sideColour(INKS.night.ink, INKS.day.ink, "text"), halo: sideColour(INKS.night.halo, INKS.day.halo, "halo") }
+}
 
 // Particles need WebGL2 (transform feedback). A map drawn with WebGL1 gets the still symbols, as
 // under reduced motion.
@@ -106,6 +114,12 @@ function seaAt(land: Land | null, box: Box, lon: number, lat: number) {
 const particleLayers = new Set<ParticleLayer>()
 const symbolLayers = new Set<LatticeSymbols>()
 
+// As the map goes over between night and day, so do the particles and the symbols.
+onSide(() => {
+  for (const l of particleLayers) l.setInk(particleInk())
+  for (const s of symbolLayers) s.recolour(sideInk())
+})
+
 ;(window as unknown as { __forecastMotion: unknown }).__forecastMotion = {
   particles: () => [...particleLayers].map((l) => l.stats()),
   symbols: () => [...symbolLayers].map((s) => ({ id: s.layerId, count: s.count(), images: s.images() })),
@@ -116,7 +130,7 @@ function addParticles(ctx: OverlayContext, id: string, look: FlowLook) {
   const layer = new ParticleLayer(id, look)
   ctx.map.addLayer(layer, ctx.beforeId())
   ctx.ownLayers([id])
-  layer.setInk(INK_RGB[baseOf()])
+  layer.setInk(particleInk())
   particleLayers.add(layer)
   return layer
 }
@@ -130,7 +144,7 @@ function removeParticles(ctx: OverlayContext, layer: ParticleLayer | null) {
 function addSymbols(ctx: OverlayContext, o: Omit<Parameters<typeof latticeSymbols>[1], "beforeId">) {
   const s = latticeSymbols(ctx.map, { ...o, beforeId: ctx.beforeId })
   ctx.ownLayers([o.id])
-  s.recolour(baseOf())
+  s.recolour(sideInk())
   symbolLayers.add(s)
   return s
 }
@@ -188,7 +202,7 @@ function attachBarbs(ctx: OverlayContext) {
   const stop = ctx.onChange((what) => {
     if (what === "field") { pick(); barbs?.update() }
     else if (what === "moment" || what === "frames") barbs?.update()
-    else if (what === "place") barbs?.recolour(baseOf())
+    else if (what === "place") barbs?.recolour(sideInk())
   })
   return () => {
     gone = true
@@ -277,7 +291,7 @@ function attachStreamlines(ctx: OverlayContext) {
     if (what === "motion") build()
     else if (what === "field") { pick(); feed(); arrows?.update(); legend() }
     else if (what === "frames" || what === "moment") { particles?.poke(); arrows?.update() }
-    else if (what === "place") { particles?.setInk(INK_RGB[baseOf()]); arrows?.recolour(baseOf()) }
+    else if (what === "place") { particles?.setInk(particleInk()); arrows?.recolour(sideInk()) }
   })
   // The barbs' switch decides whether the still arrows give way.
   const unsub = useForecast.subscribe((s, p) => { if (s.overlays !== p.overlays && !moving(ctx)) build() })
@@ -372,7 +386,7 @@ function attachWaveTicks(ctx: OverlayContext) {
     if (what === "motion") build()
     else if (what === "field") { pick(); feed(); still?.update(); legend() }
     else if (what === "frames" || what === "moment") { particles?.poke(); still?.update() }
-    else if (what === "place") { particles?.setInk(INK_RGB[baseOf()]); still?.recolour(baseOf()) }
+    else if (what === "place") { particles?.setInk(particleInk()); still?.recolour(sideInk()) }
   })
   return () => {
     gone = true
