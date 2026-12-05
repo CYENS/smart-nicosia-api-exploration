@@ -144,7 +144,9 @@ export function ageWords(ms: number) {
 // How opaque the picture is at a zoom: whole over the island, fading out from zoom 11 to 14 where
 // the twin's city takes over (as the forecast's field does); the infrared's cloud a touch lighter
 // so the map under it still reads.
-export function pictureOpacity(zoom: number, layer: "visible" | "infrared", basemap: "night" | "day" = "night") {
+// `day` is the map's way from its night colours to its day colours (lib/map/light.ts), or a side.
+export function pictureOpacity(zoom: number, layer: "visible" | "infrared", day: "night" | "day" | number = "night") {
+  const d = typeof day === "number" ? Math.min(1, Math.max(0, day)) : day === "day" ? 1 : 0
   const stops: [number, number][] = [[9, 1], [11, 0.8], [13, 0.4], [14, 0]]
   let o = 1
   if (zoom >= 14) o = 0
@@ -152,7 +154,7 @@ export function pictureOpacity(zoom: number, layer: "visible" | "infrared", base
     const [z0, a0] = stops[i], [z1, a1] = stops[i + 1]
     if (zoom >= z0 && zoom <= z1) o = a0 + ((zoom - z0) / (z1 - z0)) * (a1 - a0)
   }
-  return o * (layer === "infrared" ? (basemap === "day" ? 0.95 : 0.9) : 1)
+  return o * (layer === "infrared" ? 0.9 + 0.05 * d : 1)
 }
 
 // What the frame shown is, for the legend and aria-live: "Visible, 08:50, 25 minutes old".

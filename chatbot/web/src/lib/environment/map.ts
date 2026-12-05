@@ -25,17 +25,17 @@ import type { CanvasSource, GeoJSONSource, LayerSpecification, Map as MlMap, Ras
 
 import { useClock } from "@/lib/clock"
 import {
-  SHADE, SHADOW_INK, WIND_INK, bandColors, hexRgb, sunHoursColor, type Metric,
+  SHADE, bandColors, hexRgb, shadowInk, sunHoursColor, windInk, type Metric, type Side,
 } from "@/lib/environment/colors"
 import {
   bandOf, fetchRadar, fetchSunHours, fetchSurface, fetchWind, patch, spotId, useEnvironment, type Band, type Grid,
   type Place, type Surface, type SunHours, type Wind,
 } from "@/lib/environment/store"
 import { inspect } from "@/lib/inspector"
-import { firstStreetLayer as firstStreet, type Basemap } from "@/lib/map/basemap"
+import { firstStreetLayer as firstStreet } from "@/lib/map/basemap"
 import {
-  cityBuildings, firstLabelLayer, flyToBounds, getMap, onCityChange, onStyleReady, registerLayerRenderer,
-  setCity3d, themedPaint, useMapUi, viewing, wantCityDetail, type LayerData,
+  cityBuildings, firstLabelLayer, flyToBounds, getMap, onCityChange, onSide, onStyleReady, registerLayerRenderer,
+  setCity3d, sideShare, themedPaint, viewing, wantCityDetail, type LayerData,
 } from "@/lib/map/engine"
 import { skyAt } from "@/lib/map/sky"
 import { clearSky, useWeatherMap } from "@/lib/weather/map"
@@ -66,7 +66,8 @@ const FONT_BOLD = ["Noto Sans Bold"]
 const RADAR_REFRESH_MS = 5 * 60e3
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
-const base = (): Basemap => useMapUi.getState().basemap
+// The side the map is on, or the way between (the ramps go over as the labels do).
+const base = (): Side => sideShare()
 const moment = () => useClock.getState().at ?? Date.now()
 const env = useEnvironment.getState
 
@@ -252,7 +253,7 @@ function drawShadows() {
   if (inkCanvas.width !== W || inkCanvas.height !== H) { inkCanvas.width = W; inkCanvas.height = H }
   const ink = inkCanvas.getContext("2d")!
   ink.clearRect(0, 0, W, H)
-  ink.fillStyle = SHADOW_INK[base()]
+  ink.fillStyle = shadowInk(base())
   // Away from the sun, per metre of height.
   const away = ((sky.sun.bearing + 180) * Math.PI) / 180
   const reach = 1 / Math.tan((sky.sun.altitude * Math.PI) / 180)
@@ -320,7 +321,7 @@ export function setShadowsOn(on: boolean) {
 
 // A surface's grid as a smooth image: each pixel bilinear between the cells around it, coloured
 // by its band, as opaque as the estimate there is sure.
-function paintSurface(canvas: HTMLCanvasElement, surf: Surface, theme: Basemap) {
+function paintSurface(canvas: HTMLCanvasElement, surf: Surface, theme: Side) {
   const g = surf.grid as Grid
   const K = 4
   const W = g.nx * K, H = g.ny * K
@@ -374,7 +375,7 @@ function decode(b64: string) {
 }
 
 // A sun hours grid (quarter hours per cell, 255 on a roof) or a shade grid (1 shade, 0 sun).
-function paintSun(canvas: HTMLCanvasElement, grid: { nx: number; ny: number; grid: string; unit: string }, theme: Basemap) {
+function paintSun(canvas: HTMLCanvasElement, grid: { nx: number; ny: number; grid: string; unit: string }, theme: Side) {
   const cells = decode(grid.grid)
   canvas.width = grid.nx
   canvas.height = grid.ny
@@ -435,7 +436,7 @@ function shortValue(v: number) {
   return Math.abs(v) < 10 ? (Math.round(v * 10) / 10).toString() : Math.round(v).toString()
 }
 
-function stationFeatures(surf: Surface, theme: Basemap) {
+function stationFeatures(surf: Surface, theme: Side) {
   const colors = bandColors(surf.metric, theme)
   return {
     type: "FeatureCollection" as const,
@@ -447,7 +448,7 @@ function stationFeatures(surf: Surface, theme: Basemap) {
 }
 
 // An answer's stations, as the tool drew them, in the colours of the base map on show.
-function answerStations(data: LayerData, surf: Surface, theme: Basemap) {
+function answerStations(data: LayerData, surf: Surface, theme: Side) {
   const colors = bandColors(surf.metric, theme)
   return {
     ...data,
@@ -658,7 +659,7 @@ class WindOverlay {
     ctx.fillRect(0, 0, W, H)
     ctx.globalCompositeOperation = "source-over"
     if (!this.field) return
-    ctx.strokeStyle = WIND_INK[base()]
+    ctx.strokeStyle = windInk(base())
     ctx.lineWidth = 1.3
     ctx.lineCap = "round"
     ctx.beginPath()
@@ -684,7 +685,7 @@ class WindOverlay {
     const el = getMap().getCanvas()
     const W = el.clientWidth, H = el.clientHeight
     ctx.clearRect(0, 0, W, H)
-    ctx.strokeStyle = WIND_INK[base()]
+    ctx.strokeStyle = windInk(base())
     ctx.lineWidth = 1.6
     ctx.lineCap = "round"
     const step = 72
@@ -990,10 +991,8 @@ export function startEnvironmentMap() {
       if (env().rain.on) syncRadar()
     }, st.playing ? 600 : 180)
   })
-  let lastBase = useMapUi.getState().basemap
-  useMapUi.subscribe((st) => {
-    if (st.basemap === lastBase) return
-    lastBase = st.basemap
+  // As the map goes over between night and day, the ramps follow in steps (lib/map/engine.ts).
+  onSide(() => {
     onStyleReady(() => {
       place()
       drawSurface()
