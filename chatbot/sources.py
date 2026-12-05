@@ -354,6 +354,17 @@ SOURCES: tuple[Source, ...] = (
         refresh="When a coastal spot's forecast is opened, at most hourly per spot",
         credit="Waves: Open-Meteo"),
     Source(
+        "ioc_sea_level", "IOC sea level gauges", "the IOC tide gauges",
+        "Flanders Marine Institute (VLIZ) and UNESCO's Intergovernmental Oceanographic Commission, from the "
+        "gauges' operators in Cyprus",
+        "The measured sea level, minute by minute, at the island's five live tide gauges (Limassol, "
+        "Larnaca, Paphos, Paralimni, Pomos), for the tide line at a harbour spot. Not quality controlled",
+        "Weather", url="https://www.ioc-sealevelmonitoring.org/disclaimer.php",
+        licence="IOC Oceanographic Data Exchange Policy, not for commercial use",
+        licence_url="https://www.ioc-sealevelmonitoring.org/doc/IOC_Oceanographic_Data_Exchange_Policy.pdf",
+        refresh="When a spot near a gauge is opened, at most every 15 minutes per gauge",
+        credit="Tide: IOC Sea Level Monitoring (VLIZ)"),
+    Source(
         "open_meteo_air", "Open-Meteo air quality forecast (CAMS)", "the CAMS air forecast",
         "Open-Meteo, from the Copernicus Atmosphere Monitoring Service",
         "PM2.5, PM10, Saharan dust and the UV index, four to five days ahead, at a spot (CAMS Europe "
@@ -767,7 +778,7 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "forecast_map": ("open_meteo_bucket", "cyprus_places", "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013",
                      "model_dwd_ewam", "model_meteofrance_wave", "model_meteofrance_sea_surface_temperature",
                      "model_cams_europe", "model_cams_global"),
-    "forecast_at": ("open_meteo", "open_meteo_marine", "open_meteo_air", "cyprus_places", "terrain_tiles",
+    "forecast_at": ("open_meteo", "open_meteo_marine", "ioc_sea_level", "open_meteo_air", "cyprus_places", "terrain_tiles",
                     "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
     "forecast_vs_measured": ("met_stations", "twin_memory", "open_meteo_previous_runs",
                              "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),

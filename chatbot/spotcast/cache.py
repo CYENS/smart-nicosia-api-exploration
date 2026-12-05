@@ -53,6 +53,20 @@ class Cached:
             self._keep(key, value)
             return value, False
 
+    def peek(self, key: str) -> tuple[float, object] | None:
+        """(read at, value) kept for `key` in memory or on disk, however old; never fetches."""
+        with self._lock:
+            hit = self._mem.get(key)
+        if hit is not None and not isinstance(hit[1], _Failed):
+            return hit[0], hit[1]
+        if self.dir is None:
+            return None
+        try:
+            saved = json.loads((self.dir / f"{key}.json").read_text(encoding="utf-8"))
+            return float(saved["read_at"]), saved["value"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def _hit(self, key: str, ttl: float):
         with self._lock:
             hit = self._mem.get(key)
