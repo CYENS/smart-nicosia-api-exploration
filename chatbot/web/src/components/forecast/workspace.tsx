@@ -31,7 +31,7 @@ import { useOverlayHints, useOverlays } from "@/lib/forecast/overlays"
 import {
   loadCatalog, setColourBlind, setLayer, setModel, setOption, setOverlay, setSpeedUnit, setStepH, useForecast, useShown, type Shown,
 } from "@/lib/forecast/store"
-import { runMarks } from "@/lib/forecast/time"
+import { finestStep, runMarks } from "@/lib/forecast/time"
 import { SPEED_UNITS, type SpeedUnit } from "@/lib/forecast/units"
 import { closeWeather } from "@/lib/forecast/workspace"
 import { useGeometry } from "@/lib/geometry"
@@ -307,6 +307,7 @@ export function WeatherPanel() {
   const status = useForecast((s) => s.catalogStatus)
   const catalog = useForecast((s) => s.catalog)
   const stepH = useForecast((s) => s.stepH)
+  const finest = sh?.model ? finestStep(sh.model.times) : 1
   const speedUnit = useForecast((s) => s.speedUnit)
   const colourBlind = useForecast((s) => s.colourBlind)
   const layer = useForecast((s) => s.layer)
@@ -371,11 +372,14 @@ export function WeatherPanel() {
           <Field>
             <FieldLabel id="wx-step" className="text-[12.5px] font-normal text-muted-foreground">The clock steps by</FieldLabel>
             <ToggleGroup aria-labelledby="wx-step" variant="outline" size="sm" spacing={0} className="w-full"
-              value={[String(stepH)]} onValueChange={(v) => { if (v[0]) setStepH(v[0] === "3" ? 3 : 1) }}>
-              <ToggleGroupItem value="1" className="flex-1">1 hour</ToggleGroupItem>
+              value={[String(Math.max(stepH, finest))]} onValueChange={(v) => { if (v[0]) setStepH(v[0] === "3" ? 3 : 1) }}>
+              <ToggleGroupItem value="1" className="flex-1" disabled={finest >= 3}>1 hour</ToggleGroupItem>
               <ToggleGroupItem value="3" className="flex-1">3 hours</ToggleGroupItem>
             </ToggleGroup>
-            <FieldDescription>Left and Right on the clock's track step it, Space plays the days ahead.</FieldDescription>
+            <FieldDescription>
+              {finest >= 3 && sh?.model ? `${sh.model.short} has a frame every ${finest} hours, so the clock steps by ${finest}. ` : ""}
+              Left and Right on the clock's track step it, Space plays the days ahead.
+            </FieldDescription>
           </Field>
         </section>
         <Separator />
