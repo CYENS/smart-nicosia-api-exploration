@@ -12,9 +12,9 @@ import { inspectId } from "@/lib/inspector"
 import { registerTurnCard, type TurnCardProps } from "@/lib/registries/turn-cards"
 import { cn } from "@/lib/utils"
 import { WINDY_COURTESY, distanceWords, freshness, type Webcam } from "@/lib/webcams/logic"
-import { pictureFailed, useListedWebcams } from "@/lib/webcams/store"
+import { pictureFailed, useListedWebcams, useNow } from "@/lib/webcams/store"
 
-function CardTile({ cam }: { cam: Webcam }) {
+function CardTile({ cam, now }: { cam: Webcam; now: number }) {
   const onFail = useCallback(() => pictureFailed(), [])
   const far = distanceWords(cam.distance_km)
   return (
@@ -25,7 +25,7 @@ function CardTile({ cam }: { cam: Webcam }) {
         <span className="truncate">{cam.name}</span>
       </Button>
       <p className={cn("-mt-1 text-[12px] leading-snug", cam.status === "live" && cam.show === "image" ? "text-sodium" : "text-muted-foreground")}>
-        {freshness(cam)}{far ? `, ${far}` : ""}
+        {freshness(cam, now)}{far ? `, ${far}` : ""}
       </p>
     </li>
   )
@@ -39,6 +39,7 @@ function WebcamsCard({ data }: TurnCardProps) {
   const dist = new Map(seeds.map((c) => [c.id, c.distance_km]))
   const cams = fresh.map((c) => ({ ...c, distance_km: dist.get(c.id) ?? null }))
   const at = useClock((s) => s.at)
+  const now = useNow()
   const more = Number(data.more ?? 0)
   const title = String(data.title ?? "Webcams")
   const windy = cams.some((c) => c.source === "windy")
@@ -54,7 +55,7 @@ function WebcamsCard({ data }: TurnCardProps) {
         </p>
       )}
       <ul className="grid grid-cols-2 gap-3" aria-label="The cameras">
-        {cams.map((c) => <CardTile key={c.id} cam={c} />)}
+        {cams.map((c) => <CardTile key={c.id} cam={c} now={now} />)}
       </ul>
       {more > 0 && <p className="text-[12.5px] text-muted-foreground">{more} more on the map.</p>}
       <p className="text-[12px] text-muted-foreground">

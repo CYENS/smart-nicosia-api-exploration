@@ -109,3 +109,18 @@ test("the snow line shows when the sibling feature answers, and hides quietly wh
   const odd = await askSnow(stub(200, "<html>").get, 34.9, 32.9)
   assert.deepEqual(odd, { absent: false, snow: null })
 })
+
+test("a picture's age is counted on the page between two reads", async () => {
+  const { ageWords } = await import("../src/lib/webcams/logic.ts")
+  const taken = "2026-12-05T23:00:00Z"
+  const at = (min: number) => Date.parse(taken) + min * 60_000
+  assert.equal(ageWords(taken, at(1)), "just now")
+  assert.equal(ageWords(taken, at(7)), "7 minutes ago")
+  assert.equal(ageWords(taken, at(61)), "1 hour ago")
+  assert.equal(ageWords(taken, at(60 * 50)), "2 days ago")
+  assert.equal(ageWords(null, at(1)), null)
+  const cam = { show: "image" as const, status: "live" as const, age_words: "3 minutes ago", operator: "x", taken_at: taken }
+  assert.equal(freshness(cam), "Taken 3 minutes ago") // as read
+  assert.equal(freshness(cam, at(9)), "Taken 9 minutes ago") // counted on
+  assert.equal(clockNote(cam, "Sat 5 Dec, 21:00", at(9)), "This is the live picture, taken 9 minutes ago. The clock is at Sat 5 Dec, 21:00.")
+})

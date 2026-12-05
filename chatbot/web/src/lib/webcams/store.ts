@@ -161,6 +161,16 @@ export function useWebcam(id: string | null, seed?: Webcam | null): CamState {
   return { ...state, reload: () => setTick((t) => t + 1) }
 }
 
+// The time now, moving every `ms`: what says how old a picture is counts on between reads.
+export function useNow(ms = 30_000): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), ms)
+    return () => window.clearInterval(t)
+  }, [ms])
+  return now
+}
+
 // -- the sibling feature's snow line ----------------------------------------------------------------
 
 let snowAbsent = false // the route isn't on this server: don't ask again this visit

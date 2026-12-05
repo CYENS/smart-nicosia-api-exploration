@@ -59,7 +59,7 @@ page) and shows each camera only the way its operator allows.
 
 | Provider | What runs |
 | --- | --- |
-| `windy` | Windy's Webcams API v3 with the key: the island's list (`countries=CY`, 50 a page) once a day, kept on disk in `data/chatbot_cache/webcams/windy_island.json` (positions, titles, players and links; never a picture or its link); the pictures (`webcamIds`, 50 a call) asked for on demand in one call shared by everyone looking, renewed when less than 5 minutes are left on their 10 minute links, never more often than every 5 minutes; a failed read waits a minute. The inventory's other operators join the list as links. |
+| `windy` | Windy's Webcams API v3 with the key: the island's list (`countries=CY`, 50 a page) once a day, kept on disk in `data/chatbot_cache/webcams/windy_island.json` (positions, titles, players and links; never a picture or its link); the pictures (`webcamIds`, 50 a call) asked for on demand in one call shared by everyone looking, renewed when less than 5 minutes are left on their 10 minute links (the documented free tier), never more often than every 5 minutes; a failed read waits a minute. Names and places come from the inventory, positions, titles, page links and providers from Windy. The inventory's other operators join the list as links. |
 | `curated` | No key: the committed inventory. Windy's cameras play in Windy's embed player (`https://webcams.windy.com/webcams/public/embed/player/<id>/day`, which Windy serves for embedding without a key); the others link out. |
 | `fake` | The inventory with generated SVG pictures (`/api/webcams/fake/<id>.svg`) and a generated timelapse in place of the player; one camera stale, one offline, the link-only ones still links. Every test, browser check and screenshot uses it. |
 
@@ -68,9 +68,26 @@ page) and shows each camera only the way its operator allows.
 accepted; `WINDY_API_KEY`, the key of Windy's other APIs, is never used for webcams). It may take a
 few minutes before a new key works everywhere. The key is read from the environment only, sent
 only in the `x-windy-api-key` header, and never logged or shown. The data sources panel says
-whether the twin has one (Webcams provided by windy.com).
+whether the twin has one (Webcams provided by windy.com). Each server reads its own environment:
+production and the phone previews show live pictures only once the key is in their own `.env`
+(`/home/tom/projects/smart-nicosia-api-exploration/.env` for production,
+`/home/tom/nicosia-previews/preview.env` for the previews).
 
-## Sources and terms (read 5 December 2026)
+**What the live API answered** (6 December 2026, free key, three calls: the island's list, one
+picture renewal, one camera). The documented request worked as built (`countries=CY`, `limit`
+and `offset`, `include` as a comma list, `webcamIds`, the `x-windy-api-key` header; the
+answer carries `x-ratelimit-limit: 300`). `total` was 12, one page. Each camera came with
+`location.latitude`/`longitude`, `city` (`unknown` for the Troodos camera), titles with `›`,
+`player` links `day`, `month`, `year` and `lifetime` exactly as the twin builds them (no
+`live`), `urls.detail` on `https://windy.com/webcams/<id>` and `urls.provider`, the operator's
+page. Pictures came in three sizes, `icon` 48 × 48, `thumbnail` 200 × 112 and `preview` 400 × 224,
+as links `https://imgproxy.windy.com/_/<size>/plain/current/<id>/original.jpg?v=2` with **no
+token**: the same link for every new picture of a camera, served with `cache-control:
+max-age=150`. So the renewal mostly brings each picture's new taken time, and the page loads a
+picture again whenever that time changes (a page left open never keeps an old picture under a new
+time). The twin still treats links as lasting ten minutes, as the documentation says.
+
+## Sources and terms (read 5 and 6 December 2026)
 
 Every source was read once, by hand, through its public pages; no internal endpoint was called.
 
@@ -89,16 +106,23 @@ Every source was read once, by hand, through its public pages; no internal endpo
   Paphos, Larnaca, Nicosia and Famagusta), which show Windy's cameras ("Webcams provided by
   windy.com") with each one's Windy id, title and distance from the town, and from Windy's own page
   for the Troodos camera (its provider link and its nearest cameras). Twelve cameras were found,
-  all in the south; none within about 50 km of Nicosia, Kyrenia or Famagusta besides these.
-- **Positions.** Trilaterated from those distances to the six towns (least squares; under 0.15 km
-  of residual with three or more distances, `within_km: 0.2`). Two cameras with only two distances
-  (Limassol Marina, Tsada) and the Ayia Napa pair are placed at the named place (`within_km: 1`).
+  all in the south; none within about 50 km of Nicosia, Kyrenia or Famagusta besides these. On 6
+  December the API's own list of the island (`countries=CY`) gave the same twelve, so none was
+  missed.
+- **Positions.** First trilaterated from those distances to the six towns (least squares; under
+  0.15 km of residual with three or more distances). On 6 December they were replaced by Windy's
+  own positions from the API (`"how": "Windy's API"`, `within_km: 0.05`): the trilaterated ones
+  were within 0.11 km of them; Limassol Marina, which had been moved by hand to the named place,
+  was 0.66 km off (the trilaterated point, out on the marina's breakwater, was the true one).
   Headings come from the direction in each title ("Pera Pedi › North"); cameras whose title names
   none have no cone.
+- **Operators.** Windy names each camera's provider page (`urls.provider`); the twin names the
+  operator from it: Kitas Weather for ten of the twelve, News in Cyprus for Ayia Napa
+  (<http://www.newsincyprus.com/cyprus-cams/>) and Vassos Nissi Plage for Nissi Beach
+  (<https://vassosnissiplage.com/live-camera/>). The inventory records the same.
 - **Kitas Weather** (<https://kitasweather.com/cyprus-weather-camera/>): nine cameras on its own
-  pages; eight match Windy's by name and place (the twin shows them through Windy, crediting Kitas
-  Weather as the operator where Windy's page names it or the names match one to one); the North
-  Face camera on Troodos is not on Windy and is a link out.
+  pages; eight of them reach the twin through Windy; the North Face camera on Troodos is not on
+  Windy and is a link out.
 - **Cyprus Ski Federation and Club** (<https://www.cyprusski.com/north-face-camera>): one picture
   on its page, hosted elsewhere, with no offer to embed: a link out.
 - **SkiCyprus.com** (<https://www.skicyprus.com/webcam/>, `/webcam-sunvalley/`): the Zeus slopes
@@ -143,18 +167,20 @@ Add an entry to `data/webcams_cyprus.json`:
   the answer layer's renderer, `workspace.ts`) and `components/webcams/` (the Layers row, the
   inspector's sections, the gallery, the card under an answer), plugged in through
   `lib/registries/`.
-- Tests: `tests/test_webcams.py` (offline, on `tests/fixtures/windy_webcams_cy.json`, built from
-  Windy's documented schema since there was no key: the renewal against a fake clock, an hour of a
+- Tests: `tests/test_webcams.py` (offline, on `tests/fixtures/windy_webcams_cy.json`, captured
+  from the live API on 6 December 2026 and trimmed to four cameras: the renewal against a fake clock, an hour of a
   page asking every 4 minutes never handed an expired link, the disk cache, the key kept out of
   errors, the routes, the kind, the tool) and `chatbot/web/tests/webcams.test.ts`.
 
 ## Limits
 
 - Without a key the twin can't say how fresh a Windy camera's picture is: its player shows it.
-- The island list without a key is what was found on 5 December 2026; cameras Windy adds later
+- The island list without a key is Windy's list of 6 December 2026; cameras Windy adds later
   appear only with a key (or a new inventory entry).
-- Positions of cameras placed by name are good to about a kilometre, and the ski cameras to the
-  ski area; headings are known only where the title names one.
+- The ski cameras are placed at their ski areas, to about half a kilometre; headings are known
+  only where the title names one.
+- With a key, a camera's picture is only as fresh as its operator sends it: at night some post
+  every ten minutes, some every twenty or more, and two had sent nothing for hours on 6 December.
 - The free tier gives small pictures (Windy's sizes up to about 400 pixels wide); the twin never
   enlarges them.
 - On a server without the snow route the browser logs its one 404 in the console; the line stays

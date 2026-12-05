@@ -18,7 +18,7 @@ import { fetchEntity, type Entity } from "@/lib/entities"
 import { inspectId, useInspector } from "@/lib/inspector"
 import { registerInspectorSection, type SectionProps } from "@/lib/registries/inspector-sections"
 import { WINDY_COURTESY, clockNote, freshness, snowLine, timelapseCovers, type Webcam } from "@/lib/webcams/logic"
-import { useSnowAt, useWebcam } from "@/lib/webcams/store"
+import { useNow, useSnowAt, useWebcam } from "@/lib/webcams/store"
 
 type WebcamEntity = Entity & { webcam?: Webcam }
 
@@ -67,6 +67,7 @@ function WebcamCamera({ entity }: SectionProps) {
   const at = useClock((s) => s.at)
   const snow = snowLine(useSnowAt(cam?.lat ?? null, cam?.lon ?? null))
   const onFail = useCallback(() => reload(), [reload])
+  const now = useNow()
   if (!cam) {
     if (status === "error") {
       return (
@@ -85,7 +86,7 @@ function WebcamCamera({ entity }: SectionProps) {
       {cam.show !== "link" && (
         <p className="text-[13px] leading-snug" aria-live="polite">
           <span className={cam.status === "live" ? "text-sodium" : cam.status === "offline" ? "text-muted-foreground" : undefined}>
-            {freshness(cam)}
+            {freshness(cam, now)}
           </span>
           {cam.show === "image" && cam.taken_at && (
             <span className="text-muted-foreground"> ({new Date(cam.taken_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })})</span>
@@ -95,7 +96,7 @@ function WebcamCamera({ entity }: SectionProps) {
       {cam.status === "stale" && cam.show === "image" && (
         <p className="text-[12.5px] leading-snug text-muted-foreground">The camera hasn't sent a new picture since. It may be off, or its link down.</p>
       )}
-      {past && <p className="rounded-md border border-line bg-night/50 p-2.5 text-[12.5px] leading-snug">{clockNote(cam, fmtMoment(at!, { weekday: true }))}</p>}
+      {past && <p className="rounded-md border border-line bg-night/50 p-2.5 text-[12.5px] leading-snug">{clockNote(cam, fmtMoment(at!, { weekday: true }), now)}</p>}
       {snow && (
         <p className="flex items-center gap-2 text-[13px]">
           <SnowflakeIcon className="size-4 shrink-0 text-[#cfe2f8]" aria-hidden="true" />
