@@ -18,6 +18,7 @@ export const ROW_LAYER: Record<RowKind, [LayerId, string]> = {
   waves: ["waves", "all"], wave_hp: ["waves", "all"], swell: ["waves", "swell"],
   uv: ["air", "uv"], dust: ["air", "dust"], pm10: ["air", "pm10"],
   sun: ["wind", "10m"], moon: ["wind", "10m"],
+  kite: ["wind", "10m"], breeze: ["wind", "10m"], tide: ["waves", "all"], cmp: ["wind", "10m"],
 }
 
 let pending: (() => void) | null = null

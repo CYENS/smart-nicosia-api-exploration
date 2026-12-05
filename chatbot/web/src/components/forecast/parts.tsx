@@ -14,14 +14,16 @@ import {
 import { fmtMoment, useClock } from "@/lib/clock"
 import { runLine, type ModelRun } from "@/lib/forecast/catalog"
 import { hexRgb, inkOn, lightness, mixRgb, rgbHex } from "@/lib/forecast/color"
-import type { LayerId } from "@/lib/forecast/layers"
+import { listWords, modelGives, type LayerId } from "@/lib/forecast/layers"
 import { totalSpan } from "@/lib/forecast/map"
+import { useMeasuredParts } from "@/lib/forecast/measured"
 import { useOverlayLegendLines } from "@/lib/forecast/overlays"
 import { cssGradient, legendBoxes, rampFor, type LegendBox } from "@/lib/forecast/ramps"
-import { setSpeedUnit, useForecast, useShown, type Shown } from "@/lib/forecast/store"
+import { setModel, setSpeedUnit, useForecast, useShown, type Shown } from "@/lib/forecast/store"
 import {
   BEAUFORT_MS, SPEED_UNITS, UNIT_LABEL, baseUnit, convert, fmtValue, type SpeedUnit, type Unit,
 } from "@/lib/forecast/units"
+import { stepAt } from "@/lib/forecast/time"
 import { openWeather } from "@/lib/forecast/workspace"
 import { cn } from "@/lib/utils"
 
@@ -114,7 +116,17 @@ export function useNotes(sh: Shown | null) {
   void at; void now; void range // the rain total's span follows the clock
   if (!sh) return []
   const notes = [...sh.option.notes]
-  if (sh.option.lapse) notes.push("Adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, clear nights valleys can be colder than shown.")
+  // The model's own word for what the field is, when the usual one doesn't hold (the WRF's wind
+  // is the value at each frame).
+  const own = sh.model && sh.variable ? sh.model.fieldNotes?.[sh.variable.id] : undefined
+  if (own) notes[0] = own
+  // A rain rate over a step longer than an hour is the step's mean (the WRF's, every 3 hours).
+  const step = sh.option.quantity === "rain_rate" && sh.model ? stepAt(sh.model.times, at ?? now) : null
+  if (step && step > 1) notes[0] = `Rain and snow as water, the mean rate over the ${step} hours before.`
+  // A model that publishes no ground height (the Department's WRF) is drawn as it is, and the
+  // legend (which shows two notes) says so second.
+  if (sh.option.lapse && sh.model && !sh.model.heights) notes.splice(1, 0, `The model's own temperature at its ${sh.model.grid || "own"} ground, not adjusted for height.`)
+  else if (sh.option.lapse) notes.push("Adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, clear nights valleys can be colder than shown.")
   if (sh.option.total) {
     const span = totalSpan()
     if (span.to > span.from) notes.unshift(`Rain added up from ${fmtMoment(span.from)} to ${fmtMoment(span.to)}.`)
@@ -186,11 +198,51 @@ export function LegendStrip({ sh }: { sh: Shown }) {
   )
 }
 
+// In the legend's place when the chosen model lacks the layer: what is missing, what the model
+// gives instead, and the one way on, where the reader is looking (the panel keeps its notice).
+// The words are announced as they appear; the button is in the Tab order, and after it the
+// keyboard goes to the model select, which now names the model drawn.
+// Show the layer from the model offered, and give the keyboard to the model select, which then
+// names it (the button that was pressed goes away with the notice).
+export function showOffered(sh: Shown) {
+  if (!sh.offer) return
+  setModel(sh.layer.group, sh.offer.id)
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>('[role="combobox"][aria-labelledby="wx-model"]')?.focus()
+  }))
+}
+
+export function LegendMissing({ sh, phone = false }: { sh: Shown; phone?: boolean }) {
+  const catalog = useForecast((s) => s.catalog)
+  if (!sh.chosen) return null
+  const gives = catalog ? modelGives(catalog.variables, sh.chosen.id) : []
+  const offer = sh.offer
+  const show = () => showOffered(sh)
+  return (
+    <section aria-label={`${sh.option.title}: not in ${sh.chosen.short}`}
+      className={cn("pointer-events-auto flex flex-col gap-1.5 rounded-lg border border-line bg-console/90 shadow-md backdrop-blur-sm",
+        phone ? "p-2" : "w-[232px] p-2.5")}>
+      <p role="status" aria-live="polite" className="flex flex-col gap-0.5 text-[12px] leading-snug text-muted-foreground">
+        <span className="text-[13px] font-semibold text-foreground">{sh.chosen.short} has no {sh.option.title.toLowerCase()}</span>
+        {gives.length > 0 && <span>It gives {listWords(gives)}.</span>}
+        {!offer && <span>No model has this layer yet; choose another.</span>}
+      </p>
+      {offer && (
+        <Button variant="outline" size="sm" className="self-start" onClick={show}>
+          Show it from {offer.short}
+        </Button>
+      )}
+    </section>
+  )
+}
+
 // A slim ramp with its ends, for the Layers sheet's row and the chat's layer key.
 export function ForecastRowLegend() {
   const sh = useShown()
   const unit = useUnit(sh)
   const colourBlind = useForecast((s) => s.colourBlind)
+  const measured = useMeasuredParts(sh?.layer.measured ? sh.layer.id : null)
+  if (measured) return measured.RowLegend ? <measured.RowLegend /> : null
   if (!sh) return null
   const ramp = rampFor(sh.option.ramp, colourBlind)
   const vis = ramp.stops.filter((s) => (s.a ?? 1) > 0)
@@ -215,6 +267,8 @@ export function ForecastRowSummary({ layer }: { layer: LayerId }) {
   const sh = useShown()
   const open = useForecast((s) => s.open)
   const on = open && sh?.layer.id === layer
+  const measured = useMeasuredParts(on && sh?.layer.measured ? layer : null)
+  if (measured?.RowSummary) return <measured.RowSummary />
   if (!on || !sh) return <>{LAYER_HINTS[layer]}</>
   if (!sh.model) return <>{sh.option.title}: {sh.chosen ? `${sh.chosen.short} doesn't have it` : "no model has it yet"}</>
   return <>{sh.option.title} from {sh.model.short}</>
@@ -225,6 +279,7 @@ const LAYER_HINTS: Record<LayerId, string> = {
   temperature: "Air temperature, corrected for the ground's height",
   rain: "Rain as it falls, or added up",
   clouds: "All cloud, or low, middle and high",
+  satellite: "The sky from space: visible or infrared, measured",
   waves: "Waves, swell and wind waves over the sea",
   sea_temp: "The sea's surface temperature",
   air: "PM2.5, PM10, Saharan dust and UV",

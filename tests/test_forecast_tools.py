@@ -267,11 +267,45 @@ def test_a_place_gets_its_table_the_days_and_how_far_the_models_disagree(spot, e
     models = {r["model"] for r in c.store.datasets[res["models_data_ref"]]["rows"]}
     assert models == {"ECMWF 9 km", "ICON-EU 6 km", "ARPEGE 10 km", "GFS 13 km"}
     opened = ui(events, "inspect")[-1]
-    assert opened["id"] == res["spot"]["id"].replace("fc-", "fcw-") and opened["fly"] is False
+    assert opened["id"].split("~")[0] == res["spot"]["id"].replace("fc-", "fcw-") and opened["fly"] is False
+    # The recorded models part on some day: the table opens with them compared, as the badge says.
+    differ = [d for d in res["days"] if str(d.get("models", "")).startswith("differ")]
+    assert ("~compare" in opened["id"]) == bool(differ) and "~sport" not in opened["id"]
+    assert all(d["models"] == "agree" or d["models"].startswith("differ by about") for d in res["days"] if "models" in d)
     assert "ECMWF" in res["spoken"] and "Paphos" in res["spoken"]
     assert {"open_meteo", "model_ecmwf_ifs"} <= set(c.store.layers[res["layer_ref"]]["meta"]["sources"])
     # One request held all four models: the comparison asked nothing more of Open-Meteo.
     assert [h for h in fetch.hosts() if h == "api"].count("api") <= 2
+
+
+def test_is_it_kiteable_this_weekend(spot, events):
+    c, _, fetch = spot
+    res = run(c, "forecast_at", {"place": "Lady's Mile", "hours": 48, "sport": True, "wind_unit": "kn"})
+    assert res["spot"]["name"] == "Lady's Mile"
+    assert res["sport"]["beach"] == "Lady's Mile" and res["sport"]["rider_kg"] == 75 and res["sport"]["shore_faces_deg"] == 120
+    for d in res["days"]:
+        assert d["kite"].startswith(("Kite ", "Too light", "Too strong", "Offshore"))
+        assert d.get("sea_breeze") is None or d["sea_breeze"].startswith(("Sea breeze", "No sea breeze"))
+        assert d["models"] == "agree" or d["models"].startswith("differ by about")
+    kiteable = [d for d in res["days"] if d.get("kite_m2")]
+    for d in kiteable:
+        small, big = d["kite_m2"]
+        assert 4 <= small <= big <= 18 and "for a 75 kg rider (a rule of thumb)" in d["kite"]
+    assert res["tide"].startswith("Tide at the Limassol gauge")  # 8 km away
+    opened = ui(events, "inspect")[-1]
+    assert opened["id"].startswith("fcw-34.60500-33.00800~sport")
+    assert "kite and sea breeze rows" in res["opened"]
+    heavy = run(c, "forecast_at", {"place": "Lady's Mile", "hours": 48, "sport": True, "rider_kg": 100})
+    for a, b in zip(res["days"], heavy["days"]):
+        if a.get("kite_m2") and b.get("kite_m2"):
+            assert b["kite_m2"][1] >= a["kite_m2"][1]
+
+
+def test_sport_rows_inland_say_why(spot):
+    c, _, _ = spot
+    res = run(c, "forecast_at", {"place": "Mount Olympos", "hours": 24, "sport": True})
+    assert res["sport"] == {"none": "The kite and sea breeze rows are for the coast; this spot is inland."}
+    assert "tide" not in res
 
 
 def test_a_moment_at_a_place_comes_back_on_its_own(spot):
@@ -324,7 +358,7 @@ def test_the_verdict_comes_with_its_numbers_and_opens_the_station(tmp_path, even
 
 
 def test_the_forecast_domain_is_last_and_its_tools_validate():
-    assert DOMAINS[-1] is F
+    assert DOMAINS[-2] is F  # appended at the end; the satellite's domain came after it
     for name in ("forecast_map", "forecast_at", "forecast_vs_measured"):
         assert name in HANDLERS and SCHEMAS[name]["additionalProperties"] is False
         assert sources.TOOL_SOURCES[name] and all(s in sources.BY_ID for s in sources.TOOL_SOURCES[name])

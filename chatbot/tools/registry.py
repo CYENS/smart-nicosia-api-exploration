@@ -55,6 +55,9 @@ DOMAINS += (accommodation,)
 # The weather forecast over Cyprus: its fields on the map, a spot, and how it does against a station.
 from chatbot.tools import forecast  # noqa: E402
 DOMAINS += (forecast,)
+# The sky from space: Meteosat's picture, its infrared and the lightning, measured (after the forecast).
+from chatbot.tools import satellite  # noqa: E402
+DOMAINS += (satellite,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]

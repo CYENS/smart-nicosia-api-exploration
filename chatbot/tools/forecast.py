@@ -146,6 +146,8 @@ MODELS = {
     "dwd_icon_eu_native": ("dwd_icon_eu_native", "icon_eu"),
     "gfs": ("ncep_gfs013", "gfs_seamless"), "ncep_gfs013": ("ncep_gfs013", "gfs_seamless"),
     "gfs_seamless": ("ncep_gfs013", "gfs_seamless"),
+    # The Department of Meteorology's own WRF, 2.5 km: on the map only (no point API).
+    "dom_wrf": ("dom_wrf", None), "wrf": ("dom_wrf", None), "cyprus_met": ("dom_wrf", None),
     "ewam": ("dwd_ewam", None), "dwd_ewam": ("dwd_ewam", None),
     "mfwam": ("meteofrance_wave", None), "meteofrance_wave": ("meteofrance_wave", None),
     "meteofrance_sea_surface_temperature": ("meteofrance_sea_surface_temperature", None),
@@ -525,7 +527,8 @@ MODEL_ENUM = sorted(MODELS)
            "play": {"type": "boolean", "description": "Play the range (default true with a range)."},
            "model": {"type": "string", "enum": MODEL_ENUM,
                      "description": "Leave out for the field's usual model (ECMWF 9 km for the weather, EWAM then "
-                                    "MFWAM for waves, CAMS for the air). Name one only when asked."},
+                                    "MFWAM for waves, CAMS for the air). Name one only when asked, or "
+                                    "dom_wrf (Cyprus Met WRF 2.5 km) for detail over the island's land."},
            "overlays": {"type": "array", "uniqueItems": True, "maxItems": 4,
                         "items": {"type": "string", "enum": list(OVERLAYS)},
                         "description": "Overlays to turn on: " + "; ".join(f"{k}, {v}" for k, v in OVERLAYS.items())
@@ -831,7 +834,10 @@ def preferred_model(fields, var: str) -> str | None:
 
 def field_notes(f: Field, view: View) -> list[str]:
     out = ["Drawn smooth between the model's points; a forecast, not a measurement."]
-    if f.var in ("temp2m", "feels2m"):
+    if f.var in ("temp2m", "feels2m") and not view.ds.heights:
+        out.append(f"{view.ds.short} publishes no ground height, so its temperatures are its own at its "
+                   "ground, not adjusted for the height of the real ground.")
+    elif f.var in ("temp2m", "feels2m"):
         out.append("Temperatures are adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, "
                    "clear nights cold air settles in valleys and can be colder than shown.")
     if f.over == "sea":
@@ -849,7 +855,7 @@ def sources_for(view: View) -> list[str]:
     from chatbot.sources import BY_ID
 
     own = f"model_{view.ds.id}"
-    return [s for s in ("open_meteo_bucket", own, "cyprus_places") if s in BY_ID]
+    return [s for s in dict.fromkeys((view.ds.source_id, own, "cyprus_places")) if s in BY_ID]
 
 
 def emit_show(ctx: ToolContext, ref: str, title: str, count: int, sources: list[str]) -> None:
@@ -939,6 +945,10 @@ def _hour(c: dict) -> int:
                       "description": "Models to compare (default all four)."},
            "wind_unit": {"type": "string", "enum": list(SPEED)},
            "wide": {"type": "boolean", "description": "Open the table wide across the page (default true)."},
+           "sport": {"type": "boolean", "description": "Kite, windsurf and sailing questions: the kite size and "
+                                                       "sea breeze per day (the kite beaches have them anyway)."},
+           "rider_kg": {"type": "number", "minimum": 30, "maximum": 150,
+                        "description": "The rider's weight for the kite size, if they said it (default 75 kg)."},
            "open": {"type": "boolean", "description": "Open the spot in the inspector (default true)."}}))
 def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
     from chatbot.spotcast import SpotError
@@ -955,7 +965,7 @@ def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
     su = a.get("wind_unit") or "ms"
     sc = spot_of(ctx)
     try:
-        fc = sc.forecast(place["lat"], place["lon"], main, 1)
+        fc = sc.forecast(place["lat"], place["lon"], main, 1, sport_rows=True if a.get("sport") else None)
     except SpotError as e:
         raise ToolError(f"{e} Say so plainly.") from None
     if fc.get("empty"):
@@ -1008,6 +1018,14 @@ def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
     spread = model_spread(sc, place, fc, compare, start, end)
     res["days"] = days_summary(rows, wind, coastal, spread)
     res["models"] = spread.get("summary")
+    # Each day's agreement by the table's own rule, the kite and the sea breeze, the tide.
+    from chatbot.spotcast.chat import second_wave, spoken_extra
+
+    extra = second_wave(fc, rows, sport_asked=bool(a.get("sport")), rider_kg=float(a.get("rider_kg") or 75),
+                        unit=su, now=now)
+    for item, date in zip(res["days"], dict.fromkeys(x["time"][:10] for x in rows)):
+        item.update(extra["days"].get(date, {}))
+    res.update({k: extra[k] for k in ("sport", "tide") if extra.get(k)})
     st = fc.get("station")
     if st:
         res["nearest_station"] = {"id": st["id"], "name": st["name"], "km": st["km"],
@@ -1028,10 +1046,14 @@ def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
                                                        link={"key": "id"}, sources=src)
     if a.get("open", True):
         wide = a.get("wide", True)
-        ctx.emit({"type": "ui", "action": "inspect", "id": spot_id.replace("fc-", "fcw-") if wide else spot_id,
+        ctx.emit({"type": "ui", "action": "inspect", "id": extra["view_id"] if wide else spot_id,
                   "at": [fc["lon"], fc["lat"]], "fly": False})
-        res["opened"] = f"the spot table for {fc['name']} is open{' wide' if wide else ''} in the inspector"
-    res["spoken"] = spoken_spot(fc["name"], focus_row, SPOT_MODELS[main]["label"], wind, now, spread)
+        res["opened"] = (f"the spot table for {fc['name']} is open{' wide' if wide else ''} in the inspector"
+                         + (", with the kite and sea breeze rows" if wide and "~sport" in extra["view_id"] else "")
+                         + (", the models compared" if wide and extra["compare"] else ""))
+    focus_day = focus_row["time"][:10]
+    res["spoken"] = spoken_spot(fc["name"], focus_row, SPOT_MODELS[main]["label"], wind, now, spread,
+                                agree=extra["days"].get(focus_day, {}).get("models")) + spoken_extra(extra, focus_day)
     res["_summary"] = f"{fc['name']}: {len(rows)} steps, {SPOT_MODELS[main]['label']}"
     return res
 
@@ -1177,7 +1199,8 @@ def days_summary(rows: list[dict], wind: Units, coastal: bool, spread: dict) -> 
     return out
 
 
-def spoken_spot(name: str, row: dict, model_label: str, wind: Units, now: datetime, spread: dict) -> str:
+def spoken_spot(name: str, row: dict, model_label: str, wind: Units, now: datetime, spread: dict,
+                agree: str | None = None) -> str:
     who = model_label.split(" ")[0]
     if row.get("wind_ms") is None:
         return f"{who} has no wind forecast at {name} for that hour."
@@ -1187,9 +1210,11 @@ def spoken_spot(name: str, row: dict, model_label: str, wind: Units, now: dateti
     line += f" {spoken_when(row_t(row), now)}"
     if row.get("gust_ms") is not None:
         line += f", gusting {wind.say(wind.num(row['gust_ms']))}"
-    agree = ((spread.get("summary") or {}).get("wind_spread_ms") or {}).get("mean")
-    if agree is not None:
-        line += ", and the models agree" if agree < 1.5 else ", though the models differ"
+    if agree:  # the day's badge, by the spot table's rule
+        return line + (", and the models agree." if agree == "agree" else f", though the models {agree}.")
+    mean = ((spread.get("summary") or {}).get("wind_spread_ms") or {}).get("mean")
+    if mean is not None:
+        line += ", and the models agree" if mean < 1.5 else ", though the models differ"
     return line + "."
 
 

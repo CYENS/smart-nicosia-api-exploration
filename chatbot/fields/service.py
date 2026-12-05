@@ -64,13 +64,16 @@ class Fields:
                  bucket_factory: Callable[[], object] | None = None,
                  api_fetch: Callable[..., object] | None = None,
                  now: Callable[[], float] = time.time, background: bool = True,
-                 datasets: tuple[Dataset, ...] = DATASETS, static=None):
+                 datasets: tuple[Dataset, ...] = DATASETS, static=None,
+                 dom_fetch: Callable[..., object] | None = None, dom_url: str | None = None):
         from chatbot.fields.fallback import Fallback
         from chatbot.fields.static import Static
 
         self.s = settings
         self._base = base
         self.bucket_factory = bucket_factory or (lambda: make_bucket(settings.user_agent))
+        self.dom_fetch = dom_fetch  # the Department's files (dom_wrf.http_fetch when None)
+        self.dom_url = dom_url  # where they are (dom_wrf.BASE_URL when None)
         self.now = now
         self.background = background
         self.datasets = datasets
@@ -83,6 +86,7 @@ class Fields:
         self._current: str | None = None
         self._worker: threading.Thread | None = None
         self._tried: dict[str, float] = {}
+        self._resampled: dict[tuple, np.ndarray] = {}
         self.last_results: dict[str, dict] = {}
 
     @property
@@ -103,7 +107,10 @@ class Fields:
         try:
             cache.write_state(ds.id, self.base, fetching_since=started)
             try:
-                result = aio.run(self._refresh(ds, force, meta_fetch))
+                if ds.fetcher == "dom":
+                    result = self._refresh_dom(ds, force)
+                else:
+                    result = aio.run(self._refresh(ds, force, meta_fetch))
             except Exception as e:  # noqa: BLE001 - a failed fetch keeps the last good run
                 log.warning("forecast fields: %s failed: %s", ds.id, e)
                 result = {"dataset": ds.id, "status": "failed", "error": _words(e)}
@@ -118,6 +125,20 @@ class Fields:
             lock.release()
         self.last_results[ds.id] = result
         return result
+
+    def _refresh_dom(self, ds: Dataset, force: bool) -> dict:
+        """The Department of Meteorology's WRF (chatbot/fields/dom_wrf.py): its four files asked
+        for conditionally, at most once an hour. Files that don't make a whole run yet leave the
+        last good run up and say why."""
+        from chatbot.fields import dom_wrf
+
+        try:
+            return dom_wrf.refresh(self, ds, force=force, fetch=self.dom_fetch,
+                                   base_url=self.dom_url or dom_wrf.BASE_URL)
+        except dom_wrf.RunIncomplete as e:
+            log.info("forecast fields: %s not taken: %s", ds.id, e)
+            cache.write_state(ds.id, self.base, last_error=_words(e), last_error_at=self.now())
+            return {"dataset": ds.id, "status": "incomplete", "error": _words(e)}
 
     async def _refresh(self, ds: Dataset, force: bool,
                        meta_fetch: Callable[[Dataset], dict] | None) -> dict:
@@ -217,7 +238,14 @@ class Fields:
         kept = cache.runs(dataset, self.base)
         now = self.now()
         state = cache.read_state(dataset, self.base)
-        if kept:
+        ds = self.by_id.get(dataset)
+        if ds is not None and ds.fetcher == "dom":
+            # The Department's files: asked for at most once an hour, run or no run (a run that
+            # comes at 12 UTC, if there is one, is seen within the hour).
+            from chatbot.fields.dom_wrf import POLL_EVERY_S as DOM_POLL_S
+
+            due = now - float(state.get("polled_at") or 0) > DOM_POLL_S
+        elif kept:
             m = cache.manifest(dataset, kept[0], self.base) or {}
             due = (m.get("source") != "bucket" or self._overdue(m)) and \
                 now - float(state.get("polled_at") or 0) > POLL_EVERY_S
@@ -270,6 +298,35 @@ class Fields:
     def _array(self, dataset: str, run: str, key: str) -> np.ndarray | None:
         return self.arrays.get(cache.dataset_dir(dataset, self.base) / run / "cube.npz", key)
 
+    def lattice_of(self, ds: Dataset) -> Domain:
+        """The lattice a dataset's cubes are kept on: the island's 0.05 degree one, or a finer one
+        over the same box for a sharper model (the Department's 2.5 km WRF)."""
+        return DOMAINS.get(ds.lattice or "", CYPRUS)
+
+    def _array_on(self, dataset: str, run: str, key: str, domain: Domain) -> np.ndarray | None:
+        """A cube's array on another lattice than its own (the WRF's 0.02 degree cube asked for
+        on the 0.05 degree lattice), drawn bilinearly, points without data left out."""
+        a = self._array(dataset, run, key)
+        src = self.lattice_of(self.by_id[dataset])
+        if a is None or key in ("frames",) or src.id == domain.id:
+            return a
+        path = cache.dataset_dir(dataset, self.base) / run / "cube.npz"
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            return None
+        k = (str(path), stamp, key, domain.id)
+        with self._lock:
+            hit = self._resampled.get(k)
+        if hit is not None:
+            return hit
+        out = resample(a, src, domain)
+        with self._lock:
+            if len(self._resampled) > 64:
+                self._resampled.clear()
+            self._resampled[k] = out
+        return out
+
     def model_for(self, var: str, model: str | None) -> Dataset:
         if var not in VARIABLES_BY_ID:
             raise Unknown(f"there is no forecast variable called {var}")
@@ -307,11 +364,12 @@ class Fields:
         except OSError:
             pass
         v = VARIABLES_BY_ID[var]
+        d = DOMAINS[domain]
         all_frames = [iso(t) for t in self._array(ds.id, run, "frames")]
         pick = np.array([all_frames.index(f) for f in frames])
         keys = [f"{var}__u", f"{var}__v"] if v.kind == "vector" else [var]
-        layers = [self._array(ds.id, run, k)[pick] for k in keys]
-        cov = self._array(ds.id, run, f"{var}__cov")
+        layers = [self._array_on(ds.id, run, k, d)[pick] for k in keys]
+        cov = self._array_on(ds.id, run, f"{var}__cov", d)
         data = pack.strip(v, layers, None if cov is None else cov[pick], {
             "model": ds.id, "run": m["run"], "variable": var, "day": day, "frames": frames,
             "unscale": {"offset": v.offset, "scale": v.scale}})
@@ -331,8 +389,10 @@ class Fields:
                "run": None, "previous": None}
         if not kept:
             if fetching:
-                out.update(status="fetching", note="Reading the newest run from the open data "
-                                                   "bucket; ask again in a minute")
+                where = ("the Department of Meteorology" if ds.fetcher == "dom"
+                         else "the open data bucket")
+                out.update(status="fetching", note=f"Reading the newest run from {where}; ask "
+                                                   "again in a minute")
             elif state.get("last_error"):
                 out.update(status="unavailable", note=f"No run yet: {state['last_error']}")
             else:
@@ -452,7 +512,7 @@ class Fields:
         wt = 0.0 if span == 0 else (t - frames[i]) / span
         if v.time == "mean_over_step" and wt > 0:
             i, wt = j, 0.0  # a moment inside a step has that step's rate
-        fy, fx = domain.index(lat, lon)
+        fy, fx = self.lattice_of(ds).index(lat, lon)
 
         def sample(key: str) -> float | None:
             a = self._array(ds.id, run, key)
@@ -502,7 +562,8 @@ class Fields:
             st = self.model_status(ds, trigger=False)
             state = cache.read_state(ds.id, self.base)
             run = st.get("run") or {}
-            out.append({"dataset": ds.id, "label": ds.short, "status": st["status"],
+            out.append({"dataset": ds.id, "label": ds.short, "fetcher": ds.fetcher,
+                        "status": st["status"],
                         "note": st["note"], "run": run.get("init"), "available": run.get("available"),
                         "fetched": run.get("fetched"), "last": run.get("last"),
                         "source": run.get("source"), "polled": iso(state["polled_at"]) if state.get("polled_at") else None,
@@ -525,6 +586,37 @@ def _bilinear(a: np.ndarray, fy: float, fx: float) -> float:
     if s <= 1e-9:
         return float("nan")
     return float((np.where(ok, q, 0.0) * w).sum() / s)
+
+
+def resample(a: np.ndarray, src: Domain, dst: Domain) -> np.ndarray:
+    """An array on one lattice, (ny, nx) or (frames, ny, nx), drawn on another bilinearly, as
+    `_bilinear` samples one point: corners without data left out, NaN where none has data or
+    the point is outside the source's box. A coverage array (uint8) stays uint8."""
+    la, lo = dst.mesh
+    fy = (src.north - la) / src.step
+    fx = (lo - src.west) / src.step
+    inside = (fy >= -1e-6) & (fy <= src.ny - 1 + 1e-6) & (fx >= -1e-6) & (fx <= src.nx - 1 + 1e-6)
+    y0 = np.clip(np.floor(fy).astype(int), 0, src.ny - 2)
+    x0 = np.clip(np.floor(fx).astype(int), 0, src.nx - 2)
+    dy = np.clip(fy - y0, 0.0, 1.0)
+    dx = np.clip(fx - x0, 0.0, 1.0)
+    flat = a.ndim == 2
+    b = (a[None] if flat else a).astype(np.float64)
+    total = np.zeros((b.shape[0],) + la.shape)
+    weight = np.zeros_like(total)
+    for oy, ox, w in ((0, 0, (1 - dy) * (1 - dx)), (0, 1, (1 - dy) * dx),
+                      (1, 0, dy * (1 - dx)), (1, 1, dy * dx)):
+        q = b[:, y0 + oy, x0 + ox]
+        ok = ~np.isnan(q)
+        total += np.where(ok, q, 0.0) * w
+        weight += ok * w
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where((weight > 1e-9) & inside, total / weight, np.nan)
+    if a.dtype == np.uint8:
+        out = np.clip(np.rint(np.nan_to_num(out, nan=0.0)), 0, 255).astype(np.uint8)
+    else:
+        out = out.astype(np.float32)
+    return out[0] if flat else out
 
 
 def _words(e: BaseException) -> str:

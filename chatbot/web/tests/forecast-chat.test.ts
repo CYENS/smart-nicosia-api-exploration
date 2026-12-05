@@ -81,7 +81,8 @@ test("the model is chosen only when the workspace wouldn't show it by itself", (
 })
 
 test("every layer and option of the workspace has the tool's name, and back", () => {
-  for (const l of LAYERS) for (const o of l.options) assert.ok(FIELD_OF[`${l.id}.${o.id}`], `${l.id}.${o.id}`)
+  // Measured layers (the satellite) are the satellite_map tool's, not forecast_map's.
+  for (const l of LAYERS) if (!l.measured) for (const o of l.options) assert.ok(FIELD_OF[`${l.id}.${o.id}`], `${l.id}.${o.id}`)
   assert.equal(new Set(Object.values(FIELD_OF)).size, Object.keys(FIELD_OF).length)
 })
 

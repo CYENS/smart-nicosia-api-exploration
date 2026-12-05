@@ -25,6 +25,7 @@ API's daily allowance.
 | `meteofrance_sea_surface_temperature` | 1/12 degree | 6 hourly to 10 days | sea temperature |
 | `cams_europe` | CAMS Europe 0.1 degree | hourly to 4 days | PM2.5, PM10 |
 | `cams_global` | CAMS global 0.4 degree | hourly to 5 days | Saharan dust, UV index |
+| `dom_wrf` | the Department of Meteorology's WRF, Mercator 2.5 km, kept on a 0.02 degree lattice | 3 hourly to 120 h | wind 10 m, temperature, rain, rain since the run began, pressure (below, "Cyprus Met WRF") |
 
 The weather models are the providers of `chatbot/weather_forecast.py` that have a grid
 (`ProviderSpec.grid_dataset` and the fields beside it), so there is one registry of models.
@@ -45,6 +46,73 @@ hectopascals.
 fills the hours between 3 and 6 hourly steps on write), so the frames come from the run's own
 `data_spatial/<model>/latest.json` when it describes the same run as `static/meta.json`, else
 from the model's step table. Nothing invents an hour the model did not produce.
+
+## Cyprus Met WRF
+
+The Cyprus Department of Meteorology's own WRF-ARW forecast, the sharpest model over the island
+and the only local one (`chatbot/fields/dom_wrf.py`, research in
+[weather-research/data-sources.md](weather-research/data-sources.md), section 1 point 3 and risk
+R3). It is not in Open-Meteo's bucket: the Department publishes it as WMO WIS2 core data, "free
+and unrestricted access ... with no conditions on use", attribution requested (the discovery
+record `urn:wmo:md:cy-dom:weather.prediction.deterministic.local`), as four GRIB1 files at
+`https://www.dom.org.cy/wis2/data/core/weather/prediction/forecast/short-range/deterministic/limited-area/`,
+overwritten in place with each run: `WRF_MSLP.grb`, `WRF_T2m.grb`, `WRF_Precipitation.grb` (grid
+scale and convective rain since the run began, DWD's parameter table 201) and `WRF_W10m.grb`
+(u and v along the grid, which on a Mercator grid are east and north). 41 steps, 0 to 120 hours
+every 3 hours, 6.7 MB a run. Two runs a day: 00 UTC and 12 UTC, written at 06:09 and 18:10 UTC
+on 5 Dec 2026 (the hourly asks answered "not modified" in between). A run is stale after a day
+without a new one.
+
+- **Read without eccodes.** `chatbot/fields/grib1.py` reads GRIB1 in numpy: grid point data in
+  simple packing (12 bits here), Mercator and latitude and longitude grids, a bitmap when there is
+  one, every scanning mode, and the time units the files use (3, 6 and 12 hours, days). Anything
+  else is refused with words. No native library, nothing new to install.
+- **Where the points are.** eccodes puts this grid 2.6 degrees too far north. The rows are worked
+  out from the corners instead: longitudes even from 31.279 to 35.533 E, latitudes even in the
+  Mercator ordinate from 36.24 N (row 0) to 33.531 N. The corners agree with the file's own
+  spacing to a metre (3,110.9 m a row and 3,110.3 m a column on GRIB1's 6,367.47 km sphere,
+  against 3,110 m in the file), and at 03 UTC on 5 Dec the night's land and sea contrast lines up
+  with the twin's land mask best with no shift at all (correlation -0.89; any shift of 0.03
+  degree does worse): `test_dom_wrf_coast_sits_on_the_coast`.
+- **Its own lattice.** The run is drawn bilinearly on `cyprus_2km`, the island's box at 0.02
+  degree (186 by 126), finer than the model's own grid both ways (0.028 degree of longitude, 0.023
+  of latitude), so nothing of its detail is lost. The same box, so the land and terrain textures
+  fit it unchanged. A lattice point outside the model's grid (the box's northern 6 km, north of
+  36.24 N) has no data, so the field ends there cleanly. The catalogue's model entry says
+  `"lattice": "cyprus_2km"` and the page draws its strips on that lattice; asked for on `cyprus`
+  (0.05 degree), its strips, points and views are drawn from the 2 km lattice at those points.
+  Isobars and the freezing line are drawn on the model's own lattice too, with the smoothing
+  scaled to the same 5 km.
+- **What is made of it.** Wind at 10 m, temperature (K to °C), rain over each step as the
+  difference of two accumulations (a difference below zero, packing noise, is no rain; none at
+  the first frame), rain since the run began, and sea level pressure (Pa to hPa). Frames are the
+  run's own valid times. The run's first frame (its analysis) holds a sea level pressure that
+  departs from its next frame by more than 10 hPa at over 200 points and up to 78 hPa over the
+  Taurus: that frame's pressure is left out (isobars start at 3 hours), any pressure outside 940
+  to 1070 hPa too. No ground height comes with the run, so its temperature is the model's own at
+  its 2.5 km ground, never moved to the real ground's height (the legend, the chat and the probe
+  say so).
+- **Being gentle.** The collector's `dom_wrf` job (hourly) asks for the four files through the
+  collector's own client with `If-None-Match` and `If-Modified-Since`; a server without the
+  collector does the same when the catalogue is asked for. Either way at most once an hour per
+  file: the last poll is in the dataset's `state.json`, under the fetch lock, shared by every
+  process. The files are kept as they came (`raw/`), so a run is put together when only some of
+  them changed, and each `Last-Modified` seen is listed in `state.json` (`seen`), to settle
+  whether a 12 UTC run exists.
+- **When something is off.** A file cut short (being written, or a broken download), files of
+  two runs (the Department halfway through writing), or quantities with different steps: the run
+  is not taken, the last good run stays up with its age and the reason, and the next hour tries
+  again. After 24 hours without a new run (two are due a day) it is stale. It is never replaced by
+  another model.
+- **The twin's memory.** Each run's values at the Department's 54 weather stations and the
+  airfields at Akrotiri and Ercan (`data/forecast_static/dom_wrf_points.json`, rebuilt with
+  `python -m chatbot.fields.dom_wrf points <CyDoM.xml>`), read bilinearly on the model's own grid,
+  every frame: 2,296 rows a run in `wrf_points` (temperature, wind u and v, pressure, rain over
+  the step and since the run began), kept by the `dom_wrf` job once per run, also for a run the
+  server fetched first. Nobody else archives this model, so measured against forecast can use it
+  later.
+- **A point, for the spot table later.** `dom_wrf.series_at(fields, lat, lon)` gives every frame
+  of the kept run at a point as the map draws it, for a WRF column beside the other models.
 
 ## When
 
@@ -98,6 +166,11 @@ from the model's step table. Nothing invents an hour the model did not produce.
   names both addresses and the variables that have lines.
 - `GET /api/fields/static/{name}`: `cyprus_land.png`, `cyprus_terrain.png`,
   `cyprus_height_<model>.png`, `cyprus_static.json`.
+- A second domain, `cyprus_2km`: the same box at 0.02 degree (186 by 126), the lattice of a model
+  sharper than 5 km (the Cyprus Met WRF). A model names its lattice in the catalogue (`lattice`),
+  and its own words for a field where the legend's usual ones don't hold (`field_notes`: the
+  WRF's wind is the value at each frame);
+  any model's strips can be asked for on either domain, drawn bilinearly on the other.
 
 ## Lines over the fields
 
@@ -148,6 +221,9 @@ only; the page does the same in its shader, and both are tested against
 last two kept): `manifest.json` (run, available at, valid times, box, grid, credit, what reading
 it cost), `cube.npz` (every variable on the lattice, float32, with coverage) and the strips,
 made when first asked for. A run is written under a temporary name and renamed when complete.
+The Cyprus Met WRF keeps its four files as they came (`raw/`, 6.7 MB) and, with each run,
+`points.json` (its values at the stations, for the archive, 0.5 MB). Its cube on the 2 km lattice is
+about 17 MB a run, so about 41 MB with two runs and the files.
 One run of each of the nine models takes about 90 MB (ECMWF 28 MB, GFS 21 MB, ICON 18 MB with
 its coordinates), so about 180 MB with two runs each.
 
@@ -168,7 +244,8 @@ One full refresh of all nine datasets, measured on 4 Dec 2026 from Nicosia:
 | CAMS global | 80 | 0.05 MB | 3 |
 | All nine | 22,771 | 27.7 MB | about 3 minutes, a model at a time |
 
-Polling adds nine meta.json reads every 15 minutes (864 a day, about 0.5 MB). With every model
+The Cyprus Met WRF: four conditional requests an hour (96 a day, a few hundred bytes each while
+nothing changed) and the four files once a run (6.7 MB). Polling adds nine meta.json reads every 15 minutes (864 a day, about 0.5 MB). With every model
 refreshed at every run (ECMWF, ARPEGE and GFS 4 a day, ICON 8, the waves 2, the rest 1 or 2),
 that is about 110,000 small range requests and 125 MB a day at most (ICON's eight runs are half
 of it), from the bucket, which doesn't charge or limit them. The public API is never used for grids, except by the fallback.
@@ -190,6 +267,11 @@ of it), from the bucket, which doesn't charge or limit them. The public API is n
   whole free day.
 
 ## Tests
+
+The Cyprus Met WRF is tested in `tests/test_dom_wrf.py` on `tests/fixtures/dom_wrf/`: the run of
+5 Dec 2026 00 UTC cut down to every third point and four steps (75 KB, written again by
+`tests/dom_wrf_fake.py`, which also writes GRIB1 for the scan order and rain tests and plays the
+Department's server), and its 03 UTC temperature as the Department wrote it (27 KB).
 
 Offline, on `tests/fields_fake.py`: a bucket whose `.om` files are written with `OmFileWriter`
 when first asked for, from formulas the tests check against. `tests/conftest.py` gives every

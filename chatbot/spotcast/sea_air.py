@@ -20,7 +20,7 @@ from chatbot.weather_forecast import SPOT_BUDGET, SPOT_DAYS, CallBudget, instant
 MARINE_URL = "https://marine-api.open-meteo.com/v1/marine"
 MARINE_HOURLY = ("wave_height", "wave_direction", "wave_period", "wind_wave_height", "wind_wave_direction",
                  "wind_wave_period", "swell_wave_height", "swell_wave_direction", "swell_wave_period",
-                 "sea_surface_temperature")
+                 "sea_surface_temperature", "sea_level_height_msl")  # the last: the tide and the air's push, ahead
 AIR_HOURLY = ("pm2_5", "pm10", "dust", "uv_index")
 AIR_DAYS = 5
 
