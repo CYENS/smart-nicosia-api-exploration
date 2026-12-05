@@ -11,11 +11,11 @@
    now nothing, and the panel says why and offers the forecast's clouds. */
 import type { ImageSource, LayerSpecification, Map as MlMap, RasterLayerSpecification } from "maplibre-gl"
 
-import { pause, play, setRange, useClock } from "@/lib/clock"
+import { pause, play, setClockStepper, setRange, useClock } from "@/lib/clock"
 import { FIELD_LAYER } from "@/lib/forecast/gl/field-layer"
 import { SIMPLE_LAYER } from "@/lib/forecast/gl/simple-field"
 import {
-  frameAt, frameUrl, framesAfter, framesBetween, lastHours, lightningUrl, pictureOpacity, type SatLayer,
+  frameAt, frameUrl, framesAfter, framesBetween, lastHours, lightningUrl, pictureOpacity, stepPicture, type SatLayer,
 } from "@/lib/forecast/satellite/rules"
 import { errorOf, loadSatCatalog, useSatellite } from "@/lib/forecast/satellite/store"
 import { useForecast } from "@/lib/forecast/store"
@@ -29,6 +29,7 @@ const AHEAD = 4 // frames fetched ahead of the clock while it plays
 
 const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
 const set = useSatellite.setState
+const drawing = () => useSatellite.getState().catalog?.drawing ?? ""
 
 let front: Slot | null = null // the slot on show
 const urlOf: Record<Slot, string | null> = { a: null, b: null }
@@ -188,7 +189,7 @@ function loadInto(map: MlMap, k: Slot, url: string): Promise<void> {
 async function show(layer: "visible" | "infrared", t: number) {
   const map = getMap()
   if (!map) return
-  const url = frameUrl(layer, t)
+  const url = frameUrl(layer, t, drawing())
   const my = ++token
   const target = opacityNow()
   if (front && urlOf[front] === url) {
@@ -233,7 +234,14 @@ function hide() {
 
 // -- following the clock ---------------------------------------------------------------------------
 
+// Left and Right on the clock go a picture at a time while the satellite is on show.
+function stepper(from: number, dir: 1 | -1, live: boolean) {
+  const lt = layerTimes()
+  return lt ? stepPicture(lt, from, useClock.getState().now, live, dir) : null
+}
+
 function sync() {
+  setClockStepper(satelliteOn() ? stepper : null)
   const map = getMap()
   if (!map) return
   if (!satelliteOn()) {
@@ -261,7 +269,7 @@ function syncTime() {
   }
   set({ want: { kind: "frame", layer, t: f.t, live: f.live } })
   void show(layer, f.t)
-  if (c.playing) for (const t of framesAfter(lt, f.t, AHEAD)) void preload(frameUrl(layer, t))
+  if (c.playing) for (const t of framesAfter(lt, f.t, AHEAD)) void preload(frameUrl(layer, t, drawing()))
 }
 
 // On zoom and on a base map swap: the picture's opacity, and its layers back in place.
@@ -282,8 +290,8 @@ export async function playLastHours(hours = 3, opts: { lightning?: boolean } = {
   const { start, end, times } = lastHours(lt, hours)
   pause()
   setRange({ start, end, step: lt.step, title: `The last ${hours} hours from space`, times, live: true }, { at: start })
-  const urls = times.map((t) => frameUrl(layer, t))
-  if (opts.lightning) urls.push(...times.map((t) => lightningUrl(t, "png")))
+  const urls = times.map((t) => frameUrl(layer, t, drawing()))
+  if (opts.lightning) urls.push(...times.map((t) => lightningUrl(t, "png", drawing())))
   await prefetchAll(urls)
   if (my !== playing) return
   const r = useClock.getState().range
@@ -297,7 +305,7 @@ function prefetchRange() {
   const lt = layerTimes()
   if (!r || !lt || !satelliteOn() || r.end - r.start > 6 * 3600e3) return
   const layer = satelliteOption()
-  void prefetchAll(framesBetween(lt, r.start, Math.min(r.end, useClock.getState().now)).map((t) => frameUrl(layer, t)), false)
+  void prefetchAll(framesBetween(lt, r.start, Math.min(r.end, useClock.getState().now)).map((t) => frameUrl(layer, t, drawing())), false)
 }
 
 let started = false

@@ -24,6 +24,7 @@ export type SatCatalog = {
   credit: string
   status: "ok" | "down"
   windowMs: number // lightning: how far back one picture of it reaches
+  drawing: string // how the server draws the pictures now (part of their URLs)
   allowance: { perDay: number; usedToday: number }
 }
 
@@ -52,6 +53,7 @@ export function readSatCatalog(body: any): SatCatalog {
     box: body.box, layers, credit: String(body.credit ?? "Contains EUMETSAT Meteosat data"),
     status: body.status === "down" ? "down" : "ok",
     windowMs: (typeof body.window_s === "number" ? body.window_s : 1800) * 1000,
+    drawing: typeof body.drawing === "string" && /^[a-z0-9]{1,8}$/.test(body.drawing) ? body.drawing : "",
     allowance: { perDay: body.allowance?.per_day ?? 432, usedToday: body.allowance?.used_today ?? 0 },
   }
 }
@@ -71,6 +73,20 @@ export function frameAt(times: SatTimes, t: number, now: number, live = false): 
   if (t < times.first) return { kind: "before", first: times.first }
   if (t >= times.newest) return { kind: "frame", t: times.newest, live: false }
   return { kind: "frame", t: times.first + Math.floor((t - times.first) / times.step) * times.step, live: false }
+}
+
+// A step of the clock a picture at a time: from live the picture before the newest, then one
+// picture each press; past the newest, live again; from ahead of now back to the newest. Null
+// leaves the clock to its own step (forward from live, into the forecast).
+export function stepPicture(times: SatTimes, t: number, now: number, live: boolean, dir: 1 | -1): number | "live" | null {
+  if (live && dir > 0) return null
+  const f = frameAt(times, t, now, live)
+  if (f.kind === "future") return dir < 0 ? times.newest : null
+  if (f.kind === "before") return dir > 0 ? times.first : null
+  const next = f.t + dir * times.step
+  if (next > times.newest) return "live"
+  if (next < times.first) return null
+  return next
 }
 
 // The frames after t, at most n, never past the newest: fetched ahead while the clock plays.
@@ -107,12 +123,13 @@ export function stampOf(t: number) {
   return new Date(t).toISOString().slice(0, 16).replace(/[-:]/g, "") + "Z"
 }
 
-export function frameUrl(layer: "visible" | "infrared", t: number) {
-  return `/api/satellite/${layer}/${stampOf(t)}.webp`
+// The drawing is in the URL: a frame is immutable, so a new way of drawing it needs a new address.
+export function frameUrl(layer: "visible" | "infrared", t: number, drawing = "") {
+  return `/api/satellite/${layer}/${stampOf(t)}.webp${drawing ? `?d=${drawing}` : ""}`
 }
 
-export function lightningUrl(t: number, ext: "png" | "json") {
-  return `/api/satellite/lightning/${stampOf(t)}.${ext}`
+export function lightningUrl(t: number, ext: "png" | "json", drawing = "") {
+  return `/api/satellite/lightning/${stampOf(t)}.${ext}${drawing ? `?d=${drawing}` : ""}`
 }
 
 // "3 minutes old", "25 minutes old", "1 h 40 min old", "2 days old".
@@ -144,7 +161,19 @@ export function frameLine(label: string, t: number, now: number, time: (t: numbe
 }
 
 export type LightningCell = { t: number; lat: number; lon: number; area_km2: number; level: number; strength: string }
-export type LightningInfo = { at: number; from: number; to: number; frames: number[]; missing: number[]; seen: boolean; cells: LightningCell[]; error?: string }
+export type LightningMark = { t: number; lat: number; lon: number; level: number; strength: string }
+export type LightningInfo = {
+  at: number; from: number; to: number; frames: number[]; missing: number[]; seen: boolean
+  cells: LightningCell[]
+  marks: LightningMark[] // one a 10 km cell: its freshest time and most flashes, oldest first
+  error?: string
+}
+
+// How many flashes, 0 to 1, from a place on the service's ramp: the server's own scale
+// (chatbot/satellite/render.py `strength`), spread over the stretch storms near Cyprus reach.
+export function flashStrength(level: number) {
+  return Math.max(0, Math.min(1, (level - 0.03) / 0.2))
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // The server's lightning window (/api/satellite/lightning/<stamp>.json, times in seconds), in ms.
@@ -156,6 +185,7 @@ export function readLightning(body: any): LightningInfo {
     missing: Array.isArray(body?.missing) ? body.missing.map(ms) : [],
     seen: body?.seen === true,
     cells: Array.isArray(body?.cells) ? body.cells.map((c: any) => ({ ...c, t: ms(c.t) })) : [],
+    marks: Array.isArray(body?.marks) ? body.marks.map((m: any) => ({ ...m, t: ms(m.t) })) : [],
     ...(typeof body?.error === "string" ? { error: body.error } : {}),
   }
 }
@@ -172,7 +202,7 @@ export function lightningWords(info: LightningInfo | null, state: "future" | "be
   if (!info.seen) return { legend: `No lightning seen, ${span}${part}`, hint: `No lightning seen in the 30 minutes to ${time(info.to)}${part}` }
   const near = nearestKm(info.cells, NICOSIA)
   return {
-    legend: `Lightning seen from space, ${span}: the fainter, the older${part}`,
+    legend: `Lightning seen from space, ${span}: a mark where flashes were seen, larger for more, fainter as they age${part}`,
     hint: `Seen in the 30 minutes to ${time(info.to)}, the nearest ${near < 10 ? "over" : `${Math.round(near)} km from`} Nicosia${part}`,
   }
 }

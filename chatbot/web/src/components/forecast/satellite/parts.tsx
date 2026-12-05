@@ -200,8 +200,9 @@ export function SatelliteLegend({ phone }: { phone: boolean }) {
         <div className="flex items-center gap-1.5">
           <figcaption className="shrink-0 text-[12px] font-semibold">{title}</figcaption>
           <span className="font-readout text-[12px] text-foreground/85 tabular-nums">{when}</span>
-          {option === "infrared" && <CloudRamp className="ml-auto w-24" />}
+          {option === "infrared" && want.kind === "frame" && <CloudRamp className="ml-auto w-24" />}
         </div>
+        <LegendAction want={want.kind} phone />
         <p className="truncate text-[11px] leading-tight text-muted-foreground">{[CREDIT, ...overlays].join(". ")}</p>
       </figure>
     )
@@ -219,6 +220,7 @@ export function SatelliteLegend({ phone }: { phone: boolean }) {
           <span className="max-w-[148px] text-right text-[12px] leading-snug text-muted-foreground">{when}</span>
         )}
       </div>
+      <LegendAction want={want.kind} phone={false} />
       {option === "infrared" && (
         <div className="flex w-[148px] flex-col gap-0.5 rounded-md bg-console/85 px-2 py-1 shadow-sm backdrop-blur-sm">
           <CloudRamp />
@@ -231,6 +233,25 @@ export function SatelliteLegend({ phone }: { phone: boolean }) {
         <p>{CREDIT}</p>
       </div>
     </figure>
+  )
+}
+
+// Where the reader is looking when there is no picture: what to do instead, one action away (the
+// panel's section says the same, further down).
+function LegendAction({ want, phone }: { want: string; phone: boolean }) {
+  if (want !== "future" && want !== "before") return null
+  const future = want === "future"
+  return (
+    <div className={cn("flex items-center gap-1.5", phone ? "flex-wrap" : "max-w-[216px] flex-col items-end rounded-md bg-console/85 px-2 py-1.5 text-right shadow-md backdrop-blur-sm")}>
+      <span className="text-[12px] leading-snug text-muted-foreground">
+        {future ? "The satellite shows only what has happened." : "The pictures don't reach back that far."}
+      </span>
+      {future ? (
+        <Button variant="outline" size="xs" onClick={toClouds}><CloudIcon data-icon="inline-start" />Show the forecast clouds</Button>
+      ) : (
+        <Button variant="outline" size="xs" onClick={toNewest}><RadioIcon data-icon="inline-start" />Go to the newest picture</Button>
+      )}
+    </div>
   )
 }
 

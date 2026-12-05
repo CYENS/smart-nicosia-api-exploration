@@ -1,24 +1,31 @@
 /* Lightning over the forecast: where Meteosat's Lightning Imager saw flashes in the 30 minutes up
-   to the clock's moment, as one picture the server draws in the twin's own cyan with a night
-   casing (the freshest strongest), so it reads at a glance over the satellite, every forecast
-   field and both base maps, and never looks like sodium or signal. An overlay like the others
+   to the clock's moment: a crisp mark on each 10 km cell where they were seen (larger for more
+   flashes, fading as they age, with a night ring), over a faint wash the server draws where they
+   lit the cloud, both in the twin's own cyan, so it reads at a glance over the satellite, every
+   forecast field and both base maps, the cloud showing through, and never looks like sodium or
+   signal. An overlay like the others
    (lib/forecast/overlays.ts): it goes over any layer, starts on over storm energy, and says in the
    legend what it shows and in its switch's hint when there is none. Ahead of now it draws nothing
    and says why: lightning is measured. */
-import type { ImageSource, LayerSpecification } from "maplibre-gl"
+import type { GeoJSONSource, ImageSource, LayerSpecification } from "maplibre-gl"
 
 import { fmtTime, useClock } from "@/lib/clock"
 import { registerForecastOverlay, setOverlayHint, setOverlayLegend, type OverlayContext } from "@/lib/forecast/overlays"
-import { frameAt, lightningUrl, lightningWords, readLightning, type LightningInfo } from "@/lib/forecast/satellite/rules"
+import { flashStrength, frameAt, lightningUrl, lightningWords, readLightning, type LightningInfo } from "@/lib/forecast/satellite/rules"
 import { errorOf, loadSatCatalog, useSatellite } from "@/lib/forecast/satellite/store"
 import { onStyleReady } from "@/lib/map/engine"
 
 export const LIGHTNING = "lightning"
 const SRC = "forecast-lightning-src"
 const LAYER = "forecast-lightning"
+const MARKS_SRC = "forecast-lightning-marks-src"
+const MARKS = "forecast-lightning-marks"
+const WINDOW_S = 25 * 60 // from the newest frame of a window to its oldest
 
 const set = (l: Partial<ReturnType<typeof useSatellite.getState>["lightning"]>) =>
   useSatellite.setState((s) => ({ lightning: { ...s.lightning, ...l } }))
+
+const drawing = () => useSatellite.getState().catalog?.drawing ?? ""
 
 let attachedNow = false
 export const lightningOn = () => attachedNow
@@ -29,7 +36,7 @@ const resolved = new Set<number>() // windows whose answer is in
 function infoOf(t: number): Promise<LightningInfo | string> {
   let p = infos.get(t)
   if (!p) {
-    p = fetch(lightningUrl(t, "json")).then(async (r) => (r.ok ? readLightning(await r.json()) : await errorOf(r)))
+    p = fetch(lightningUrl(t, "json", drawing())).then(async (r) => (r.ok ? readLightning(await r.json()) : await errorOf(r)))
       .catch(() => "The twin's server can't be reached")
     infos.set(t, p)
     void p.then(() => resolved.add(t))
@@ -60,18 +67,33 @@ function attach(ctx: OverlayContext) {
       map.addLayer({
         id: LAYER, type: "raster", source: SRC,
         paint: {
-          "raster-fade-duration": 0, "raster-resampling": "nearest",
+          "raster-fade-duration": 0, "raster-resampling": "linear",
           "raster-opacity": ["interpolate", ["linear"], ["zoom"], 11, 1, 14, 0.55],
         },
       } as LayerSpecification, ctx.beforeId())
-      ctx.ownLayers([LAYER])
     }
+    if (!map.getSource(MARKS_SRC)) map.addSource(MARKS_SRC, { type: "geojson", data: { type: "FeatureCollection", features: [] } })
+    if (!map.getLayer(MARKS)) {
+      // f: 1 for the newest frame's flashes, 0 for the oldest; s: how many flashes, 0 to 1.
+      map.addLayer({
+        id: MARKS, type: "circle", source: MARKS_SRC,
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 6, ["+", 2, ["*", 1.5, ["get", "s"]]], 8, ["+", 2.8, ["*", 2, ["get", "s"]]], 11, ["+", 3.8, ["*", 2.8, ["get", "s"]]], 13, ["+", 4.8, ["*", 3.4, ["get", "s"]]]],
+          "circle-color": ["interpolate", ["linear"], ["get", "f"], 0, "#0b8fbf", 1, "#2fe3ff"],
+          "circle-opacity": ["+", 0.3, ["*", 0.7, ["get", "f"]]],
+          "circle-stroke-color": "#0e1828",
+          "circle-stroke-width": 0.9,
+          "circle-stroke-opacity": ["+", 0.15, ["*", 0.6, ["get", "f"]]],
+        },
+      } as LayerSpecification, ctx.beforeId())
+    }
+    ctx.ownLayers([LAYER, MARKS])
     return true
   }
 
   const hide = () => {
     shownT = null
-    if (map.getLayer(LAYER)) map.setLayoutProperty(LAYER, "visibility", "none")
+    for (const id of [LAYER, MARKS]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none")
   }
 
   const draw = async () => {
@@ -110,12 +132,19 @@ function attach(ctx: OverlayContext) {
     }
     set({ state: "ready", info, error: null })
     words(info, "ready")
-    const url = lightningUrl(f.t, "png")
+    const url = lightningUrl(f.t, "png", drawing())
     onStyleReady(() => {
       if (mine !== my || !attachedNow) return
       if (!ensure(url)) return
       ;(map.getSource(SRC) as ImageSource).updateImage({ url })
-      map.setLayoutProperty(LAYER, "visibility", "visible")
+      ;(map.getSource(MARKS_SRC) as GeoJSONSource).setData({
+        type: "FeatureCollection",
+        features: info.marks.map((m) => ({
+          type: "Feature", geometry: { type: "Point", coordinates: [m.lon, m.lat] },
+          properties: { f: Math.max(0, Math.min(1, 1 - (info.to - m.t) / (WINDOW_S * 1000))), s: flashStrength(m.level) },
+        })),
+      })
+      for (const id of [LAYER, MARKS]) map.setLayoutProperty(id, "visibility", "visible")
       shownT = f.t
     })
   }
@@ -134,8 +163,8 @@ function attach(ctx: OverlayContext) {
     my++
     stop()
     window.clearInterval(timer)
-    if (map.getLayer(LAYER)) map.removeLayer(LAYER)
-    if (map.getSource(SRC)) map.removeSource(SRC)
+    for (const id of [MARKS, LAYER]) if (map.getLayer(id)) map.removeLayer(id)
+    for (const id of [MARKS_SRC, SRC]) if (map.getSource(id)) map.removeSource(id)
     setOverlayHint(LIGHTNING, null)
     setOverlayLegend(LIGHTNING, null)
     set({ state: "idle", info: null, error: null })

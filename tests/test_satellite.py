@@ -224,10 +224,14 @@ def test_infrared_is_cloud_whose_opacity_rises_with_the_cold(sat):
     with Image.open(sat.frame("infrared", t)) as im:
         a = np.asarray(im)
     assert (np.abs(a[..., :3].astype(int) - R.CLOUD_RGB) <= 4).all()  # white cloud only (WebP is lossy)
-    grey = R.ir_grey((FIX / "infrared_20261205T0000Z.png").read_bytes())
-    c = R.cloudiness(grey)
-    assert c.min() == 0 and c.max() == 1
-    assert a[..., 3][grey <= R.CLEAR].max() <= 6  # where it is warm, nothing
+    raw = (FIX / "infrared_20261205T0000Z.png").read_bytes()
+    c = R.ir_cloud(raw)
+    assert c.min() == 0 and c.max() > 0.9
+    assert a[..., 3][c == 0].max() <= 6  # where it is warm, nothing
+    # No blocks: the service's grid and its few grey levels are smoothed before they become cloud.
+    rough = R.cloudiness(R.ir_grey(raw))
+    assert np.abs(np.diff(c, axis=1)).max() < 0.6 * np.abs(np.diff(rough, axis=1)).max()
+    assert np.mean(np.diff(c, axis=1) == 0) < np.mean(np.diff(rough, axis=1) == 0)
     # The numbers the tools read are the opacity the map draws.
     pts = [{"name": "Nicosia", "lat": 35.17, "lon": 33.36}, {"name": "Far east", "lat": 35.0, "lon": 40.0}]
     out = sat.clouds(parse_stamp("20261205T0005Z"), pts)
@@ -255,9 +259,26 @@ def test_lightning_over_the_last_30_minutes(sat, fake):
         a = np.asarray(im.convert("RGBA"))
     seen = a[..., 3] > 0
     assert seen.any()
-    # The twin's own colours: never near sodium or signal.
-    for c in map(tuple, a[seen][:, :3]):
-        assert c[2] > 150 or c == R.CASING or np.abs(np.array(c) - R.CASING).max() < 60
+    # The twin's own colours, cyan and the night's glow: blue over red, never sodium or signal.
+    rgb = a[seen][:, :3].astype(int)
+    assert (rgb[:, 2] > rgb[:, 0]).all()
+    for bad in ((0xff, 0xae, 0x45), (0xff, 0x5a, 0x4e)):
+        assert np.sqrt(((rgb - bad) ** 2).sum(axis=1)).min() > 120
+    # The cloud under it always shows through.
+    assert a[..., 3].max() <= round(255 * R.FLASH_MAX_ALPHA) + 1
+
+
+def test_lightning_is_graded_by_how_fresh_and_its_edges_are_soft():
+    new, old = np.zeros((60, 60), np.float32), np.zeros((60, 60), np.float32)
+    new[10:20, 10:20] = 0.3
+    old[40:50, 40:50] = 0.3
+    with Image.open(io.BytesIO(R.render_lightning([(0, new), (1500, old)], (60, 60)))) as im:
+        a = np.asarray(im.convert("RGBA")).astype(int)
+    assert a[15, 15, 3] > 80  # the newest stands out (a wash: the cloud always shows through)
+    assert 0 < a[45, 45, 3] < 20  # 25 minutes old: nearly gone
+    row = a[15, 5:25, 3]
+    assert np.abs(np.diff(row)).max() < 100  # no hard step at the cell's edge
+    assert a[15, 21, 3] > 0 and a[15, 23, 3] > 0  # a soft glow just outside it
 
 
 def test_no_lightning_ahead_of_now(sat):
@@ -275,3 +296,12 @@ def test_the_flash_colours_stay_clear_of_sodium_and_signal():
 def test_flash_levels_read_the_services_ramp_in_order():
     lv = R.flash_levels((FIX / "lightning_20261205T0000Z.png").read_bytes())
     assert (lv > 0).sum() == 120 and 0 < lv[lv > 0].min() <= lv.max() <= 1
+
+
+def test_one_mark_a_cell_with_its_freshest_time_and_most_flashes():
+    cells = [{"t": 100, "lat": 35.01, "lon": 33.01, "level": 0.3}, {"t": 400, "lat": 35.04, "lon": 33.03, "level": 0.05},
+             {"t": 400, "lat": 35.21, "lon": 33.01, "level": 0.05}]
+    marks = R.flash_marks(cells)
+    assert len(marks) == 2 and marks[-1]["t"] == 400  # the newest drawn last, on top
+    first = next(m for m in marks if m["lat"] < 35.1)
+    assert first["t"] == 400 and first["level"] == 0.3 and first["strength"] == "many flashes"
