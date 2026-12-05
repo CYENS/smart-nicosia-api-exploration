@@ -53,6 +53,7 @@ import "@/lib/tonight" // Tonight in Nicosia: duty pharmacies, Visit Cyprus even
 import "@/lib/accommodation" // Accommodation search cards and stay inspector section
 import "@/lib/fabric" // urban fabric: summer ground heat, modelled 2022 population, 15-min walkability & street slopes
 import "@/lib/review" // the counting cameras walkthrough: its workspace, Ctrl K command and /#review link
+import "@/lib/webcams" // webcams around Cyprus: Layers row, markers, inspector, gallery (Alt 8), chat card
 import { useWorkspace, useWorkspaceSide } from "@/lib/registries/workspaces"
 import { useView } from "@/lib/view"
 

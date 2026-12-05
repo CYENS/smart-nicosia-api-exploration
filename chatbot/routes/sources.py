@@ -466,7 +466,26 @@ def _forecast_grids(agent) -> dict:
     return grid_status(freshness(agent.settings))
 
 
+def _windy_webcams(agent) -> dict:
+    """The webcams' list and pictures, from what the service read (never a new read)."""
+    wc = getattr(agent, "webcams", None)
+    if wc is None:
+        return status("unavailable", note="the webcams aren't running on this server")
+    h = wc.health()
+    if h["mode"] == "fake":
+        return status("live", None, "generated test pictures (CHATBOT_WEBCAMS=fake)")
+    if h["mode"] == "curated":
+        return status("live", None, "no Windy key: the island's cameras play in Windy's own player. "
+                                    "An admin adds WINDY_WEBCAMS_KEY to the server's .env for pictures in the twin")
+    if h["list_at"] is None:
+        return status("waiting", note="read when a page asks for the webcams")
+    if h["list_error"] or h["pictures_error"]:
+        return status("stale", h["pictures_at"] or h["list_at"], h["pictures_error"] or h["list_error"])
+    return status("live", h["pictures_at"] or h["list_at"], f"{h['count']} cameras around Cyprus")
+
+
 PROBES: dict[str, Callable] = {
+    "windy_webcams": _windy_webcams,
     "met_stations": lambda a: _station_feed(a, "met"),
     "eea_air": lambda a: _station_feed(a, "eea"),
     "smart_nicosia": lambda a: _cached("city"),

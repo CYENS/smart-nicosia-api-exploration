@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from chatbot.watch import Watcher
     from chatbot.weather_forecast import WeatherForecastService
     from chatbot.weather_memory import WeatherMemory
+    from chatbot.webcams import Webcams
     from chatbot.webplaces import WebPlaces
 
 TZ = ZoneInfo(TIMEZONE)
@@ -98,6 +99,7 @@ class ToolContext:
     # The forecast fields over Cyprus (chatbot/fields) and the spot forecast (chatbot/spotcast).
     fields: Fields | None = None
     spotcast: Spotcast | None = None
+    webcams: Webcams | None = None  # webcams around Cyprus (chatbot/webcams)
 
 
 # -- schema helpers -----------------------------------------------------------------------------

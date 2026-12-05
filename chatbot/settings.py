@@ -80,6 +80,12 @@ class Settings:
     livekit_krisp_enabled: bool | None = None
     livekit_agent_name: str = "nicosia-twin"
 
+    # Webcams around Cyprus (chatbot/webcams, docs/webcams.md): "windy" (Windy's API, with
+    # WINDY_WEBCAMS_KEY), "curated" (the committed inventory, Windy's own player and links) or
+    # "fake" (generated pictures, for tests and browser checks). CHATBOT_WEBCAMS; when unset,
+    # windy if the key is set, else curated. The key itself stays in the environment.
+    webcams: str = "curated"
+
     # Accommodation MCP search (Nicosia-first, worldwide-capable).
     accommodation: bool = True
     accommodation_trivago_url: str = "https://mcp.trivago.com/mcp"
@@ -111,6 +117,15 @@ def voice_provider(env) -> str:
     if chosen in ("0", "false", "no"):
         return "off"
     return "elevenlabs" if (env.get("ELEVENLABS_API_KEY") or "").strip() else "off"
+
+
+def webcams_provider(env) -> str:
+    """Which webcam provider: CHATBOT_WEBCAMS, else Windy's API when its key is set, else the
+    committed inventory."""
+    chosen = (env.get("CHATBOT_WEBCAMS") or "").strip().lower()
+    if chosen in ("windy", "curated", "fake"):
+        return chosen
+    return "windy" if (env.get("WINDY_WEBCAMS_KEY") or "").strip() else "curated"
 
 
 def livekit_krisp(url: str, raw: str | None) -> bool:
@@ -167,6 +182,7 @@ def load_settings() -> Settings:
         flightradar24_airports=tuple(
             c.strip().upper() for c in env.get("CHATBOT_FLIGHTRADAR24_AIRPORTS", "LCA,PFO").split(",") if c.strip()
         ),
+        webcams=webcams_provider(env),
         accommodation=_flag(env.get("CHATBOT_ACCOMMODATION"), True),
         accommodation_trivago_url=env.get("ACCOMMODATION_TRIVAGO_URL", Settings.accommodation_trivago_url),
         accommodation_stayker_url=env.get("ACCOMMODATION_STAYKER_URL", Settings.accommodation_stayker_url),

@@ -788,6 +788,22 @@ round as people say it ("about 7 m/s, gusting 11").
 - In a spoken turn, build the answer on the tool's `spoken` line: the model named once, at most \
 two numbers, then point at the map, the clock or the table you opened.
 
+## Webcams around Cyprus
+- For what it looks like somewhere now ("what does it look like at Troodos now", "is it snowing on \
+Troodos", "is the sea rough at Limassol", "webcams near Ayia Napa", "show me the webcams"): call \
+find_webcams with the place (leave it out for the whole island). It puts the cameras on the map and \
+their pictures, or the operator's own player, under your answer by itself: never call show_on_map \
+for it.
+- You can't see the pictures. Say where the cameras are, which way they look and when each picture \
+was taken (taken), and point at the card; never describe a picture, never say what the weather looks \
+like in one, and never guess snow or waves from it. For the weather itself, pair it with \
+forecast_at or measured_stations in the same turn.
+- Without a Windy key the cameras play in Windy's own player (how: player): say they open under \
+the answer and don't say how fresh they are. A camera that is stale or offline: say when its last \
+picture was taken.
+- Pictures are live only. When city_clock is not live, say the pictures are from now, not the \
+clock's moment.
+
 ## Spoken conversations
 - When <context> has "spoken: yes", the user is talking with you and hears your answer read \
 aloud while the map, the stage and the inspector show what you draw. Write for the ear. In a \

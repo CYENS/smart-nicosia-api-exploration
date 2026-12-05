@@ -172,6 +172,10 @@ The map and the "no key" notice work without a key; questions need one. Optional
 are in `.env.example`: `CHATBOT_MODEL`, `CHATBOT_EFFORT` (default `medium`),
 `CHATBOT_WEB_SEARCH`, and for the twin's memory `CHATBOT_RECORD` (default on),
 `CHATBOT_COLLECT` (run the full collector in the chatbot, default off) and `COLLECTOR_DB`.
+`WINDY_WEBCAMS_KEY` (a free Windy Webcams API key from https://api.windy.com/keys) puts the
+webcams' live pictures in the twin; without it they play in Windy's own player
+([docs/webcams.md](docs/webcams.md)). `CHATBOT_WEBCAMS=fake` shows generated pictures instead,
+for tests and browser checks.
 
 The collectors have an admin page at `/admin`: what each job records and from where, how it is
 collected (from the code itself), and its controls. Changing anything there needs
