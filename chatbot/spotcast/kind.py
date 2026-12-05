@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from chatbot import entities as E
 from chatbot.spotcast import places as P
 from chatbot.spotcast.table import DEFAULT_MODEL, MODELS
+from chatbot.weather_forecast import TZ
 
 log = logging.getLogger(__name__)
 E.KIND_LABELS["forecast"] = "Spot forecast"
@@ -148,19 +149,26 @@ def forecast_series(ents, entity: dict, end: datetime | None = None) -> dict | N
             "points": pts, "from": pts[0]["t"], "to": pts[-1]["t"], "summary": E.summary(vals), "source": "forecast"}
 
 
+def clock_label(at: datetime, now: datetime) -> str:
+    """A moment as the city clock writes it ("Sat 5 Dec, 15:00"), the year only when it isn't
+    this one (lib/clock.ts, fmtMoment)."""
+    t, n = at.astimezone(TZ), now.astimezone(TZ)
+    year = f" {t.year}" if t.year != n.year else ""
+    return f"{t:%a} {t.day} {t:%b}{year}, {t:%H:%M}"
+
+
 def forecast_at(ents, entity: dict, at: datetime) -> dict:
     """The spot at a moment of the city clock: the same forecast, saying where the moment falls."""
-    from chatbot.moments import label
-
     e = dict(entity)
-    now = datetime.now(at.tzinfo)
+    now = _sc(ents).now()
     if at < now - timedelta(minutes=30):
         note = "This is the forecast from now on; the clock is behind it."
     elif at > now + timedelta(days=7):
         note = "That is past the end of this forecast."
     else:
         note = "The table marks it with an outline."
-    e["moment"] = {"at": at.isoformat(timespec="minutes"), "label": label(at), "known": True, "applies": True, "note": note}
+    e["moment"] = {"at": at.isoformat(timespec="minutes"), "label": clock_label(at, now), "known": True,
+                   "applies": True, "note": note}
     return e
 
 

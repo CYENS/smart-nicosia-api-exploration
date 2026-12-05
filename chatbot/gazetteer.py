@@ -81,6 +81,9 @@ LANDMARKS = (
     {"name": "Cape Kormakitis", "kind": "cape", "lat": 35.4040, "lon": 32.9210},
     {"name": "Cape Apostolos Andreas", "kind": "cape", "lat": 35.6960, "lon": 34.5870, "aliases": ["Zafer Burnu"]},
     {"name": "Lady's Mile", "kind": "beach", "lat": 34.6050, "lon": 33.0080, "aliases": ["Ladys Mile"]},
+    {"name": "Mazotos Beach", "kind": "beach", "lat": 34.7865, "lon": 33.4985, "aliases": ["Mazotos beach"]},
+    {"name": "Softades Beach", "kind": "beach", "lat": 34.8060, "lon": 33.5760, "aliases": ["Kiti beach", "Softades"]},
+    {"name": "Mandria Beach", "kind": "beach", "lat": 34.7020, "lon": 32.5230, "aliases": ["Mandria beach"]},
     {"name": "Governor's Beach", "kind": "beach", "lat": 34.7088, "lon": 33.2612, "aliases": ["Governors Beach"]},
     {"name": "Mackenzie Beach", "kind": "beach", "lat": 34.8885, "lon": 33.6365, "aliases": ["Mackenzie"]},
     {"name": "Finikoudes", "kind": "beach", "lat": 34.9135, "lon": 33.6375},
@@ -107,6 +110,34 @@ LANDMARKS = (
 
 def aliases(p: dict) -> list[str]:
     return [p["name"], *p.get("aliases", [])]
+
+
+SPORT_KM = 1.5  # this near a tagged beach, a spot is the beach's for its sport rows
+
+
+@lru_cache(maxsize=1)
+def sport_tags() -> dict[str, dict]:
+    """The beaches tagged for kite and windsurf in `data/cyprus_places.json` ("water_sports"), by
+    their landmark's name: {"sports", "faces"} (the way the beach looks out to sea, degrees)."""
+    try:
+        spots = json.loads(PATH.read_text(encoding="utf-8")).get("water_sports", {}).get("spots", [])
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {s["name"]: {"sports": list(s.get("sports") or []), "faces": s.get("faces")} for s in spots if s.get("name")}
+
+
+def sport_spot(lat: float, lon: float) -> dict | None:
+    """The tagged beach within SPORT_KM of a point: {"name", "sports", "faces", "km"}, or None."""
+    tags = sport_tags()
+    best = None
+    for p in LANDMARKS:
+        tag = tags.get(p["name"])
+        if tag is None:
+            continue
+        d = _km(lat, lon, p["lat"], p["lon"])
+        if d <= SPORT_KM and (best is None or d < best["km"]):
+            best = {"name": p["name"], **tag, "km": round(d, 2)}
+    return best
 
 
 def where(lat: float, lon: float) -> dict | None:
@@ -150,9 +181,15 @@ def build(user_agent: str) -> int:
         out.append({"name": name, "kind": t["place"], "lat": round(el["lat"], 5),
                     "lon": round(el["lon"], 5)})
     out.sort(key=lambda p: (-RANK[p["kind"]], p["name"]))
-    PATH.write_text(json.dumps({
-        "source": "OpenStreetMap contributors, ODbL 1.0: nodes tagged place=city, town or village",
-        "box": BOX, "places": out}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    try:  # the water sports tags are kept by hand: a rebuild keeps them
+        sports = json.loads(PATH.read_text(encoding="utf-8")).get("water_sports")
+    except (OSError, ValueError):
+        sports = None
+    body = {"source": "OpenStreetMap contributors, ODbL 1.0: nodes tagged place=city, town or village",
+            "box": BOX, "places": out}
+    if sports:
+        body["water_sports"] = sports
+    PATH.write_text(json.dumps(body, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return len(out)
 
 

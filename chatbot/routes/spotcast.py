@@ -33,11 +33,13 @@ def _where(id: str | None, lat: float | None, lon: float | None) -> tuple[float,
 
 @router.get("/api/forecast/spot")
 def forecast_spot(request: Request, id: str | None = None, lat: float | None = None, lon: float | None = None,
-                  model: str = DEFAULT_MODEL, step: int = 3) -> dict:
-    """The spot table: `id` (fc-<lat>-<lon>) or `lat` and `lon`, one `model`, a 1 or 3 hour `step`."""
+                  model: str = DEFAULT_MODEL, step: int = 3, sport: int | None = None) -> dict:
+    """The spot table: `id` (fc-<lat>-<lon>) or `lat` and `lon`, one `model`, a 1 or 3 hour `step`;
+    `sport` 1 for the kite and sea breeze rows at any coastal spot, 0 for none (by default the
+    beaches tagged for them have them)."""
     la, lo = _where(id, lat, lon)
     try:
-        return _sc(request).forecast(la, lo, model, step)
+        return _sc(request).forecast(la, lo, model, step, None if sport is None else bool(sport))
     except spotcast.SpotError as e:
         raise HTTPException(e.status, str(e)) from None
 
