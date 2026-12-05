@@ -30,7 +30,7 @@ import { useForecast } from "@/lib/forecast/store"
 import type { SpotForecast } from "@/lib/forecast/spot/types"
 import { cn } from "@/lib/utils"
 
-const DAY_H = 52
+const DAY_H = 56
 const TIME_H = 22
 const GROUP_H = 26
 const MAX_H = 560
@@ -151,7 +151,7 @@ export function SpotTable({ spot, phone, onEscape, wide = false, maxH = MAX_H }:
             </colgroup>
             <TableHeader className="[&_tr]:border-0">
               <TableRow role="row" className="border-0 hover:bg-transparent">
-                <TableHead role="columnheader" className="sticky top-0 left-0 z-30 h-[52px] bg-console px-2 align-top pt-1 text-[11.5px] font-normal text-muted-foreground">
+                <TableHead role="columnheader" className="sticky top-0 left-0 z-30 h-[56px] bg-console px-2 align-top pt-1 text-[11.5px] font-normal text-muted-foreground">
                   {spot.step === 1 ? "Hourly" : "Every 3 h"}
                 </TableHead>
                 {spot.days.map((d) => {
@@ -159,7 +159,7 @@ export function SpotTable({ spot, phone, onEscape, wide = false, maxH = MAX_H }:
                   return (
                     <TableHead
                       key={d.date} role="columnheader" colSpan={d.columns} aria-colindex={first + 2}
-                      className="sticky top-0 z-20 h-[52px] snap-start border-l border-line bg-console px-0 align-top font-normal"
+                      className="sticky top-0 z-20 h-[56px] snap-start border-l border-line bg-console px-0 align-top font-normal"
                     >
                       <DayHeader spot={spot} day={d} unit={unit} left={LW} pos={`0:d${first}`} tab={tabbable(0, first)}
                         comparing={comparing} sport={sport} onFocusDay={() => setPos({ r: 0, c: first })} />
@@ -168,13 +168,13 @@ export function SpotTable({ spot, phone, onEscape, wide = false, maxH = MAX_H }:
                 })}
               </TableRow>
               <TableRow role="row" className="border-0 hover:bg-transparent">
-                <TableHead role="columnheader" className="sticky top-[52px] left-0 z-30 h-[22px] border-b border-line bg-console px-2 text-[11.5px] font-normal text-muted-foreground">
+                <TableHead role="columnheader" className="sticky top-[56px] left-0 z-30 h-[22px] border-b border-line bg-console px-2 text-[11.5px] font-normal text-muted-foreground">
                   Hour
                 </TableHead>
                 {cols.map((c, i) => (
                   <TableHead
                     key={c.ms} role="columnheader" aria-label={`${c.t.slice(0, 10)} ${c.t.slice(11, 16)}`}
-                    className={cn("sticky top-[52px] z-20 h-[22px] border-b border-line px-0 text-center text-[11.5px] font-normal text-muted-foreground",
+                    className={cn("sticky top-[56px] z-20 h-[22px] border-b border-line px-0 text-center text-[11.5px] font-normal text-muted-foreground",
                       c.night ? "bg-night" : "bg-console", starts.includes(i) && "border-l")}
                   >
                     {hourOf(c.t)}
