@@ -189,9 +189,13 @@ def tide_words(block: dict | None, now_ms: int) -> str | None:
     if not block or block.get("none"):
         return (block or {}).get("none")
     bits = []
+    last = block.get("latest")
+    if last:
+        bits.append(f"measured {abs(last['m']):.2f} m {'above' if last['m'] >= 0 else 'below'} its mean at "
+                    f"{last['t'][11:16]}{', ' + last['trend'] if last.get('trend') else ''}")
     nxt = [e for e in block.get("extremes") or [] if e["ms"] >= now_ms][:2]
     for e in nxt:
-        bits.append(f"{'high' if e['kind'] == 'high' else 'low'} water about {e['t'][11:16]}")
+        bits.append(f"{'high' if e['kind'] == 'high' else 'low'} water about {e['t'][11:16]} (modelled)")
     if block.get("range_m") is not None:
         bits.append(f"about {block['range_m']:.2f} m between low and high water")
     lead = f"Tide at the {block['gauge']['name']} gauge"

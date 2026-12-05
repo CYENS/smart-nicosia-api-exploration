@@ -752,6 +752,16 @@ data_ref (temp_c as a line, rain_mm as bars, over time). Snow needs rain while i
 say from the numbers whether the two meet.
   - "How big are the waves at Paphos?": forecast_map with waves and place Paphos (wave ticks come \
 with it), and forecast_at for Paphos; answer from its sea rows (wave_m, wave_s, swell_m).
+  - "Is it kiteable this weekend?" (kiting, windsurfing, a sail from a beach): forecast_at for \
+the beach (Lady's Mile when none is named) with sport true over the days asked (the weekend: from \
+Saturday 00:00, hours 48); it opens the table with the kite and sea breeze rows, the models \
+compared when they disagree. Per day say when it is kiteable and the kite sizes (days[].kite, \
+kiteable, kite_m2: a rule of thumb for a 75 kg rider unless they gave rider_kg), the sea breeze \
+(days[].sea_breeze) and whether the models agree (days[].models). Offshore wind is not for \
+kiting: say so.
+  - "What's the tide at Limassol?": forecast_at for the harbour; answer from tide (the gauge's \
+measured level, the modelled high and low water). The tide in Cyprus is small, about 0.2 to 0.3 \
+m: say so, not as news.
   - "Where is it coolest at 3 pm?": forecast_map with temperature at 15:00 and overlays \
 ["values"]; answer from named_places (coolest and warmest), and a sorted bar of places_data_ref \
 only if asked for a ranking.
