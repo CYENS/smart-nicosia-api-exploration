@@ -109,7 +109,7 @@ npm run build                     # writes chatbot/static (committed, see below)
   `incidents.register_family`, the way a module adds detectors without editing the shared lists
   ([docs/hazards.md](docs/hazards.md)). On the page, `lib/hazards/` (a Layers row under Alerts).
 - `chatbot/webcams/` is webcams around Cyprus: one `Webcams` on the Agent with three providers
-  (`windy` with `WINDY_WEBCAMS_KEY`: the island's list once a day, pictures renewed before their
+  (`windy` with `WINDY_WEBCAMS_API_KEY`: the island's list once a day, pictures renewed before their
   10 minute links run out, never more often than every 5 minutes; `curated`, the committed
   `data/webcams_cyprus.json`, in Windy's own player or as links out; `fake`, generated pictures,
   for every test, check and screenshot), the `webcam` kind, `/api/webcams` (the snow sibling reads

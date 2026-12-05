@@ -81,7 +81,7 @@ class Settings:
     livekit_agent_name: str = "nicosia-twin"
 
     # Webcams around Cyprus (chatbot/webcams, docs/webcams.md): "windy" (Windy's API, with
-    # WINDY_WEBCAMS_KEY), "curated" (the committed inventory, Windy's own player and links) or
+    # WINDY_WEBCAMS_API_KEY), "curated" (the committed inventory, Windy's own player and links) or
     # "fake" (generated pictures, for tests and browser checks). CHATBOT_WEBCAMS; when unset,
     # windy if the key is set, else curated. The key itself stays in the environment.
     webcams: str = "curated"
@@ -125,7 +125,8 @@ def webcams_provider(env) -> str:
     chosen = (env.get("CHATBOT_WEBCAMS") or "").strip().lower()
     if chosen in ("windy", "curated", "fake"):
         return chosen
-    return "windy" if (env.get("WINDY_WEBCAMS_KEY") or "").strip() else "curated"
+    keyed = any((env.get(name) or "").strip() for name in ("WINDY_WEBCAMS_API_KEY", "WINDY_WEBCAMS_KEY"))
+    return "windy" if keyed else "curated"
 
 
 def livekit_krisp(url: str, raw: str | None) -> bool:

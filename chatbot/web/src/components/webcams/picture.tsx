@@ -15,25 +15,28 @@ export function operatorName(c: Webcam) {
   return c.source === "windy" || c.source === "fake" ? "Windy" : c.operator
 }
 
-// The picture, kept steady: the previous one stays until the next has loaded.
+// The picture, kept steady: the previous one stays until the next has loaded. Windy's link for a
+// camera's picture stays the same as the picture changes (`current/original.jpg`, cached for 150
+// seconds), so a new taken time loads it again into a fresh element.
 function LivePicture({ cam, onFail, className }: { cam: Webcam; onFail: () => void; className?: string }) {
   const url = pictureUsable(cam) ? cam.image_url : null
-  const [shown, setShown] = useState<string | null>(null)
+  const key = url ? `${url}|${cam.taken_at ?? ""}` : null
+  const [shown, setShown] = useState<{ url: string; key: string } | null>(null)
   const failed = useRef<string | null>(null)
   useEffect(() => {
-    if (!url || url === shown) return
+    if (!url || !key || key === shown?.key) return
     const img = new Image()
-    img.onload = () => setShown(url)
-    img.onerror = () => { if (failed.current !== url) { failed.current = url; onFail() } }
+    img.onload = () => setShown({ url, key })
+    img.onerror = () => { if (failed.current !== key) { failed.current = key; onFail() } }
     img.src = url
     return () => { img.onload = null; img.onerror = null }
-  }, [url, shown, onFail])
+  }, [url, key, shown, onFail])
   const [w, h] = cam.image_size ?? [16, 9]
   if (!shown) return <Skeleton className={cn("w-full rounded-lg", className)} style={{ aspectRatio: `${w} / ${h}` }} aria-label="Loading the picture" />
   return (
     <a href={cam.page_url} target="_blank" rel="noopener noreferrer" className="group block overflow-hidden rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-sodium"
        aria-label={`${cam.name}: open the camera's page on ${operatorName(cam)} (a new tab)`}>
-      <img src={shown} alt={`The live picture from ${cam.name}`} width={w} height={h}
+      <img key={shown.key} src={shown.url} alt={`The live picture from ${cam.name}`} width={w} height={h}
            className={cn("block h-auto w-full bg-night object-contain", className)} style={{ maxWidth: w }} />
     </a>
   )

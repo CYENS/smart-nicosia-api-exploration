@@ -1,7 +1,7 @@
 """Webcams around Cyprus (chatbot/webcams): the committed inventory, the three providers, the
 picture links' renewal against a fake clock, the routes, the entity kind and the chat tool.
-Offline: Windy's answers come from tests/fixtures/windy_webcams_cy.json (built from Windy's
-documented schema, marked as such)."""
+Offline: Windy's answers come from tests/fixtures/windy_webcams_cy.json, captured from the real API
+on 6 December 2026 and trimmed to four cameras; the clock stands just after the capture."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from chatbot.webcams.windy import WindyClient
 
 from conftest import load
 
-NOW = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)  # just after the fixture was captured
 FIX = load("windy_webcams_cy.json")
 TROODOS = (34.9364, 32.8636)
 
@@ -45,12 +45,22 @@ class Clock:
         self.t += timedelta(**kw)
 
 
+# Not in the capture (every camera was active): a camera Windy has taken down, to try that state.
+GONE = {"webcamId": 1700000001, "title": "Larnaca › South: Finikoudes", "status": "inactive", "viewCount": 15,
+        "lastUpdatedOn": "2026-10-01T09:00:00.000Z", "categories": [{"id": "coast", "name": "Coast"}],
+        "location": {"latitude": 34.9135, "longitude": 33.6375, "city": "Larnaca", "region": "Cyprus",
+                     "country": "Cyprus", "country_code": "CY", "continent": "Asia", "continent_code": "AS"},
+        "player": {"day": "https://webcams.windy.com/webcams/public/embed/player/1700000001/day"},
+        "urls": {"detail": "https://windy.com/webcams/1700000001", "edit": "", "provider": ""}}
+
+
 class FakeWindy:
     """Answers like Windy's API from the fixture, counting what it is asked."""
 
-    def __init__(self):
+    def __init__(self, extra: list[dict] | None = None):
         self.calls: list[dict] = []
         self.fail = False
+        self.extra = extra or []
 
     def __call__(self, url: str, params: dict) -> dict:
         self.calls.append(dict(params))
@@ -61,9 +71,12 @@ class FakeWindy:
             cams = [{"webcamId": w["webcamId"], "title": w["title"], "status": w["status"],
                      "viewCount": w["viewCount"], "lastUpdatedOn": w["lastUpdatedOn"],
                      "images": FIX["images"].get(str(w["webcamId"]), {})}
-                    for w in FIX["list"]["webcams"] if w["webcamId"] in ids]
+                    for w in FIX["list"]["webcams"] + self.extra if w["webcamId"] in ids]
             return {"total": len(cams), "webcams": cams}
-        return json.loads(json.dumps(FIX["list"]))
+        body = json.loads(json.dumps(FIX["list"]))
+        body["webcams"] += json.loads(json.dumps(self.extra))
+        body["total"] = len(body["webcams"])
+        return body
 
     def count(self, kind: str) -> int:
         return sum(1 for p in self.calls if ("webcamIds" in p) == (kind == "pictures"))
@@ -127,7 +140,7 @@ def test_without_a_key_the_inventory_plays_in_windys_player():
     troodos = next(c for c in cams if c["id"] == "webcam-windy-1611067697")
     assert troodos["show"] == "player" and troodos["image_url"] is None and troodos["taken_at"] is None
     assert troodos["player_url"] == "https://webcams.windy.com/webcams/public/embed/player/1611067697/day"
-    assert troodos["page_url"] == "https://www.windy.com/webcams/1611067697"
+    assert troodos["page_url"] == "https://windy.com/webcams/1611067697"
     assert troodos["status"] == "unknown" and "player" in troodos["status_label"]
     links = [c for c in cams if c["show"] == "link"]
     assert links and all(c["player_url"] is None and c["page_url"].startswith("https://") for c in links)
@@ -174,17 +187,23 @@ def test_the_fake_provider_draws_every_state():
 
 
 def test_windy_reads_the_list_and_the_pictures_into_one_shape(tmp_path):
-    wc, fetch = windy_service(tmp_path)
+    wc, fetch = windy_service(tmp_path, fetch=FakeWindy([GONE]))
     cams = {c["id"]: c for c in wc.all()}
     t = cams["webcam-windy-1611067697"]
-    assert t["show"] == "image" and t["image_url"].endswith("preview/1611067697.jpg?token=REDACTED")
-    assert t["thumb_url"].endswith("thumbnail/1611067697.jpg?token=REDACTED") and t["image_size"] == [400, 224]
-    assert t["taken_at"] == "2026-12-05T07:55:00Z" and t["status"] == "live" and t["age_words"] == "5 minutes ago"
-    assert t["operator"] == "Kitas Weather"  # the inventory knows who runs it
+    assert t["show"] == "image" and t["image_url"] == "https://imgproxy.windy.com/_/preview/plain/current/1611067697/original.jpg?v=2"
+    assert t["thumb_url"].endswith("/thumbnail/plain/current/1611067697/original.jpg?v=2") and t["image_size"] == [400, 224]
+    assert t["taken_at"] == "2026-12-05T22:53:33Z" and t["status"] == "live" and t["age_words"] == "6 minutes ago"
+    assert t["operator"] == "Kitas Weather"  # named from the provider page Windy gives
+    assert t["operator_url"] == "https://www.kitasweather.com/troodos-jubilee-hotel-cam/"
+    assert t["page_url"] == "https://windy.com/webcams/1611067697" and t["lat"] == 34.92538  # Windy's own position
+    assert t["name"] == "Troodos, Jubilee Hotel" and t["place"] == "Troodos"  # the inventory's plain words
+    assert t["title"] == "Limassol District: Troodos Mountains"
     assert t["elevation_m"] == 1700 and t["shows"] == "mountain"
     assert cams["webcam-windy-1671723030"]["heading_deg"] == 0 and cams["webcam-windy-1671723030"]["looking"] == "north"
-    nissi = cams["webcam-windy-1706342674"]
-    assert nissi["status"] == "stale" and nissi["thumb_url"] == nissi["image_url"]  # one size: no stretching
+    assert cams["webcam-windy-1706342674"]["operator"] == "Vassos Nissi Plage"
+    napa = cams["webcam-windy-1656239810"]
+    assert napa["status"] == "stale" and napa["status_label"] == "Last picture 4 hours ago"
+    assert napa["operator"] == "News in Cyprus"
     gone = cams["webcam-windy-1700000001"]
     assert gone["status"] == "offline" and gone["show"] == "player"  # no picture: its player
     assert "webcam-skicyprus-zeus" in cams and cams["webcam-skicyprus-zeus"]["show"] == "link"  # the others join
@@ -198,7 +217,7 @@ def test_pictures_are_renewed_before_they_expire_and_never_more_than_every_five_
     clock = Clock()
     wc, fetch = windy_service(tmp_path, clock)
     first = wc.get("webcam-windy-1611067697")
-    assert first["expires_at"] == "2026-12-05T08:09:30Z"  # ten minutes, less a margin
+    assert first["expires_at"] == "2026-12-05T23:09:30Z"  # ten minutes, less a margin
     for minute in range(1, 5):  # everyone looking shares the one read
         clock.tick(minutes=1)
         wc.get("webcam-windy-1611067697")
@@ -270,6 +289,22 @@ def test_concurrent_lookers_share_one_picture_read(tmp_path):
     assert base.count("pictures") == 1
 
 
+def test_one_size_is_never_stretched():
+    w = {"lastUpdatedOn": "2026-12-05T22:00:00.000Z", "images": {
+        "current": {"preview": "https://imgproxy.windy.com/_/preview/plain/current/1/original.jpg?v=2"},
+        "sizes": {"preview": {"width": 400, "height": 224}}}}
+    p = windy.picture_fields(w, NOW)
+    assert p["thumb_url"] == p["image_url"] and p["image_size"] == [400, 224]
+    assert windy.picture_fields({"images": {}}, NOW)["image_url"] is None
+
+
+def test_operators_are_named_from_the_provider_page():
+    assert windy.operator_of("https://www.kitasweather.com/tsada-cam/") == "Kitas Weather"
+    assert windy.operator_of("http://www.newsincyprus.com/cyprus-cams/") == "News in Cyprus"
+    assert windy.operator_of("https://example.org/cam") == "example.org"
+    assert windy.operator_of("") == "A Windy.com contributor"
+
+
 def test_the_key_goes_in_the_header_and_never_in_an_error(monkeypatch):
     seen = {}
 
@@ -288,8 +323,21 @@ def test_the_key_goes_in_the_header_and_never_in_an_error(monkeypatch):
 
 def test_the_provider_follows_the_key():
     assert webcams_provider({}) == "curated"
-    assert webcams_provider({"WINDY_WEBCAMS_KEY": "x"}) == "windy"
-    assert webcams_provider({"WINDY_WEBCAMS_KEY": "x", "CHATBOT_WEBCAMS": "fake"}) == "fake"
+    assert webcams_provider({"WINDY_WEBCAMS_API_KEY": "x"}) == "windy"
+    assert webcams_provider({"WINDY_WEBCAMS_KEY": "x"}) == "windy"  # the older name, still accepted
+    assert webcams_provider({"WINDY_API_KEY": "x"}) == "curated"  # another Windy product's key: never used
+    assert webcams_provider({"WINDY_WEBCAMS_API_KEY": "x", "CHATBOT_WEBCAMS": "fake"}) == "fake"
+
+
+def test_the_key_is_read_by_its_name_then_the_older_one(monkeypatch):
+    for name in ("WINDY_WEBCAMS_API_KEY", "WINDY_WEBCAMS_KEY", "WINDY_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("WINDY_API_KEY", "other-product")
+    assert windy.key() is None
+    monkeypatch.setenv("WINDY_WEBCAMS_KEY", "older")
+    assert windy.key() == "older"
+    monkeypatch.setenv("WINDY_WEBCAMS_API_KEY", "named")
+    assert windy.key() == "named"
     assert webcams_provider({"CHATBOT_WEBCAMS": "nonsense"}) == "curated"
 
 
@@ -347,12 +395,12 @@ def ents():
 
 def test_a_webcam_is_an_entity(ents):
     e = ents.get("webcam-windy-1611067697")
-    assert e["kind"] == "webcam" and e["kind_label"] == "Webcam" and e["center"] == [32.8771, 34.9244]
+    assert e["kind"] == "webcam" and e["kind_label"] == "Webcam" and e["center"] == [32.87735, 34.92538]
     assert e["state"]["value"] == "live" and e["state"]["tone"] == "live"
     attrs = {a["label"]: a["value"] for a in e["attributes"]}
     assert attrs["Height"] == "1,720 m above the sea" and attrs["Shows"] == "Mountain"
     rel = {r["relation"]: r for r in e["relations"]}
-    assert rel["forecast"]["id"].startswith("fc-34.92440-32.87710") and rel["forecast"]["kind"] == "forecast"
+    assert rel["forecast"]["id"] == "fc-34.92538-32.87735" and rel["forecast"]["kind"] == "forecast"
     assert rel["nearby"]["kind"] == "webcam"
     assert e["webcam"]["image_url"] and E.public(e)["webcam"]["show"] == "image"
     m = E.for_model(e)

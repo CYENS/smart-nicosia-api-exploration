@@ -1,6 +1,6 @@
 """The twin's one `Webcams`: every camera around Cyprus in one shape, from one provider.
 
-- `windy` (WINDY_WEBCAMS_KEY set): Windy's island list, read once a day and kept on disk; the
+- `windy` (WINDY_WEBCAMS_API_KEY set): Windy's island list, read once a day and kept on disk; the
   pictures asked for on demand, all of them in one call shared by everyone looking, renewed
   before their links run out and never more often than every 5 minutes. The other operators'
   cameras from the inventory join them (link out only).
@@ -219,12 +219,13 @@ class Webcams:
         cams = [c for c in (parse(w) for w in raw) if c is not None]
         known = {c["id"] for c in cams}
         cur = {c["id"]: c for c in inventory.load(self.inventory_path)}
-        for c in cams:  # the inventory knows some operators and where a camera looks
+        for c in cams:  # Windy's position and provider; the inventory's plain name, place and look
             inv = cur.get(c["id"])
             if inv:
+                c["name"], c["place"] = inv["name"], inv["place"]
                 if inv.get("operator_url") and not c.get("operator_url"):
                     c["operator_url"] = inv["operator_url"]
-                if inv.get("operator") and inv["operator"] != "A Windy.com contributor":
+                if c["operator"] == "A Windy.com contributor" and inv.get("operator"):
                     c["operator"] = inv["operator"]
                 if c["heading_deg"] is None:
                     c["heading_deg"] = inv.get("heading_deg")

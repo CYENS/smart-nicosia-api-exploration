@@ -1,13 +1,19 @@
 """Windy's Webcams API v3, read the way its documentation and terms ask
 (https://api.windy.com/webcams/docs, /terms, /version-transfer; read 5 December 2026).
 
-- One header, `x-windy-api-key`, from WINDY_WEBCAMS_KEY in the environment. The key never leaves
+- One header, `x-windy-api-key`, from WINDY_WEBCAMS_API_KEY in the environment (WINDY_WEBCAMS_KEY is
+  still accepted; WINDY_API_KEY is another Windy product's key and is never read). The key never leaves
   this module: it is not in the settings, not in an error, not in a log line.
 - `island()`: every camera in Cyprus (`countries=CY`), 50 a page, with its location, player,
   links and categories. The service keeps it for a day, on disk too.
-- `pictures(ids)`: the pictures of some cameras (`webcamIds`, 50 at most a call). Their links
-  carry a token that lasts 10 minutes on the free tier (24 hours on the professional), so the
-  service asks again before they run out, never more often than every 5 minutes.
+- `pictures(ids)`: the pictures of some cameras (`webcamIds`, 50 at most a call). The docs say
+  their links carry a token that lasts 10 minutes on the free tier (24 hours on the professional),
+  so the service asks again before then, never more often than every 5 minutes. Checked against the
+  live API on 6 December 2026 with the free key: the links were imgproxy.windy.com paths ending
+  `current/original.jpg?v=2` with no token at all, the same link for every picture of a camera
+  (served with `max-age=150`), so the renewal mostly brings each picture's new taken time, and the
+  page reloads a picture when that time changes.
+- Every camera names its provider's page (`urls.provider`); the operator's name comes from it.
 - `images` holds a URL per size name (`icon` and the others the tier allows) and each size's
   width and height; sizes are picked by width, not by name, and never stretched.
 """
@@ -31,7 +37,7 @@ from chatbot.webcams.model import Cam, heading_from_title, iso, parse_time, show
 log = logging.getLogger(__name__)
 
 API = "https://api.windy.com/webcams/api/v3/webcams"
-KEY_ENV = "WINDY_WEBCAMS_KEY"
+KEY_ENVS = ("WINDY_WEBCAMS_API_KEY", "WINDY_WEBCAMS_KEY")  # the setting's name, then an older one still accepted
 COUNTRY = "CY"
 PAGE = 50  # the API's most per call
 MAX_OFFSET = 1000  # the free tier's furthest page
@@ -40,14 +46,27 @@ TOKEN_SLACK_S = 30  # taken off it, for the clocks and the trip
 LIST_INCLUDE = "categories,location,player,urls"
 PICTURE_INCLUDE = "images"
 THUMB_MIN_W = 200  # the smallest size good enough for a gallery tile
+# Who runs a camera, by its provider's site (`urls.provider`); any other site is named by its host.
+OPERATORS = {"kitasweather.com": "Kitas Weather", "newsincyprus.com": "News in Cyprus",
+             "vassosnissiplage.com": "Vassos Nissi Plage"}
+
+
+def operator_of(provider: str | None) -> str:
+    host = urllib.parse.urlsplit(provider or "").netloc.lower().removeprefix("www.")
+    if not host:
+        return "A Windy.com contributor"
+    return OPERATORS.get(host, host)
 
 Fetch = Callable[[str, dict], dict]
 
 
 def key() -> str | None:
     """The Windy key from the environment, or None. Never print it."""
-    k = (os.environ.get(KEY_ENV) or "").strip()
-    return k or None
+    for name in KEY_ENVS:
+        k = (os.environ.get(name) or "").strip()
+        if k:
+            return k
+    return None
 
 
 class WindyClient:
@@ -66,7 +85,7 @@ class WindyClient:
     def _http(self, url: str, params: dict) -> dict:
         k = self._key()
         if not k:
-            raise WebError("no Windy key is set (WINDY_WEBCAMS_KEY)")
+            raise WebError("no Windy key is set (WINDY_WEBCAMS_API_KEY)")
         self._throttle.wait()
         req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={
             "User-Agent": self.user_agent, "Accept": "application/json", "x-windy-api-key": k})
@@ -75,7 +94,7 @@ class WindyClient:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
-                raise WebError(f"api.windy.com refused the key (HTTP {e.code}); check WINDY_WEBCAMS_KEY") from None
+                raise WebError(f"api.windy.com refused the key (HTTP {e.code}); check WINDY_WEBCAMS_API_KEY") from None
             raise WebError(f"api.windy.com answered HTTP {e.code}") from None
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
             raise WebError(f"api.windy.com unreachable: {getattr(e, 'reason', e)}") from None
@@ -157,12 +176,13 @@ def parse(w: dict) -> Cam | None:
     title = str(w.get("title") or f"Webcam {wid}")
     player = w.get("player") or {}
     urls = w.get("urls") or {}
-    place = title.split(":")[0].split("›")[0].strip() or loc.get("city") or "Cyprus"
+    city = str(loc.get("city") or "").strip()
+    place = city if city and city.lower() != "unknown" else (title.split(":")[0].split("›")[0].strip() or "Cyprus")
     return {
         "id": windy_cam_id(wid), "windy_id": int(wid), "name": title.replace(" › ", ", "), "title": title,
         "place": place, "lat": round(float(lat), 5), "lon": round(float(lon), 5),
         "heading_deg": heading_from_title(title), "shows": shows_from_categories(w.get("categories"), title),
-        "operator": "A Windy.com contributor", "operator_url": urls.get("provider") or None,
+        "operator": operator_of(urls.get("provider")), "operator_url": urls.get("provider") or None,
         "source": "windy", "page_url": urls.get("detail") or WINDY_PAGE.format(id=wid),
         "show": "player", "player_url": player.get("day") or windy_player(wid, "day"),
         "live_player_url": player.get("live") or None,
