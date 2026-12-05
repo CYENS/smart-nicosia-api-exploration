@@ -12,7 +12,8 @@ with each run (docs/forecast-fields.md, "Cyprus Met WRF"):
 
 A Mercator grid of 153 by 119 points, 3,110 m apart where the projection is true (the equator),
 about 2.5 km over Cyprus, from 33.53 to 36.24 N and 31.28 to 35.53 E, row 0 at the north; every
-3 hours to 120 hours; one run a day seen (00 UTC, written at about 06:10 UTC).
+3 hours to 120 hours; two runs a day, 00 and 12 UTC, written at about 06:10 and 18:10 UTC (seen
+on 5 Dec 2026: 06:09 and 18:10).
 
 **Where the points are.** eccodes places this grid 2.6 degrees too far north, so the coordinates
 are worked out here from the corner points: longitudes evenly spaced from the west corner to the
@@ -66,7 +67,7 @@ FILES = ("WRF_MSLP.grb", "WRF_T2m.grb", "WRF_Precipitation.grb", "WRF_W10m.grb")
 POLL_EVERY_S = 3600  # one conditional request an hour per file, at most
 POLL_SLACK_S = 120  # a poll due on the hour may come a little early (the collector's tick)
 STEP_S = 3 * 3600
-UPDATE_INTERVAL_S = 24 * 3600  # one run a day seen; 12 UTC unknown (state.json's `seen` says)
+UPDATE_INTERVAL_S = 12 * 3600  # 00 and 12 UTC runs (state.json's `seen` lists every one)
 SEEN_KEEP = 240  # Last-Modified changes kept in state.json, for "is there a 12 UTC run?"
 PRESSURE_JUMP_HPA = 10.0  # the analysis's pressure departs this far from its next frame
 PRESSURE_RANGE_HPA = (940.0, 1070.0)  # no sea level pressure outside this is believed
