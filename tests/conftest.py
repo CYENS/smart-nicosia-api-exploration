@@ -111,6 +111,19 @@ def offline_forecast_fields(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def offline_webcams(monkeypatch):
+    """No test reads the terrain tiles for the webcams' heights in the background, and each
+    test starts without another's Webcams bound."""
+    from chatbot import webcams
+    from chatbot.webcams import service
+
+    monkeypatch.setattr(service, "BACKGROUND_HEIGHTS", False)
+    webcams.use(None)
+    yield
+    webcams.use(None)
+
+
+@pytest.fixture(autouse=True)
 def isolated_traffic_register(tmp_path, monkeypatch):
     """Every test reads and writes its own counting-lines register, never the repo's."""
     from chatbot import traffic_lines

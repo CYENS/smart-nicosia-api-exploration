@@ -58,6 +58,9 @@ DOMAINS += (forecast,)
 # The sky from space: Meteosat's picture, its infrared and the lightning, measured (after the forecast).
 from chatbot.tools import satellite  # noqa: E402
 DOMAINS += (satellite,)
+# Webcams around Cyprus: live pictures on the map and under the answer.
+from chatbot.tools import webcams as webcam_tools  # noqa: E402
+DOMAINS += (webcam_tools,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]

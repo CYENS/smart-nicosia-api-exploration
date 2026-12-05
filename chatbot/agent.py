@@ -61,6 +61,8 @@ from chatbot.tools import TOOL_DEFS, WEB_SEARCH, ToolContext, run_tool
 from chatbot.tools.forecast import context_line as forecast_view
 from chatbot.tools.satellite import context_line as satellite_view
 from chatbot.watch import Watcher
+from chatbot import webcams
+from chatbot.webcams import Webcams
 from chatbot.webplaces import WebPlaces
 
 log = logging.getLogger(__name__)
@@ -306,6 +308,10 @@ class Agent:
         self.environment = Environment(settings, city, self.moments, dls, memory)
         self.entities.environment = self.environment
         self.terrain = Terrain(settings)  # the ground's height, for views and lines of sight
+        # Webcams around Cyprus (chatbot/webcams): one list and one picture fetch for everyone.
+        self.webcams = Webcams(settings, height=self.terrain.elevation)
+        webcams.use(self.webcams)
+        self.entities.webcams = self.webcams
         self.lidar = Flight()  # buildings as the 2019 LiDAR flight measured them
         self.entities.lidar = self.lidar
         # The street rules: limits, slow zones, signals, crossings, cycleways, bus lanes, cameras.
@@ -398,7 +404,8 @@ class Agent:
                                weather_memory=self.weather_memory,
                                weather_forecast=self.weather_forecast,
                                satellite=satellite_of(self),
-                               accommodation=self.accommodation, **self._forecast_parts())
+                               accommodation=self.accommodation, webcams=self.webcams,
+                               **self._forecast_parts())
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [
             {"type": "text", "text": format_context(context, self.city.now()) + question}, *images]})
