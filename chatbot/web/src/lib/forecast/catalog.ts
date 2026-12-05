@@ -51,6 +51,7 @@ export type ModelRun = {
   note: string | null // the server's line on the run: "ECMWF 9 km, run of 06:00 UTC, 5 hours old"
   source: string | null // its entry in the data sources (chatbot/sources.py)
   domain: string | null // the lattice its strips are drawn on, when not the variable's (a finer one for a sharper model)
+  fieldNotes: Record<string, string> // what a variable is in this model when the legend's usual words don't hold
 }
 
 export type Catalog = {
@@ -187,6 +188,8 @@ export function readCatalog(raw: any): Catalog {
       note: entry.note ? String(entry.note) : null,
       source: entry.source ? String(entry.source) : null,
       domain: entry.lattice ? String(entry.lattice) : null,
+      fieldNotes: entry.field_notes && typeof entry.field_notes === "object"
+        ? Object.fromEntries(Object.entries(entry.field_notes).map(([k, v]) => [k, String(v)])) : {},
     }
   })
   // A variable that names no models is served by every model in its group (the weather's, or

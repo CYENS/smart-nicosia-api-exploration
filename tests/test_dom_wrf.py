@@ -250,6 +250,9 @@ def test_the_catalogue_lists_it_on_its_own_lattice_with_its_run(fields):
     m = next(x for x in cat["models"] if x["id"] == "dom_wrf")
     assert m["short"] == "Cyprus Met WRF 2.5 km" and m["lattice"] == "cyprus_2km"
     assert m["kind"] == "atmosphere" and m["source"] == "model_dom_wrf"
+    # Its wind is the value at each frame, not the hour's mean the legend says for the others.
+    assert m["field_notes"] == {"wind10m": "The wind at the moment of each frame, 10 m above the ground."}
+    assert next(x for x in cat["models"] if x["id"] == "ecmwf_ifs")["field_notes"] is None
     assert m["status"] == "live" and m["note"].startswith("Cyprus Met WRF 2.5 km, run of 00:00 UTC 2026-12-05")
     run = m["run"]
     assert run["init"] == "2026-12-05T00:00Z" and run["fetched"] and run["source"] == "dom"
