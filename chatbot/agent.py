@@ -48,6 +48,7 @@ from chatbot.prompt import SYSTEM_PROMPT
 from chatbot.routing import Router
 from chatbot.scenarios import Lab, ScenarioContext
 from chatbot.scenarios.lab import default_cache_dir
+from chatbot.satellite import satellite_of
 from chatbot.settings import TIMEZONE, Settings
 from chatbot.sky import SkyService
 from chatbot.store import SessionStore
@@ -393,6 +394,7 @@ class Agent:
                                iss=self.iss, fabric=self.fabric,
                                weather_memory=self.weather_memory,
                                weather_forecast=self.weather_forecast,
+                               satellite=satellite_of(self),
                                accommodation=self.accommodation, **self._forecast_parts())
         question = text if text.strip() else "Describe the attached image or images."
         conv.messages.append({"role": "user", "content": [

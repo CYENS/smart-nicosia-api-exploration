@@ -332,6 +332,19 @@ SOURCES: tuple[Source, ...] = (
         "Weather", url="https://www.rainviewer.com/api.html",
         refresh="Every 5 minutes while the rain radar is on",
         credit="Radar: RainViewer"),
+    # The sky from space (chatbot/satellite).
+    Source(
+        "eumetsat_view", "Meteosat satellite and lightning (EUMETSAT view service)", "Meteosat, through EUMETSAT",
+        "EUMETSAT",
+        "What the sky looked like from space over Cyprus: Meteosat Third Generation's picture (true colour by "
+        "day, city lights and cloud by night) and its infrared every 10 minutes, and the Lightning Imager's "
+        "flashes every 5. Read only for the times a page or the chat asks for, kept 48 hours, at most 432 "
+        "frames a day. The service states no fees and no access constraints",
+        "Weather", url="https://view.eumetsat.int/",
+        licence="EUMETSAT data policy (the view service states no fees and no access constraints)",
+        licence_url="https://www.eumetsat.int/legal-framework/data-policy",
+        refresh="Only the times asked for; a new picture every 10 minutes, about 20 minutes after it is taken",
+        credit="Contains EUMETSAT Meteosat data"),
     Source(
         "met_stations", "Department of Meteorology weather stations", "the Met Department's stations",
         "Department of Meteorology, Republic of Cyprus",
@@ -771,6 +784,8 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
                     "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
     "forecast_vs_measured": ("met_stations", "twin_memory", "open_meteo_previous_runs",
                              "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
+    # The sky from space (chatbot/tools/satellite.py).
+    "satellite_map": ("eumetsat_view", "cyprus_places"),
     "whats_on_tonight": ("duty_pharmacies", "dls_addresses", "visit_cyprus", "openstreetmap"),
     "get_sky": ("flightradar24", "adsb_lol", "celestrak_iss", "twin_memory"),
     "get_its_infrastructure": ("cynap_its", "swarco_traffic"),
