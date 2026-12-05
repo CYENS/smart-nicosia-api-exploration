@@ -22,6 +22,7 @@ import { setSpeedUnit, useForecast, useShown, type Shown } from "@/lib/forecast/
 import {
   BEAUFORT_MS, SPEED_UNITS, UNIT_LABEL, baseUnit, convert, fmtValue, type SpeedUnit, type Unit,
 } from "@/lib/forecast/units"
+import { stepAt } from "@/lib/forecast/time"
 import { openWeather } from "@/lib/forecast/workspace"
 import { cn } from "@/lib/utils"
 
@@ -114,8 +115,12 @@ export function useNotes(sh: Shown | null) {
   void at; void now; void range // the rain total's span follows the clock
   if (!sh) return []
   const notes = [...sh.option.notes]
-  // A model that publishes no ground height (the Department's WRF) is drawn as it is.
-  if (sh.option.lapse && sh.model && !sh.model.heights) notes.push(`${sh.model.short} gives no ground height, so this is its own temperature at its ${sh.model.grid || "own"} ground, not adjusted for height.`)
+  // A rain rate over a step longer than an hour is the step's mean (the WRF's, every 3 hours).
+  const step = sh.option.quantity === "rain_rate" && sh.model ? stepAt(sh.model.times, at ?? now) : null
+  if (step && step > 1) notes[0] = `Rain and snow as water, the mean rate over the ${step} hours before.`
+  // A model that publishes no ground height (the Department's WRF) is drawn as it is, and the
+  // legend (which shows two notes) says so second.
+  if (sh.option.lapse && sh.model && !sh.model.heights) notes.splice(1, 0, `The model's own temperature at its ${sh.model.grid || "own"} ground, not adjusted for height.`)
   else if (sh.option.lapse) notes.push("Adjusted for the height of the ground (6.5 °C for every 1,000 m); on calm, clear nights valleys can be colder than shown.")
   if (sh.option.total) {
     const span = totalSpan()

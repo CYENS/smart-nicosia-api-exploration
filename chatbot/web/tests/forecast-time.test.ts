@@ -5,7 +5,7 @@ import { test } from "node:test"
 
 import { domainFor, instant, readCatalog, runKeyOf, stripUrl } from "../src/lib/forecast/catalog.ts"
 import {
-  accumulate, dayOrder, frameIndex, framePosition, framesOfDay, positionAt, runDays, runMarks, stepAt, stepFrom,
+  accumulate, dayOrder, finestStep, frameIndex, framePosition, framesOfDay, positionAt, runDays, runMarks, stepAt, stepFrom,
   stepRuns, timesFromSteps, utcDay,
 } from "../src/lib/forecast/time.ts"
 import { beaufort, convert, fmtValue, fmtWithUnit, fromDirection, toBase } from "../src/lib/forecast/units.ts"
@@ -181,4 +181,15 @@ test("a model kept on a finer lattice is drawn on it, and every other model on t
   // A lattice the catalogue doesn't list falls back to the variable's.
   assert.equal(domainFor(c, t, { domain: "elsewhere" })!.id, "cyprus")
   assert.equal(stripUrl(domainFor(c, t, wrf)!.id, "temp2m", "2026-12-05", wrf), "/api/fields/cyprus_2km/temp2m/2026-12-05.png?model=dom_wrf&run=2026120500")
+})
+
+test("the clock never steps finer than the model's frames", () => {
+  const h = 3600e3, t0 = Date.parse("2026-12-05T00:00:00Z")
+  const wrf = Array.from({ length: 41 }, (_, i) => t0 + i * 3 * h) // every 3 hours to 120 hours
+  const ecmwf = [...Array.from({ length: 91 }, (_, i) => t0 + i * h), t0 + 93 * h, t0 + 96 * h]
+  assert.equal(finestStep(wrf), 3)
+  assert.equal(finestStep(ecmwf), 1)
+  assert.equal(finestStep([t0]), 1, "a single frame has no step: the reader's own")
+  assert.equal(finestStep([]), 1)
+  assert.deepEqual(runMarks(t0, wrf).map((m) => m.kind), ["run", "end"], "no coarser mark for a model 3 hourly throughout")
 })
