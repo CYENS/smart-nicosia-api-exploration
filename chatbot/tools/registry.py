@@ -55,6 +55,9 @@ DOMAINS += (accommodation,)
 # The weather forecast over Cyprus: its fields on the map, a spot, and how it does against a station.
 from chatbot.tools import forecast  # noqa: E402
 DOMAINS += (forecast,)
+# Webcams around Cyprus: live pictures on the map and under the answer.
+from chatbot.tools import webcams as webcam_tools  # noqa: E402
+DOMAINS += (webcam_tools,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]

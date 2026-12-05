@@ -709,6 +709,38 @@ SOURCES: tuple[Source, ...] = (
         url="https://demandapi-mcp.booking.com/v1/sp/mcp/",
         refresh="Queried live per search when affiliate credentials are set",
         credit="Stays: Booking.com MCP"),
+    # Webcams around Cyprus (chatbot/webcams, docs/webcams.md).
+    Source(
+        "windy_webcams", "Windy.com webcams", "Windy's webcams", "Windyty, SE (windy.com)",
+        "Live pictures and the day's timelapse from webcams around Cyprus: through Windy's API when "
+        "the twin has a key, else in Windy's own embed player, always linked to the camera's page",
+        "Weather", url="https://api.windy.com/webcams/docs",
+        licence="Windy's webcam terms: link or embed, with the courtesy line",
+        licence_url="https://api.windy.com/webcams/terms",
+        refresh="The list once a day; pictures renewed at most every 5 minutes while someone looks",
+        credit="Webcams provided by windy.com"),
+    Source(
+        "kitas_weather", "Kitas Weather cameras", "Kitas Weather", "Kitas Weather",
+        "Weather cameras on Troodos and around Limassol; most of them reach the twin through Windy, the "
+        "North Face camera as a link to Kitas Weather's own page",
+        "Weather", url="https://kitasweather.com/cyprus-weather-camera/",
+        refresh="A link: the picture stays on the operator's page"),
+    Source(
+        "cyprus_ski_club", "Cyprus Ski Federation and Club camera", "the Cyprus Ski Club",
+        "Cyprus Ski Federation and Club", "The North Face slopes on Troodos, as a link to the club's page",
+        "Weather", url="https://www.cyprusski.com/north-face-camera",
+        refresh="A link: the picture stays on the operator's page"),
+    Source(
+        "skicyprus", "SkiCyprus.com slope cameras", "SkiCyprus.com", "SkiCyprus.com",
+        "The Zeus and Sun Valley slopes on Troodos, as links to skicyprus.com's pages",
+        "Weather", url="https://www.skicyprus.com/webcam/",
+        refresh="A link: the picture stays on the operator's page"),
+    Source(
+        "webcam_inventory", "The twin's webcam inventory", "the webcam inventory", "This twin",
+        "Where each camera stands and which way it looks, read once from the operators' pages and the "
+        "distances meteoblue's public webcam pages give to six towns",
+        "Weather", url="https://github.com/CYENS/smart-nicosia-api-exploration/blob/main/docs/webcams.md",
+        refresh="Read by hand, 5 December 2026"),
 )
 
 BY_ID: dict[str, Source] = {s.id: s for s in SOURCES}
@@ -781,6 +813,9 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "search_accommodation": ("trivago_mcp", "stayker_mcp", "booking_mcp", "openstreetmap", "overture"),
     "get_accommodation_details": ("stayker_mcp", "trivago_mcp"),
     "get_accommodation_price_trends": ("trivago_mcp",),
+    # Webcams around Cyprus (chatbot/tools/webcams.py).
+    "find_webcams": ("windy_webcams", "kitas_weather", "cyprus_ski_club", "skicyprus", "webcam_inventory",
+                     "cyprus_places", "terrain_tiles"),
 }
 
 _tool: ContextVar[str | None] = ContextVar("source_tool", default=None)

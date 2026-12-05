@@ -1,0 +1,150 @@
+{
+  "about": "Public webcams around Cyprus that the twin shows without a Windy key. Windy's cameras play in Windy's own embed player and link to their page on windy.com; the others link out to their operator's page only. Positions: trilaterated from the distances meteoblue's public 'webcams near <town>' pages give to six towns (residuals under 0.15 km), or the named place where only two distances were given. Headings come from the direction in each camera's title. See docs/webcams.md.",
+  "read": "2026-12-05",
+  "cameras": [
+    {
+      "id": "webcam-windy-1611067697", "windy_id": 1611067697,
+      "name": "Troodos, Jubilee Hotel", "title": "Limassol District: Troodos Mountains", "place": "Troodos",
+      "lat": 34.9244, "lon": 32.8771, "heading_deg": null, "shows": "mountain",
+      "operator": "Kitas Weather", "operator_url": "https://www.kitasweather.com/troodos-jubilee-hotel-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1611067697", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com, as Windy's terms allow; the provider link is the one Windy's page names."
+    },
+    {
+      "id": "webcam-windy-1671723030", "windy_id": 1671723030,
+      "name": "Pera Pedi", "title": "Pera Pedi: North", "place": "Pera Pedi",
+      "lat": 34.8619, "lon": 32.8738, "heading_deg": 0, "shows": "mountain",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/pera-pedi-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1671723030", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a camera of the same name; matched by name and place."
+    },
+    {
+      "id": "webcam-windy-1612599638", "windy_id": 1612599638,
+      "name": "Akrounta, over Fasoula and Limassol", "title": "Akrounta: South, Fasoula and Limassol", "place": "Akrounta",
+      "lat": 34.7696, "lon": 33.0234, "heading_deg": 180, "shows": "town",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/fasoyla-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1612599638", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a Fasoula camera; matched by name and place."
+    },
+    {
+      "id": "webcam-windy-1793900308", "windy_id": 1793900308,
+      "name": "Agios Athanasios, over Limassol", "title": "Agios Athanasios: South", "place": "Agios Athanasios",
+      "lat": 34.7617, "lon": 33.0258, "heading_deg": 180, "shows": "town",
+      "operator": "A Windy.com contributor", "operator_url": null,
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1793900308", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com."
+    },
+    {
+      "id": "webcam-windy-1671722912", "windy_id": 1671722912,
+      "name": "Prastio Kellakiou", "title": "Prastio: North-west", "place": "Prastio",
+      "lat": 34.8076, "lon": 33.1452, "heading_deg": 315, "shows": "mountain",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/prastio-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1671722912", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a Prastio Kellakiou camera; matched by name and place."
+    },
+    {
+      "id": "webcam-windy-1736266979", "windy_id": 1736266979,
+      "name": "Pissouri", "title": "Pissouri", "place": "Pissouri",
+      "lat": 34.6707, "lon": 32.7007, "heading_deg": null, "shows": "coast",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/pissouri-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1736266979", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a Pissouri camera; matched by name and place."
+    },
+    {
+      "id": "webcam-windy-1793910734", "windy_id": 1793910734,
+      "name": "Limassol Marina", "title": "Limassol: Agios Antonios, South-east, Limassol Marina", "place": "Limassol",
+      "lat": 34.6705, "lon": 33.041, "heading_deg": 135, "shows": "coast",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/limassol-marina-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1793910734", "show": "player",
+      "position": {"how": "named place", "within_km": 1.0},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a Limassol Marina camera; matched by name."
+    },
+    {
+      "id": "webcam-windy-1793900316", "windy_id": 1793900316,
+      "name": "Vavatsinia village", "title": "Parekklisia: Vavatsinia", "place": "Vavatsinia",
+      "lat": 34.8899, "lon": 33.23, "heading_deg": null, "shows": "mountain",
+      "operator": "A Windy.com contributor", "operator_url": null,
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1793900316", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com."
+    },
+    {
+      "id": "webcam-windy-1653838512", "windy_id": 1653838512,
+      "name": "Vavatsinia, to the north-east", "title": "Vavatsinia: North-east", "place": "Vavatsinia",
+      "lat": 34.8967, "lon": 33.2334, "heading_deg": 45, "shows": "mountain",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/vavatsinia-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1653838512", "show": "player",
+      "position": {"how": "trilaterated", "within_km": 0.2},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a Vavatsinia camera; matched by name and place."
+    },
+    {
+      "id": "webcam-windy-1613392407", "windy_id": 1613392407,
+      "name": "Tsada, towards Paphos", "title": "Tala: South-west, Tsada", "place": "Tsada",
+      "lat": 34.839, "lon": 32.4747, "heading_deg": 225, "shows": "town",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/tsada-cam/",
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1613392407", "show": "player",
+      "position": {"how": "named place", "within_km": 1.0},
+      "terms": "Windy's embed player and a link to its page on windy.com. Kitas Weather lists a Tsada camera; matched by name and place."
+    },
+    {
+      "id": "webcam-windy-1656239810", "windy_id": 1656239810,
+      "name": "Ayia Napa", "title": "Ayia Napa", "place": "Ayia Napa",
+      "lat": 34.9903, "lon": 33.9634, "heading_deg": null, "shows": "coast",
+      "operator": "A Windy.com contributor", "operator_url": null,
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1656239810", "show": "player",
+      "position": {"how": "named place", "within_km": 1.0},
+      "terms": "Windy's embed player and a link to its page on windy.com."
+    },
+    {
+      "id": "webcam-windy-1706342674", "windy_id": 1706342674,
+      "name": "Nissi Beach", "title": "Ayia Napa: South-east, Nissi Beach", "place": "Ayia Napa",
+      "lat": 34.9881, "lon": 33.9674, "heading_deg": 135, "shows": "coast",
+      "operator": "A Windy.com contributor", "operator_url": null,
+      "source": "windy", "page_url": "https://www.windy.com/webcams/1706342674", "show": "player",
+      "position": {"how": "named place", "within_km": 1.0},
+      "terms": "Windy's embed player and a link to its page on windy.com."
+    },
+    {
+      "id": "webcam-kitas-north-face", "windy_id": null,
+      "name": "Troodos North Face, Dias lift", "title": "North Face 1, Dias (Troodos)", "place": "Troodos",
+      "lat": 34.9415, "lon": 32.865, "heading_deg": null, "shows": "ski_slope",
+      "operator": "Kitas Weather", "operator_url": "https://kitasweather.com/cyprus-weather-camera/troodos-cam2/",
+      "source": "kitas_weather", "page_url": "https://kitasweather.com/cyprus-weather-camera/troodos-cam2/", "show": "link",
+      "position": {"how": "the ski area", "within_km": 0.5},
+      "terms": "Link out only: Kitas Weather shows it on its own page and offers no embedding."
+    },
+    {
+      "id": "webcam-cyprusski-north-face", "windy_id": null,
+      "name": "Troodos North Face", "title": "Cyprus Ski Club WebCam", "place": "Troodos",
+      "lat": 34.9418, "lon": 32.8642, "heading_deg": null, "shows": "ski_slope",
+      "operator": "Cyprus Ski Federation and Club", "operator_url": "https://www.cyprusski.com/north-face-camera",
+      "source": "cyprus_ski_club", "page_url": "https://www.cyprusski.com/north-face-camera", "show": "link",
+      "position": {"how": "the ski area", "within_km": 0.5},
+      "terms": "Link out only: the club shows the picture on its own page and offers no embedding."
+    },
+    {
+      "id": "webcam-skicyprus-zeus", "windy_id": null,
+      "name": "Troodos, Zeus slopes", "title": "Troodos Webcam (Zeus ski slopes)", "place": "Troodos",
+      "lat": 34.9422, "lon": 32.8658, "heading_deg": null, "shows": "ski_slope",
+      "operator": "SkiCyprus.com", "operator_url": "https://www.skicyprus.com/webcam/",
+      "source": "skicyprus", "page_url": "https://www.skicyprus.com/webcam/", "show": "link",
+      "position": {"how": "the ski area", "within_km": 0.5},
+      "terms": "Link out only: the camera in the chalet at the base of the Zeus slopes, shown on skicyprus.com's own page."
+    },
+    {
+      "id": "webcam-skicyprus-sun-valley", "windy_id": null,
+      "name": "Troodos, Sun Valley", "title": "Troodos Sun Valley Slope Webcam", "place": "Troodos",
+      "lat": 34.932, "lon": 32.869, "heading_deg": null, "shows": "ski_slope",
+      "operator": "SkiCyprus.com", "operator_url": "https://www.skicyprus.com/webcam-sunvalley/",
+      "source": "skicyprus", "page_url": "https://www.skicyprus.com/webcam-sunvalley/", "show": "link",
+      "position": {"how": "the ski area", "within_km": 0.5},
+      "terms": "Link out only: shown on skicyprus.com's own page."
+    }
+  ]
+}
