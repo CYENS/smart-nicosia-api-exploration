@@ -103,10 +103,11 @@ def build_webcam(ents, eid: str, near) -> dict | None:
     src = SOURCE_OF.get(cam.get("source") or "", "webcam_inventory")
     name, url = SOURCE_NAMES[src]
     sources = [{"source": src, "name": name, "detail": cam.get("credit"), "url": cam.get("page_url") or url,
-                "as_of": cam.get("taken_at")},
-               {"source": "webcam_inventory", "name": "The twin's webcam inventory",
-                "detail": "where each camera stands and looks, from its operator's pages and published distances",
-                "url": None}]
+                "as_of": cam.get("taken_at")}]
+    if src != "webcam_inventory":
+        sources.append({"source": "webcam_inventory", "name": "The twin's webcam inventory",
+                        "detail": "where each camera stands and looks, from its operator's pages and published distances",
+                        "url": None})
     if height is not None:
         sources.append({"source": "terrain_tiles", "name": "Terrain tiles", "detail": "the ground's height under the camera",
                         "url": None})

@@ -74,6 +74,7 @@ export const TOOL_LABELS: Record<string, string> = {
   // The weather forecast over Cyprus (chatbot/tools/forecast.py).
   forecast_map: "Reading the forecast map", forecast_at: "Reading the spot forecast",
   forecast_vs_measured: "Checking the forecast against the station",
+  find_webcams: "Finding webcams",
 }
 
 export function toolLabel(name: string) {
