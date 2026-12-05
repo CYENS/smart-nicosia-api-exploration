@@ -1,0 +1,143 @@
+{
+ "note": "The kite rule's cases, read by tests/test_spot_sport.py and chatbot/web/tests/spot-second-wave.test.ts, so the server's rule and the page's agree.",
+ "cases": [
+  {
+   "why": "a good day: sized for the mean, smaller for the gusts",
+   "wind_ms": 8,
+   "gust_ms": 11,
+   "kg": 75,
+   "expect": {
+    "state": "ok",
+    "small": 9,
+    "big": 11
+   }
+  },
+  {
+   "why": "under 11 knots: too light",
+   "wind_ms": 5,
+   "gust_ms": 7,
+   "kg": 75,
+   "expect": {
+    "state": "light",
+    "small": null,
+    "big": null
+   }
+  },
+  {
+   "why": "over 35 knots: too strong",
+   "wind_ms": 19,
+   "gust_ms": 24,
+   "kg": 75,
+   "expect": {
+    "state": "strong",
+    "small": null,
+    "big": null
+   }
+  },
+  {
+   "why": "gusts over 45 knots: too strong",
+   "wind_ms": 15,
+   "gust_ms": 24,
+   "kg": 75,
+   "expect": {
+    "state": "strong",
+    "small": null,
+    "big": null
+   }
+  },
+  {
+   "why": "a heavy rider in light wind needs more than 18 m2",
+   "wind_ms": 6,
+   "gust_ms": 7,
+   "kg": 110,
+   "expect": {
+    "state": "light",
+    "small": null,
+    "big": null
+   }
+  },
+  {
+   "why": "offshore: the wind blows from the land",
+   "wind_ms": 8,
+   "gust_ms": 11,
+   "kg": 75,
+   "from": 300,
+   "faces": 120,
+   "expect": {
+    "state": "offshore",
+    "small": 9,
+    "big": 11
+   }
+  },
+  {
+   "why": "onshore is fine",
+   "wind_ms": 8,
+   "gust_ms": 11,
+   "kg": 75,
+   "from": 150,
+   "faces": 120,
+   "expect": {
+    "state": "ok",
+    "small": 9,
+    "big": 11
+   }
+  },
+  {
+   "why": "cross shore is fine",
+   "wind_ms": 8,
+   "gust_ms": 11,
+   "kg": 75,
+   "from": 210,
+   "faces": 120,
+   "expect": {
+    "state": "ok",
+    "small": 9,
+    "big": 11
+   }
+  },
+  {
+   "why": "no wind given",
+   "wind_ms": null,
+   "gust_ms": null,
+   "kg": 75,
+   "expect": {
+    "state": "unknown",
+    "small": null,
+    "big": null
+   }
+  },
+  {
+   "why": "a light rider in a gale: smaller than any kite",
+   "wind_ms": 17,
+   "gust_ms": 22,
+   "kg": 50,
+   "expect": {
+    "state": "strong",
+    "small": null,
+    "big": null
+   }
+  },
+  {
+   "why": "no gust: one size",
+   "wind_ms": 10,
+   "gust_ms": null,
+   "kg": 75,
+   "expect": {
+    "state": "ok",
+    "small": 8,
+    "big": 8
+   }
+  },
+  {
+   "why": "a light rider on a good day",
+   "wind_ms": 9,
+   "gust_ms": 12,
+   "kg": 55,
+   "expect": {
+    "state": "ok",
+    "small": 6,
+    "big": 7
+   }
+  }
+ ]
+}
