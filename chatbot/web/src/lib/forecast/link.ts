@@ -29,7 +29,7 @@ export type ForecastLink = {
 export function forecastLinkId(s: ForecastLinkState) {
   const l = layerById(s.layer)
   if (!l) return "wx-none"
-  const model = s.models[l.group]
+  const model = l.measured ? undefined : s.models[l.group] // a measured layer has no model
   return `wx-${l.id}.${s.options[l.id] ?? l.options[0].id}${model ? `~${model}` : ""}${overlayLinkPart(s.overlays, l.id)}`
 }
 

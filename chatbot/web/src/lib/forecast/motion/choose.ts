@@ -4,7 +4,7 @@
    for Node's tests. */
 import type { LayerId } from "../layers.ts"
 
-export const STREAMLINE_LAYERS: readonly LayerId[] = ["wind", "temperature", "rain", "clouds", "air", "thunder"]
+export const STREAMLINE_LAYERS: readonly LayerId[] = ["wind", "temperature", "rain", "clouds", "satellite", "air", "thunder"]
 
 // The wind the lines and barbs follow: the field's own when it is a wind, else the wind at 10 m.
 export function windVariable(shown: { variable: string | null }): "wind10m" | "wind100m" {

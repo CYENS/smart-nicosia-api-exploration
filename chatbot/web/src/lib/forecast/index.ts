@@ -15,6 +15,7 @@ import { openProbe, startForecastMap } from "@/lib/forecast/map"
 import "@/lib/forecast/motion" // streamlines, wave ticks and barbs over the field
 import { forecastLinkId as linkId, parseForecastLink } from "@/lib/forecast/link"
 import "@/lib/forecast/lines-and-numbers"
+import "@/lib/forecast/satellite" // the sky from space: the Satellite layer and the Lightning overlay
 import { setLayer, setLinkOverlays, setModel, setOption, shown, useForecast } from "@/lib/forecast/store"
 import { WEATHER_WORKSPACE, enterWeather, leaveWeather, openWeather } from "@/lib/forecast/workspace"
 import { registerInspectRoute } from "@/lib/registries/inspect-routes"
