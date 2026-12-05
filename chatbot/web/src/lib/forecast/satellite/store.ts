@@ -12,6 +12,19 @@ export type Want =
   | { kind: "future" }
   | { kind: "before"; first: number }
 
+// A reading at a point (a click on the map while the satellite is on show).
+export type SatProbe = {
+  at: [number, number]
+  moment: number
+  focus: boolean
+  status: "loading" | "ready" | "error"
+  cloud: number | null // the infrared's cloud there, 0 clear to 1 thick and cold
+  cloudAt: number | null // the infrared picture it was read from
+  lightning: { km: number; t: number; strength: string } | null // the nearest flashes
+  lightningTo: number | null // the end of the 30 minutes looked at
+  error: string | null
+}
+
 export type SatState = {
   catalog: SatCatalog | null
   catalogStatus: "idle" | "loading" | "ready" | "error"
@@ -23,12 +36,13 @@ export type SatState = {
   error: string | null // the wanted frame didn't come, and why (the shown one stays)
   prefetch: { done: number; of: number; failed: number } | null // pictures fetched before a play
   lightning: { state: "idle" | "loading" | "ready" | "error" | "future" | "before"; info: LightningInfo | null; error: string | null }
+  probe: SatProbe | null
 }
 
 export const useSatellite = create<SatState>(() => ({
   catalog: null, catalogStatus: "idle", catalogError: null, catalogAt: 0,
   want: { kind: "idle" }, shown: null, loading: false, error: null, prefetch: null,
-  lightning: { state: "idle", info: null, error: null },
+  lightning: { state: "idle", info: null, error: null }, probe: null,
 }))
 
 const set = useSatellite.setState

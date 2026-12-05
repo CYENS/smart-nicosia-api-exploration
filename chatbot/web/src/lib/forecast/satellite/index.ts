@@ -7,6 +7,7 @@ import { SatelliteIcon, ZapIcon } from "lucide-react"
 import type { Map as MlMap } from "maplibre-gl"
 
 import { SatelliteLegend, SatellitePanel, SatelliteRowLegend, SatelliteRowSummary } from "@/components/forecast/satellite/parts"
+import { SatelliteProbe, closeSatProbe, openSatProbe } from "@/components/forecast/satellite/probe"
 import { useChat } from "@/lib/chat"
 import { toWall } from "@/lib/clock"
 import { registerMeasuredLayer } from "@/lib/forecast/measured"
@@ -28,9 +29,14 @@ registerMeasuredLayer("satellite", {
   Legend: SatelliteLegend,
   RowSummary: SatelliteRowSummary,
   RowLegend: SatelliteRowLegend,
+  probe: openSatProbe,
+  Overlay: SatelliteProbe,
 })
 
 startSatelliteMap()
+
+// The reading goes when the satellite does.
+useForecast.subscribe(() => { if (!satelliteOn() && useSatellite.getState().probe) closeSatProbe() })
 
 const inWeather = () => useWorkspace.getState().active === WEATHER_WORKSPACE
 
