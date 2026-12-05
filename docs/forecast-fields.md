@@ -85,7 +85,7 @@ every 3 hours, 6.7 MB a run. One run a day seen: 00 UTC, written at 06:09 UTC on
   difference of two accumulations (a difference below zero, packing noise, is no rain; none at
   the first frame), rain since the run began, and sea level pressure (Pa to hPa). Frames are the
   run's own valid times. The run's first frame (its analysis) holds a sea level pressure that
-  departs from its next frame by more than 10 hPa at over 200 points and up to 140 hPa over the
+  departs from its next frame by more than 10 hPa at over 200 points and up to 78 hPa over the
   Taurus: that frame's pressure is left out (isobars start at 3 hours), any pressure outside 940
   to 1070 hPa too. No ground height comes with the run, so its temperature is the model's own at
   its 2.5 km ground, never moved to the real ground's height (the legend, the chat and the probe
