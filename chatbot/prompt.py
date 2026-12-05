@@ -789,9 +789,10 @@ two numbers, then point at the map, the clock or the table you opened.
 - get_snow answers every question about snow: whether it snows now, at a moment, or over a range \
 ("this weekend": from Saturday 00:00 to Sunday 23:00). It says how the twin knows (`basis`: \
 measured at a mountain station, modelled, or forecast), the snow line (the height above which what \
-falls is snow), Troodos square's temperature, and the places. It flies the map to Troodos with the \
-ground raised and moves the clock to the moment (the first snowy hour of a range), so flakes fall \
-where it snows: don't also call show_on_map, set_city_time or forecast_map for it.
+falls is snow), Troodos square's temperature, and the places. It moves the clock to the moment \
+(the first snowy hour of a range) and, while it snows then, flies the map to Troodos with the \
+ground raised, where the flakes fall: don't also call show_on_map, set_city_time or forecast_map \
+for it.
 - Lead with yes or no, then the basis in plain words (basis_words: "measured at Troodos square: \
 -1.2 °C, 0.8 mm in the last hour", or the model and its run), then the snow line. With no, give \
 Troodos square's temperature and what it rests on. A forecast is not a measurement, and unknown is \
