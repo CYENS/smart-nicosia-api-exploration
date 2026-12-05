@@ -22,7 +22,7 @@ import { getMap } from "@/lib/map/engine"
 import { useRovingList } from "@/lib/roving"
 import { cn } from "@/lib/utils"
 import { NO_KEY_NOTE, WINDY_COURTESY, byDistance, distanceWords, freshness, pictureUsable, type Webcam } from "@/lib/webcams/logic"
-import { loadWebcams, pictureFailed, useListedWebcams, useWebcams } from "@/lib/webcams/store"
+import { loadWebcams, pictureFailed, useListedWebcams, useNow, useWebcams } from "@/lib/webcams/store"
 import { closeWebcamGallery } from "@/lib/webcams/workspace"
 
 function useMapCenter(): [number, number] | null {
@@ -44,7 +44,7 @@ function useMapCenter(): [number, number] | null {
 // which takes the gallery's column, closes.
 let returnTo: string | null = null
 
-function Tile({ cam }: { cam: Webcam & { distance_km?: number | null } }) {
+function Tile({ cam, now }: { cam: Webcam & { distance_km?: number | null }; now: number }) {
   const pic = pictureUsable(cam) ? cam.thumb_url || cam.image_url : null
   const far = distanceWords(cam.distance_km)
   return (
@@ -55,7 +55,7 @@ function Tile({ cam }: { cam: Webcam & { distance_km?: number | null } }) {
           "group flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-night/40 text-left outline-none",
           "hover:border-[#6fd3c1]/70 focus-visible:border-sodium focus-visible:ring-2 focus-visible:ring-sodium",
         )}
-        aria-label={`${cam.name}, ${cam.place}. ${freshness(cam)}${far ? `, ${far}` : ""}. Open it`}
+        aria-label={`${cam.name}, ${cam.place}. ${freshness(cam, now)}${far ? `, ${far}` : ""}. Open it`}
         onClick={(e) => { returnTo = cam.id; inspectId(cam.id, { fly: true, focus: true, opener: e.currentTarget }) }}
       >
         {pic ? (
@@ -68,7 +68,7 @@ function Tile({ cam }: { cam: Webcam & { distance_km?: number | null } }) {
         <span className="flex min-w-0 flex-col gap-0.5 p-2">
           <span className="truncate text-[13px] leading-snug font-semibold group-hover:text-foreground">{cam.name}</span>
           <span className={cn("truncate text-[12px] leading-snug", cam.status === "live" && cam.show === "image" ? "text-sodium" : "text-muted-foreground")}>
-            {freshness(cam)}
+            {freshness(cam, now)}
           </span>
           {far && <span className="text-[12px] leading-snug text-muted-foreground">{far}</span>}
         </span>
@@ -88,6 +88,7 @@ export function WebcamGallery() {
   const { status, error, summary } = useWebcams()
   const cams = useListedWebcams(null)
   const center = useMapCenter()
+  const now = useNow()
   const sorted = useMemo(() => byDistance(cams, center), [cams, center])
   const { ref: listRef, onKeyDown, onFocus } = useRovingList<HTMLUListElement>({ orientation: "both" })
   const title = useRef<HTMLHeadingElement>(null)
@@ -156,7 +157,7 @@ export function WebcamGallery() {
         ) : (
           <ul ref={listRef} onKeyDown={onKeyDown} onFocus={onFocus} aria-label="Webcams, nearest first"
               className="grid grid-cols-2 gap-2.5">
-            {sorted.map((c) => <Tile key={c.id} cam={c} />)}
+            {sorted.map((c) => <Tile key={c.id} cam={c} now={now} />)}
           </ul>
         )}
         {windy && (

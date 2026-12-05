@@ -79,7 +79,7 @@ const CLUSTER_CLASS = [
 ].join(" ")
 
 function label(c: Webcam) {
-  return `Webcam: ${c.name}. ${freshness(c)}.`
+  return `Webcam: ${c.name}. ${freshness(c, Date.now())}.`
 }
 
 // -- the preview ------------------------------------------------------------------------------------
@@ -97,7 +97,7 @@ function previewHtml(cams: Webcam[], keyboard: boolean) {
   const pic = pictureUsable(c) && (c.thumb_url || c.image_url)
     ? `<img src="${escapeHtml(c.thumb_url || c.image_url!)}" alt="" class="mb-2 aspect-video w-full rounded-md bg-night object-cover" />`
     : ""
-  return `${pic}<p class="text-[13px] leading-snug font-semibold">${escapeHtml(c.name)}</p><p class="text-[12.5px] leading-snug text-muted-foreground">${escapeHtml(freshness(c))}</p><p class="mt-1 text-[12px] text-muted-foreground">${keyboard ? "Enter" : "Click"} to open</p>`
+  return `${pic}<p class="text-[13px] leading-snug font-semibold">${escapeHtml(c.name)}</p><p class="text-[12.5px] leading-snug text-muted-foreground">${escapeHtml(freshness(c, Date.now()))}</p><p class="mt-1 text-[12px] text-muted-foreground">${keyboard ? "Enter" : "Click"} to open</p>`
 }
 
 function showPreview(it: Item, keyboard: boolean) {
