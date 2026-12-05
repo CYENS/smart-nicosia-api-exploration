@@ -33,10 +33,11 @@ def routers() -> list:
     from chatbot.routes import accommodation
     from chatbot.routes import weather
     from chatbot.routes import webcams
+    from chatbot.routes import snow
 
     return [live.router, memory.router, chat.router, buildings.router, entities.router,
             clock.router, mobility.router, sources.router, devices.router, watch.router,
             environment.router, here.router, views.router, scenarios.router,
             streets.router, reports.router, spotcast.router, facilities.router, energy.router, hazards.router,
             fields.router, satellite.router, tonight.router, sky.router, fabric.router, collectors.router, traffic_lines.router,
-            voice.router, accommodation.router, weather.router, webcams.router]
+            voice.router, accommodation.router, weather.router, webcams.router, snow.router]
