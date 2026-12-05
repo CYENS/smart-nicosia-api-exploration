@@ -182,7 +182,7 @@ useChat.subscribe((s, prev) => {
   if (!last || last.status !== "done" || before?.status === "done" || last.id === ownerTurn) return
   if (last.layers.some((r) => live.has(r))) { ownerTurn = last.id; return }
   const tools = last.parts.flatMap((p) => (p.kind === "trace" ? p.items : [])).flatMap((i) => (i.type === "step" ? [i.name] : []))
-  if (tools.some((n) => n.startsWith("forecast_"))) return
+  if (tools.some((n) => n.startsWith("forecast_") || n === "satellite_map")) return // the sky from space keeps the workspace
   const drew = last.layers.length > 0 || last.parts.some((p) => p.kind === "stage")
   if (!drew) return
   for (const ref of [...live.keys()]) removeLayer(ref)

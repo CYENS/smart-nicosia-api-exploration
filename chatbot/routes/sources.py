@@ -192,6 +192,22 @@ def _radar(agent) -> dict:
     return status("live", at, f"newest frame {_iso(newest)[11:16]}" if newest else None)
 
 
+def _satellite(agent) -> dict:
+    """EUMETSAT's view service (chatbot/satellite): the newest picture read so far and its age."""
+    sat = getattr(agent, "satellite", None)
+    seen = sat.freshness() if sat is not None else {}
+    pic = seen.get("visible") or seen.get("infrared")
+    if not pic:
+        return status("waiting", note="read while the satellite is on the map or the chat asks for it")
+    if pic["newest"] is None:
+        return status("unavailable", pic["read_at"], pic["error"])
+    age = max(0, round((time.time() - pic["newest"]) / 60))
+    note = f"newest picture {_iso(pic['newest'])[11:16]}, {age} minutes old"
+    if pic["error"]:
+        return status("stale", pic["read_at"], f"{note}; the service isn't answering ({pic['error']})")
+    return status("live" if age < 180 else "stalled", pic["read_at"], note, newest=_iso(pic["newest"]), age_min=age)
+
+
 def _street_feed(*keys: str) -> Callable:
     """A street inventory's state: when the publisher last changed it, from the catalogue."""
     def probe(agent) -> dict:
@@ -457,13 +473,40 @@ def _forecast_grids(agent) -> dict:
 
     fields = getattr(agent, "fields", None)
     if fields is not None:
-        return grid_status(fields.freshness())
+        return grid_status([g for g in fields.freshness() if g["fetcher"] == "bucket"])
     wf = getattr(agent, "weather_forecast", None)
     if wf is not None:
         return wf.status_of("open_meteo_bucket")
     from chatbot.fields.service import freshness
 
-    return grid_status(freshness(agent.settings))
+    return grid_status([g for g in freshness(agent.settings) if g["fetcher"] == "bucket"])
+
+
+def _dom_wrf(agent) -> dict:
+    """The Department of Meteorology's WRF (chatbot/fields/dom_wrf.py): its newest run on disk,
+    and whether the last ask of its server failed."""
+    from chatbot.fields.service import Fields
+
+    fields = getattr(agent, "fields", None) or Fields(agent.settings, background=False)
+    g = next((r for r in fields.freshness() if r["dataset"] == "dom_wrf"), None)
+    if g is None or not g.get("run"):
+        if g and g.get("error"):
+            return status("unavailable", note=f"no run yet: {g['error']}")
+        return status("waiting", note="read when the map or the collector asks, once an hour at most")
+    from chatbot.fields.read import epoch
+
+    state = "stale" if g["status"] == "stale" else "live"
+    note = g.get("note")
+    return status(state, epoch(g["fetched"]) if g.get("fetched") else None, note)
+
+
+def _tides(agent) -> dict:
+    """The tide gauges, from what the spot forecast has read of them."""
+    from chatbot import spotcast
+    from chatbot.spotcast import tides
+
+    h = tides.health(spotcast.of_agent(agent).cache, int(time.time() * 1000))
+    return status(h["state"], h["as_of"], h["note"])
 
 
 PROBES: dict[str, Callable] = {
@@ -472,6 +515,7 @@ PROBES: dict[str, Callable] = {
     "smart_nicosia": lambda a: _cached("city"),
     "open_meteo": lambda a: _forecast_source(a, "open_meteo"),
     "open_meteo_bucket": _forecast_grids,
+    "model_dom_wrf": _dom_wrf,
     "met_norway": lambda a: _forecast_source(a, "met_norway"),
     "openweather": lambda a: _forecast_source(a, "openweather"),
     "weatherapi": lambda a: _forecast_source(a, "weatherapi"),
@@ -492,6 +536,8 @@ PROBES: dict[str, Callable] = {
     "twin_memory": _memory,
     "overture": _overture,
     "rainviewer": _radar,
+    "ioc_sea_level": _tides,
+    "eumetsat_view": _satellite,
     # The street rules' inventories (chatbot/streets).
     "speed_limits": _street_feed("speed_limits"),
     "slow_zones": _street_feed("zones", "zone_entrances"),

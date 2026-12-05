@@ -12,7 +12,7 @@
 import type { GeoJSONSource, Map as MlMap } from "maplibre-gl"
 
 import { useClock } from "@/lib/clock"
-import { modelById } from "@/lib/forecast/catalog"
+import { domainFor, modelById } from "@/lib/forecast/catalog"
 import { groundFor, type Ground } from "@/lib/forecast/ground"
 import { drawLabel, fontsReady, imageId, imageText, provideImages } from "@/lib/forecast/label-images"
 import {
@@ -117,7 +117,7 @@ function attachValues(ctx: OverlayContext): () => void {
     if (ground?.key === key) return ground.g
     if (groundKey !== key) {
       groundKey = key
-      const domain = cat.domains[v.domain] ?? Object.values(cat.domains)[0]
+      const domain = domainFor(cat, v, m) ?? Object.values(cat.domains)[0]
       void groundFor(cat, domain, m.heights).then((g) => {
         if (disposed || groundKey !== key) return
         ground = { key, g }
@@ -207,6 +207,7 @@ registerForecastOverlay({
   label: "Values on the map",
   hint: "The field's numbers, spaced out as you zoom; never over place names",
   order: 30,
+  layers: (layer) => layer !== "satellite", // a picture has no numbers to print
   defaultOn: ["sea_temp"],
   attach: attachValues,
 })

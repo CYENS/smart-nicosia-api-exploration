@@ -10,8 +10,8 @@
    their context here, and kept between the field and the coastline. */
 import type { LayerSpecification, Map as MlMap } from "maplibre-gl"
 
-import { FRAME_MS, fmtMoment, setForecastStep, useClock } from "@/lib/clock"
-import { modelById, modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
+import { FRAME_MS, fmtMoment, setClockGrain, setForecastStep, setSpan, useClock, type Span } from "@/lib/clock"
+import { domainFor, modelById, modelLabel, type Catalog, type ModelRun, type Variable } from "@/lib/forecast/catalog"
 import {
   cellValue, frameSet, getSet, hasFrames, onFrames, onFreed, peak, progress, sampleAt, touch, want, type FrameSet,
 } from "@/lib/forecast/frames"
@@ -20,11 +20,12 @@ import {
   useOverlays, type ForecastOverlay, type OverlayChange, type OverlayContext, type OverlayFrames, type OverlayValue,
 } from "@/lib/forecast/overlays"
 import { FIELD_LAYER, FieldLayer, type FieldSpec, type FloatFrame } from "@/lib/forecast/gl/field-layer"
+import { measuredParts } from "@/lib/forecast/measured"
 import { SIMPLE_LAYER, SimpleField } from "@/lib/forecast/gl/simple-field"
 import { rampFor, rampRange, rampTexture, type Ramp } from "@/lib/forecast/ramps"
 import { setField, setProbe, shown, useForecast, type Probe, type Shown } from "@/lib/forecast/store"
 import {
-  accumulate, frameIndex, framePosition, positionAt, runMarks, stepAt, type FramePosition,
+  accumulate, finestStep, frameIndex, framePosition, positionAt, runMarks, stepAt, type FramePosition,
 } from "@/lib/forecast/time"
 import { BASE_SOURCE } from "@/lib/map/basemap"
 import { firstLabelLayer, getMap, onStyleReady, themedPaint, useMapUi } from "@/lib/map/engine"
@@ -141,7 +142,7 @@ function stepHours(times: number[], i: number) {
 function specFor(sh: Shown, cat: Catalog, colourBlind: boolean, total: boolean): { spec: FieldSpec; ramp: Ramp; set: FrameSet } | null {
   const v = sh.variable, m = sh.model
   if (!v || !m) return null
-  const domain = cat.domains[v.domain] ?? Object.values(cat.domains)[0]
+  const domain = domainFor(cat, v, m)
   if (!domain) return null
   const set = frameSet(domain, v, m)
   const ramp = rampFor(sh.option.ramp, colourBlind)
@@ -159,6 +160,7 @@ function specFor(sh: Shown, cat: Catalog, colourBlind: boolean, total: boolean):
 
 // Everything the map shows, from the store and the clock: the field, then the overlays.
 function sync() {
+  syncStep()
   syncField()
   syncOverlays()
   emit("field")
@@ -170,6 +172,16 @@ function syncField() {
   if (!on || !map) return
   const sh = shown(s)
   const cat = s.catalog
+  if (sh?.layer.measured) {
+    // A measured layer (the satellite) is drawn by its own module: the field stands aside.
+    current = null
+    field.setSpec(null, null)
+    simple.clear(map)
+    setField({ status: "idle" })
+    syncOpacity()
+    marks(null)
+    return
+  }
   if (!sh || !cat) {
     current = null
     field.setSpec(null, null)
@@ -194,6 +206,7 @@ function syncField() {
   const changed = current?.spec.key !== made.spec.key || current?.spec.rampKey !== made.spec.rampKey
   current = { ...made, shown: sh, total }
   if (changed) {
+    setForecastStep(clockStep())
     shownIndex = null
     glide = null
     floatFrame = null
@@ -343,6 +356,29 @@ function status(set: FrameSet, ready: boolean) {
   else setField({ status: "loading", days: p.ready, of: p.of })
 }
 
+// -- the clock's step -----------------------------------------------------------------------------
+
+// A forecast layer steps the clock by the reader's 1 or 3 hours on the model's grid; a measured
+// layer by its frames (the satellite's ten minutes), over a 6 hour span that shows the hours just
+// past. The span the reader had comes back when a forecast layer is shown again.
+let spanBefore: Span | null = null
+
+function syncStep() {
+  const s = useForecast.getState()
+  const measured = on ? layerOf(s)?.measured ?? null : null
+  setClockGrain(measured ? measured.stepMs : null)
+  setForecastStep(on && !measured ? clockStep() : null)
+  if (measured && spanBefore === null) {
+    spanBefore = useClock.getState().span
+    setSpan("6h")
+  } else if (!measured && spanBefore !== null) {
+    if (on) setSpan(spanBefore)
+    spanBefore = null
+  }
+}
+
+const layerOf = (s: ReturnType<typeof useForecast.getState>) => shown(s)?.layer ?? null
+
 // -- marks on the clock ------------------------------------------------------------------------------
 
 function marks(model: ModelRun | null) {
@@ -395,6 +431,12 @@ export function openProbe(at: [number, number], opts: { focus?: boolean } = {}) 
   const cur = current
   const t = moment()
   const base: Probe = { at, status: "loading", value: null, exact: false, wind: null, station: null, error: null, moment: t, focus: !!opts.focus }
+  const layer = shown()?.layer
+  if (layer?.measured) {
+    // A measured layer gives its own reading.
+    measuredParts(layer.id)?.probe?.(at, !!opts.focus)
+    return
+  }
   if (!cur) { setProbe({ ...base, status: "error", error: "Choose a layer first" }); return }
   const p = framePosition(cur.set.times, t, HALF_HOUR)
   if (p && !cur.total) {
@@ -570,7 +612,7 @@ function framesFor(a: Attached, variable: string, opts: { model?: string } = {})
   }
   const model = pick(opts.model) ?? pick(current?.set.model.id) ?? v.models.map(pick).find((m) => !!m) ?? null
   if (!model) return null
-  const domain = cat.domains[v.domain] ?? Object.values(cat.domains)[0]
+  const domain = domainFor(cat, v, model)
   if (!domain) return null
   const set = frameSet(domain, v, model)
   if (!a.sets.has(set)) { a.sets.add(set); want(set, moment()) }
@@ -669,7 +711,7 @@ export function showForecastMap(show: boolean) {
       void loadStatics()
       sync()
     })
-    setForecastStep(useForecast.getState().stepH * HOUR)
+    syncStep()
   } else {
     cancelAnimationFrame(raf)
     raf = 0
@@ -680,10 +722,17 @@ export function showForecastMap(show: boolean) {
     field.setSpec(null, null)
     removeLayers(map)
     setTrackMarks("forecast", [])
-    setForecastStep(null)
+    syncStep()
     closeProbe()
     setField({ status: "idle" })
   }
+}
+
+// The clock's step: the reader's 1 or 3 hours, never finer than the model's own frames (the
+// Department's WRF has one every 3 hours, so 1 hour would only land between them).
+function clockStep() {
+  const finest = current ? finestStep(current.set.times) : 1
+  return Math.max(useForecast.getState().stepH, finest) * HOUR
 }
 
 // What the panel shows of the moment: the model's step there and how the field is doing.
@@ -703,7 +752,7 @@ export function startForecastMap() {
     if (s.layer !== p.layer || s.options !== p.options || s.models !== p.models || s.catalog !== p.catalog || s.colourBlind !== p.colourBlind) sync()
     else if (s.overlays !== p.overlays) syncOverlays()
     if (s.speedUnit !== p.speedUnit || s.colourBlind !== p.colourBlind) emit("units")
-    if (s.stepH !== p.stepH && on) setForecastStep(s.stepH * HOUR)
+    if (s.stepH !== p.stepH && on) syncStep()
   })
   useOverlays.subscribe(() => syncOverlays())
   useClock.subscribe((s, p) => {

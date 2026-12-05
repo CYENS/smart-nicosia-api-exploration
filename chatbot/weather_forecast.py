@@ -590,7 +590,8 @@ SPOT_MODELS = ("ecmwf_ifs", "icon_eu", "arpege_europe", "gfs_seamless")
 SPOT_HOURLY = ("temperature_2m", "apparent_temperature", "dew_point_2m", "relative_humidity_2m",
                "pressure_msl", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m",
                "cloud_cover", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high",
-               "precipitation", "precipitation_probability", "snowfall", "weather_code", "visibility")
+               "precipitation", "precipitation_probability", "snowfall", "weather_code", "visibility",
+               "wind_speed_850hPa", "wind_direction_850hPa")  # the wind aloft, for the sea breeze (not in ECMWF 9 km)
 SPOT_DIR = ROOT / "data" / "chatbot_cache" / "spotcast"
 
 
@@ -1312,8 +1313,9 @@ class WeatherForecastService:
 
     def status_of(self, source_id: str) -> dict | None:
         """Passive freshness status for /api/sources without issuing network requests."""
-        if source_id == "open_meteo_bucket":
-            return grid_status(self.grid_freshness())
+        if source_id == "open_meteo_bucket":  # the bucket's models, not the Department's WRF
+            return grid_status([g for g in self.grid_freshness()
+                                if g.get("fetcher", "bucket") == "bucket"])
         cfg = self.config()
         active_spec = PROVIDERS_BY_ID[cfg.provider]
         with self._lock:

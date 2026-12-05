@@ -55,7 +55,10 @@ DOMAINS += (accommodation,)
 # The weather forecast over Cyprus: its fields on the map, a spot, and how it does against a station.
 from chatbot.tools import forecast  # noqa: E402
 DOMAINS += (forecast,)
-# Snow on Cyprus (where it falls and how the twin knows), after the forecast.
+# The sky from space: Meteosat's picture, its infrared and the lightning, measured (after the forecast).
+from chatbot.tools import satellite  # noqa: E402
+DOMAINS += (satellite,)
+# Snow on Cyprus (where it falls and how the twin knows), after the satellite.
 from chatbot.tools import snow  # noqa: E402
 DOMAINS += (snow,)
 

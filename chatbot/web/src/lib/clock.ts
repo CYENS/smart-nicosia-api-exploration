@@ -99,6 +99,9 @@ type ClockState = {
   // A forecast's own step (the Weather workspace: 1 or 3 hours): the arrow keys and play step
   // by it, on the model's grid, and the track names the days. Null everywhere else.
   forecastStep: number | null
+  // A finer grain than the quarter hour, while a layer whose frames come more often is on show
+  // (the satellite's ten minutes): moments, steps and plays fall on it. Null: quarter hours.
+  grain: number | null
 }
 
 // Folded into the now line until someone opens it (then remembered on this device). A new key:
@@ -115,14 +118,32 @@ function readExpanded() {
 export const useClock = create<ClockState>(() => ({
   now: Date.now(), at: null, range: null, playing: false, speed: 1, compare: null, span: "day",
   windowEnd: Date.now(), track: null, pins: [], strip: null, compareStrip: null, loading: false,
-  error: null, expanded: readExpanded(), swipe: 0.5, forecastStep: null,
+  error: null, expanded: readExpanded(), swipe: 0.5, forecastStep: null, grain: null,
 }))
 const set = useClock.setState
 const get = useClock.getState
 
 // -- time ---------------------------------------------------------------------------------------
 
-export const snap = (t: number) => Math.floor(t / STEP_MS) * STEP_MS
+// The clock's grain: a quarter hour, or the finer one a layer on show asks for.
+export function grainMs(s = get()) {
+  return s.grain && s.grain < STEP_MS ? s.grain : STEP_MS
+}
+
+export const snap = (t: number) => {
+  const g = grainMs()
+  return Math.floor(t / g) * g
+}
+
+// A layer whose frames come more often than every quarter hour (null to go back to quarter hours).
+export function setClockGrain(ms: number | null) {
+  const s = get()
+  if (s.grain === ms) return
+  set({ grain: ms })
+  // A moment asked for just before (a link's 09:10, snapped to 09:00 on the quarter hours) lands
+  // where it was asked once the finer grain arrives.
+  if (ms && asked !== null && s.at !== null && Math.abs(asked - s.at) < STEP_MS && !s.range?.geometry) setAt(asked, { keepPlaying: true })
+}
 
 // Nicosia wall time, as the API and links write it: "2026-11-21T21:00".
 export function toWall(t: number) {
@@ -232,8 +253,11 @@ function follow(t: number, s = get()) {
 // applied again once the track is in.
 let wanted: number | null = null
 
+let asked: number | null = null // the last moment asked for, before snapping
+
 export function setAt(t: number | null, opts: { keepPlaying?: boolean } = {}) {
   const s = get()
+  asked = t
   wanted = t !== null && s.track === null && (t < earliest(s) || t > s.now) ? t : null
   if (t !== null && s.range?.geometry) t = Math.max(s.range.start, Math.min(s.range.end, t))
   else {
@@ -256,12 +280,27 @@ export function stepBy(ms: number) {
   setAt(from + ms)
 }
 
-// One step back or forward: the forecast's step on the model's grid while a forecast sets one,
-// else a quarter hour (an hour with `big`).
+// A layer on show whose frames come at times of their own (the satellite's pictures) can step
+// the clock a frame at a time: it gives the next moment, "live", or null for the clock's own step.
+export type ClockStepper = (from: number, dir: 1 | -1, live: boolean) => number | "live" | null
+let stepper: ClockStepper | null = null
+export function setClockStepper(fn: ClockStepper | null) {
+  stepper = fn
+}
+
+// One step back or forward: a frame of the layer on show when it steps by its own, the
+// forecast's step on the model's grid while a forecast sets one, else a quarter hour (an hour
+// with `big`).
 export function stepClock(dir: 1 | -1, big = false) {
   const s = get()
   const from = s.at ?? s.now
+  if (stepper && !s.range && !big) {
+    const to = stepper(from, dir, s.at === null)
+    if (to === "live") { goLive(); return }
+    if (to !== null) { setAt(to); return }
+  }
   if (s.forecastStep && !s.range) setAt(big ? stepFrom(from, 6 * HOUR, dir) : stepFrom(from, s.forecastStep, dir))
+  else if (s.grain && !s.range && !big) setAt(stepFrom(from, grainMs(s), dir))
   else stepBy(dir * (big ? HOUR : STEP_MS))
 }
 
@@ -353,10 +392,17 @@ function nextMoment(s = get()): number | null {
     const next = r.times.find((x) => x > t + 1)
     return next ?? null
   }
-  const step = r?.step ?? s.forecastStep ?? SPANS.find((x) => x.id === s.span)!.play
+  const step = r?.step ?? s.forecastStep ?? spanPlay(s)
   const next = !r && s.forecastStep ? stepFrom(t, s.forecastStep, 1) : snap(t + step)
   const end = r ? (r.live ? s.now : r.end) : latest(s)
   return next > end + 1 ? null : next
+}
+
+// The span's own pace when nothing else sets one: a quarter hour (or the finer grain) for 6 hours
+// and a day, an hour for a week, three for a month.
+function spanPlay(s = get()) {
+  const play = SPANS.find((x) => x.id === s.span)!.play
+  return play === STEP_MS ? grainMs(s) : play
 }
 
 let loop: number | undefined
@@ -367,7 +413,7 @@ function stopLoop() {
 
 export function play() {
   const s = get()
-  const step = s.forecastStep ?? SPANS.find((x) => x.id === s.span)!.play
+  const step = s.forecastStep ?? spanPlay(s)
   // At the end (or live), start over from the range's start, forward into forecast, or a span back.
   const atEnd = s.at === null || nextMoment(s) === null
   if (atEnd) {
