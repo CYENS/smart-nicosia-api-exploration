@@ -471,7 +471,8 @@ def refresh(fields, ds: Dataset, *, force: bool = False, fetch: Fetch | None = N
                 raise RunIncomplete(f"{name}: the Department's server answered {r.status}")
             nbytes += len(r.body)
             length = r.headers.get("content-length")
-            if length and length.isdigit() and int(length) != len(r.body):
+            plain = not r.headers.get("content-encoding")  # a compressed body is longer once read
+            if plain and length and length.isdigit() and int(length) != len(r.body):
                 raise RunIncomplete(f"{name} came {len(r.body)} bytes of {length}: cut short")
             got[name] = r.body
             info = {"etag": r.headers.get("etag"), "last_modified": r.headers.get("last-modified"),
