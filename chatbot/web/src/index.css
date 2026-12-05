@@ -21,6 +21,7 @@
   --color-signal: var(--signal);
   --color-amber: var(--amber);
   --color-forecast: var(--forecast);
+  --color-snow: var(--snow);
 
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -80,6 +81,8 @@
   /* A warning that is not yet an alarm (a medium-severity incident): amber, beside signal red. */
   --amber: #f5a524;
   --forecast: #6cb4ff;
+  /* Falling snow (the flakes' own colour, and the snow's line on the Outside card). */
+  --snow: #d6e8ff;
 
   --background: var(--night);
   --foreground: #e4ebf4;

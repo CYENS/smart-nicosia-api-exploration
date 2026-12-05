@@ -61,6 +61,9 @@ DOMAINS += (satellite,)
 # Webcams around Cyprus: live pictures on the map and under the answer.
 from chatbot.tools import webcams as webcam_tools  # noqa: E402
 DOMAINS += (webcam_tools,)
+# Snow on Cyprus (where it falls and how the twin knows), after the webcams.
+from chatbot.tools import snow  # noqa: E402
+DOMAINS += (snow,)
 
 TOOLS: list[Tool] = [t for domain in DOMAINS for t in domain.TOOLS]
 TOOL_DEFS: list[dict] = [t.definition for t in TOOLS]

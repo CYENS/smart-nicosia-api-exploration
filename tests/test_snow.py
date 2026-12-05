@@ -308,3 +308,80 @@ def test_places_are_the_gazetteers():
 
 
 
+
+
+# -- the chat's tool -------------------------------------------------------------------------------
+
+
+def tool_ctx(sn: Snow, events: list, now: int):
+    from chatbot.store import SessionStore
+    from chatbot.tools.base import ToolContext
+
+    sn.f.snow_service = sn
+    clock = SimpleNamespace(now=lambda: datetime.fromtimestamp(now, tz=timezone.utc))
+    env = SimpleNamespace(measured=sn.measured)
+    return ToolContext(Settings(), clock, None, None, SessionStore(), events.append, "c1", fields=sn.f,
+                       environment=env)
+
+
+def run(ctx, args):
+    from chatbot.tools.registry import run_tool
+
+    res, err = run_tool(ctx, "get_snow", args)
+    assert not err, res
+    return res
+
+
+def test_get_snow_answers_yes_with_its_basis_a_layer_a_chart_and_a_flight(tmp_path):
+    events: list = []
+    sn = snow_for(tmp_path, "met_cold_wet.xml")
+    res = run(tool_ctx(sn, events, NOW), {})
+    assert res["state"] == "snowing" and res["basis"] == "measured"
+    assert res["basis_words"].startswith("measured at Troodos square: -1.2 °C")
+    assert res["troodos_square"]["temperature_c"] == -1.2 and res["troodos_square"]["measured"]
+    assert res["spoken"].startswith("Yes, snow on Troodos above")
+    shows = [e for e in events if e.get("action") == "show_layer"]
+    assert shows and shows[0]["layer"]["style"] == "area" and shows[0]["layer"]["ref"] == res["layer_ref"]
+    views = [e for e in events if e.get("action") == "view"]
+    assert views and views[0]["view"]["name"] == "above Troodos" and views[0]["view"]["toward"]["name"]
+    assert res["data_ref"] and res["hours_ahead"]["rows"] == 4  # two frames, two places
+
+
+def test_get_snow_says_no_with_the_squares_temperature(tmp_path):
+    # The real Met file: the square at 8.5 °C on 27 Nov 2026, a run with nothing falling.
+    xml = (Path(__file__).parent / "fixtures" / "stations" / "met_cydom.xml").read_bytes()
+    t = int(datetime(2026, 11, 27, 22, 5, tzinfo=TZ).timestamp())
+    f = Fields(Settings(), background=False, now=lambda: t)
+    m = S.Measured(Settings(), Memory(tmp_path / "n.duckdb"), http_get=lambda url, **k: S.Response(200, xml, {}),
+                   cache_dir=tmp_path / "cn", now=lambda: datetime.fromtimestamp(t, tz=timezone.utc))
+    m.refresh_met()
+    events: list = []
+    res = run(tool_ctx(Snow(f, m, now=lambda: t), events, t), {"fly": False})
+    assert res["state"] == "not_snowing" and res["basis"] == "measured"
+    assert res["troodos_square"]["temperature_c"] == 8.5 and res["troodos_square"]["measured"]
+    assert "too warm for snow even at the summit" in res["basis_words"]
+    assert res["spoken"] == "No snow on Troodos; Troodos square measures 8.5 degrees."
+    assert not [e for e in events if e.get("action") == "view"]
+
+
+def test_get_snow_over_a_range_finds_the_first_snowy_hour_and_moves_the_clock(tmp_path):
+    events: list = []
+    sn = snow_for(tmp_path, now=HOUR - 86400)
+    a = datetime.fromtimestamp(HOUR - 6 * 3600, tz=timezone.utc).astimezone(TZ).strftime("%Y-%m-%dT%H:%M")
+    b = datetime.fromtimestamp(HOUR + 6 * 3600, tz=timezone.utc).astimezone(TZ).strftime("%Y-%m-%dT%H:%M")
+    res = run(tool_ctx(sn, events, HOUR - 86400), {"from": a, "to": b, "fly": False})
+    assert res["range"]["snowy_hours"] == 2 and res["range"]["first_snow"].endswith("14:00")
+    assert res["forecast"] and res["state"] == "snowing"
+    clock = [e for e in events if e.get("action") == "clock"]
+    assert clock and clock[0]["at"].endswith("T14:00")
+
+
+def test_forecast_tools_follow_the_same_rule():
+    from chatbot.tools import forecast as F
+
+    f, extra = F.field_of("snow")
+    assert f.id == "temperature" and "snowfall" in extra["overlays"]
+    row = {"temp_c": 0.5, "dew_c": -1.0, "rain_mm": 3.0, "span_h": 3}
+    assert F.snow_of_row(row, 1700) == pytest.approx(2.1)  # 1 mm an hour of water, 0.7 cm an hour
+    assert F.snow_of_row({**row, "temp_c": 6.0, "dew_c": 4.0}, 1700) == 0
+    assert F.snow_of_row({**row, "dew_c": None}, 1700) is None

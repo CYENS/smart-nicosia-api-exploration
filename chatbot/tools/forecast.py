@@ -105,8 +105,9 @@ ALIASES = {
 }
 # Asked for but in no model here: what to show instead, and why.
 INSTEAD = {
-    "snow": ("temperature", ("freezing_line",), "No model here gives snowfall as a field over the island; the "
-             "nearest is the temperature with its 0 °C line (where rain can fall as snow), beside the rain."),
+    "snow": ("temperature", ("freezing_line", "snowfall"), "Snow is drawn as flakes falling where the snow rule "
+             "says it falls (the wet bulb on the real ground at or below 1 °C where precipitation falls), over the "
+             "temperature with its 0 °C line; get_snow says where, above what height and how the twin knows."),
     "frost": ("temperature", ("freezing_line",), "Frost isn't a field of its own; the nearest is the temperature "
               "with its 0 °C line."),
     "freezing_level": ("temperature", ("freezing_line",), "The freezing level aloft isn't a field yet; the nearest is "
@@ -135,6 +136,7 @@ OVERLAYS = {
     "freezing_line": "the 0 °C line",
     "values": "the numbers printed on the map",
     "stations": "the weather stations with their latest readings",
+    "snowfall": "flakes falling where snow falls (on by itself while the run snows somewhere)",
 }
 # A model by the name a person (or the model) uses, to the fields' dataset and the spot's model.
 MODELS = {
@@ -709,7 +711,8 @@ def h_forecast_map(ctx: ToolContext, a: dict) -> dict:
     if f.id == "pressure" and "isobars" not in overlays:
         overlays.insert(0, "isobars")
     res["overlays"] = overlays
-    choices = {k: (k in overlays) for k in OVERLAYS if k != "barbs" or k in overlays}
+    # Barbs and falling snow keep the page's own rule (reduced motion; while the run snows) unless named.
+    choices = {k: (k in overlays) for k in OVERLAYS if k not in ("barbs", "snowfall") or k in overlays}
     link = f"wx-{f.layer}.{f.option}~{view.ds.id}" + "".join(f"+{k}" for k in sorted(overlays))
     meta = {"field": f.id, "layer": f.layer, "option": f.option, "variable": f.var, "group": f.group,
             "model": view.ds.id, "model_label": view.ds.short, "run": view.init, "overlays": choices,
@@ -990,6 +993,9 @@ def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
                      "rain_mm": r["rain"][i], "rain_chance_pct": r["rain_chance"][i], "cloud_pct": r["cloud"][i],
                      "wave_m": r["wave_h"][i], "wave_period_s": r["wave_t"][i], "swell_m": r["swell_h"][i],
                      "dust": r["dust"][i], "pm10": r["pm10"][i], "uv": r["uv"][i]})
+    # Snow by the one rule (chatbot/snow/rule.py), from the spot's own temperature and dew point.
+    for x in rows:
+        x["snow_cm"] = snow_of_row(x, fc.get("height_m"))
     coastal = any(x["wave_m"] is not None for x in rows)
     hours = [compact_hour(x, wind, coastal) for x in thin(rows, 24)]
     res: dict = {
@@ -1058,6 +1064,19 @@ def h_forecast_at(ctx: ToolContext, a: dict) -> dict:
     return res
 
 
+def snow_of_row(x: dict, height_m: float | None) -> float | None:
+    """Fresh snow in the step by the snow rule (the wet bulb at the spot at or below 1 °C where
+    precipitation falls), the same rule as get_snow and the flakes; None without the readings."""
+    from chatbot.snow import rule
+
+    t, td, mm = x.get("temp_c"), x.get("dew_c"), x.get("rain_mm")
+    if t is None or td is None or mm is None:
+        return None
+    span = max(1, x.get("span_h") or 1)
+    wb = rule.wet_bulb(t, td, rule.pressure_hpa(height_m or 0))
+    return round(rule.rate_cm_h(mm / span, rule.snows(wb, mm / span)) * span, 1)
+
+
 def row_t(x: dict) -> int:
     """A spot row's moment (its wall time is Nicosia's)."""
     return epoch(datetime.fromisoformat(x["time"]).replace(tzinfo=TZ))
@@ -1078,6 +1097,8 @@ def compact_hour(x: dict, wind: Units, coastal: bool) -> dict:
         out.update(wave_m=x["wave_m"], wave_s=x["wave_period_s"], swell_m=x["swell_m"])
     if x.get("dust") is not None:
         out["dust"] = x["dust"]
+    if x.get("snow_cm"):
+        out["snow_cm"] = x["snow_cm"]
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -1190,6 +1211,9 @@ def days_summary(rows: list[dict], wind: Units, coastal: bool, spread: dict) -> 
         dust = [x["dust"] for x in xs if x["dust"] is not None]
         if dust:
             item["dust_most"] = max(dust)
+        snow = [x.get("snow_cm") or 0 for x in xs]
+        if any(snow):
+            item["snow_cm"] = round(sum(snow), 1)
         sp = [h for k, h in hours_spread.items() if k.startswith(day)]
         winds = [h["wind"] for h in sp if h["wind"] is not None]
         if winds:

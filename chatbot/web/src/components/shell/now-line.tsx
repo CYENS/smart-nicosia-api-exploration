@@ -3,7 +3,7 @@
    the city clock folded up: the time, or the moment the twin shows in sodium with the way back
    to live, and the button that shows the clock's track. The clock's keys live here, so they
    work whether the track shows or not: T puts the keyboard on the track, L goes back to live. */
-import { ChevronDownIcon, ChevronUpIcon, CloudSunIcon, HistoryIcon, RadioIcon, SunIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronUpIcon, CloudSunIcon, HistoryIcon, RadioIcon, SnowflakeIcon, SunIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { MoonGlyph } from "@/components/moon-glyph"
@@ -18,6 +18,7 @@ import { nicosiaTime } from "@/lib/map/engine"
 import { moonName } from "@/lib/map/sky"
 import { airWords, skyWord, useSky, useStrip } from "@/lib/readouts"
 import { selectTopic, useTopics } from "@/lib/registries/topics"
+import { useSnow } from "@/lib/snow/store"
 import { cn } from "@/lib/utils"
 import { useWeatherMap } from "@/lib/weather/map"
 
@@ -91,6 +92,8 @@ export function NowLine() {
   const hasOutside = useTopics((s) => s.list.some((t) => t.id === "outside"))
   const said = useAnnouncement()
   const weatherShown = useWeatherMap((s) => s.on)
+  // Snow somewhere on the island at the clock's moment (or the trial's): a snowflake and where.
+  const snow = useSnow((s) => (s.answer?.state === "snowing" ? s.answer : null))
   useClockKeys()
 
   // A phone's clock console takes this row while it shows.
@@ -104,6 +107,7 @@ export function NowLine() {
   const outsideLabel = [
     w ? `${word}, ${Math.round(w.temp_c)}°C` : null,
     air ? `${air.toLowerCase()} air` : null,
+    snow?.summary ? snow.summary.charAt(0).toLowerCase() + snow.summary.slice(1) : null,
     light,
   ].filter(Boolean).join(", ")
 
@@ -144,6 +148,12 @@ export function NowLine() {
                   {Math.round(w.temp_c)}°
                 </span>
               ),
+              snow && (
+                <span key="s" className="flex items-center gap-1">
+                  <SnowflakeIcon className="size-3.5 text-snow" aria-hidden="true" />
+                  {g.desktop && <span>{snow.where ?? "Troodos"}</span>}
+                </span>
+              ),
               air && <span key="a">{air} air</span>,
               (g.vw >= 1024 || !(w || air)) && <span key="l" className="text-muted-foreground">{light}</span>,
             ])}
@@ -151,6 +161,7 @@ export function NowLine() {
           <TooltipContent side="bottom" className="flex-col items-start gap-0.5">
             <span>{light}. {sky.dark ? `${moonName(sky.moon.phase)}, ${Math.round(sky.moon.lit * 100)}% lit.` : `The sun is ${Math.round(sky.sun.altitude)}° up.`}</span>
             {w && <span>{weatherShown ? `${word} on the map too` : "Weather on the map is off (Layers)"}</span>}
+            {snow?.summary && <span>{snow.summary}{snow.trial ? " (a trial)" : snow.basis === "measured" ? ", measured" : snow.forecast ? ", forecast" : ""}</span>}
             <span className="text-background/70">{outsideOpen ? "Close" : "Open"} the weather and the air</span>
           </TooltipContent>
         </Tooltip>
