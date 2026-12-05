@@ -42,12 +42,14 @@ function read<T>(url: string): Promise<T> {
   return value
 }
 
-export function spotUrl(id: string, model: string, step: 1 | 3) {
-  return `/api/forecast/spot?${new URLSearchParams({ id, model, step: String(step) })}`
+// `sport`: true asks for the kite and sea breeze rows at any coastal spot (a tagged beach has
+// them anyway); otherwise the server's default.
+export function spotUrl(id: string, model: string, step: 1 | 3, sport = false) {
+  return `/api/forecast/spot?${new URLSearchParams({ id, model, step: String(step), ...(sport ? { sport: "1" } : {}) })}`
 }
 
-export function fetchSpot(id: string, model: string, step: 1 | 3, signal?: AbortSignal) {
-  return getJson<SpotForecast>(spotUrl(id, model, step), signal)
+export function fetchSpot(id: string, model: string, step: 1 | 3, signal?: AbortSignal, sport = false) {
+  return getJson<SpotForecast>(spotUrl(id, model, step, sport), signal)
 }
 
 export function fetchVerify(station: string, model: string, signal?: AbortSignal) {

@@ -12,9 +12,12 @@ import type { CSSProperties, ReactNode } from "react"
 import { MoonGlyph } from "@/components/moon-glyph"
 import type { RampId } from "@/lib/forecast/ramps"
 import { LINE, cellFill, stepColor } from "@/lib/forecast/spot/ramps"
+import { breezeShare } from "@/lib/forecast/spot/sport"
 import {
-  cellText, dayMiddle, downwind, gusty, rainShare, skyKind, waveShare, type RowDef, type SkyKind, type WindUnit,
+  cellText, cmpValue, dayMiddle, downwind, gusty, kiteAt, rainShare, skyKind, waveShare, type CellOptions, type RowDef, type SkyKind,
+  type WindUnit,
 } from "@/lib/forecast/spot/table"
+import { tideMark, tidePoints, tideScale } from "@/lib/forecast/spot/tide"
 import type { SpotForecast } from "@/lib/forecast/spot/types"
 import { cn } from "@/lib/utils"
 
@@ -56,12 +59,75 @@ function filled(id: RampId, v: number | null, cb: boolean): CSSProperties {
   return f ? { background: f.background, color: f.color } : {}
 }
 
+function rainBar(mm: number | null, spanH: number, text: string, cb: boolean) {
+  const share = rainShare(mm)
+  const rate = mm === null ? null : mm / spanH // the ramp's mm an hour
+  return {
+    style: {}, className: "items-end",
+    body: (
+      <>
+        {share > 0 && <span aria-hidden="true" className="absolute inset-x-1 bottom-0 rounded-t-[2px]" style={{ height: `${share * 100}%`, background: stepColor("rain", rate, cb) ?? LINE.bar }} />}
+        <span className="relative text-[11.5px]">{text}</span>
+      </>
+    ),
+  }
+}
+
+const TIDE_H = 28
+
+// A column's stretch of the modelled tide: a thin line about the cell's middle, a dot at high
+// or low water.
+function TideCell({ spot, i }: { spot: SpotForecast; i: number }) {
+  const tide = spot.tide
+  const col = spot.columns[i]
+  if (!tide) return null
+  const span = i + 1 < spot.columns.length ? spot.columns[i + 1].ms - col.ms : col.span_h * 3600e3
+  const pts = tidePoints(tide, col.ms, span)
+  if (pts.length < 2) return null
+  const top = tideScale(tide)
+  const y = (m: number) => TIDE_H / 2 - (m / top) * (TIDE_H / 2 - 5)
+  const mark = tideMark(tide, col.ms, span / 3600e3)
+  return (
+    <svg aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${TIDE_H}`} preserveAspectRatio="none">
+      <line x1="0" x2="100" y1={TIDE_H / 2} y2={TIDE_H / 2} stroke="currentColor" strokeOpacity="0.12" vectorEffect="non-scaling-stroke" />
+      <polyline points={pts.map((p) => `${(p.x * 100).toFixed(2)},${y(p.m).toFixed(2)}`).join(" ")} fill="none"
+        stroke={LINE.bar} strokeWidth="1.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      {mark && (
+        <circle cx={((mark.ms - col.ms) / span) * 100} cy={y(mark.m)} r="2.2" fill={mark.kind === "high" ? LINE.ink : LINE.muted}
+          vectorEffect="non-scaling-stroke" style={{ transform: "scaleX(1)" }} />
+      )}
+    </svg>
+  )
+}
+
 // The fill and text of a cell, and what it draws, for one row and column.
-export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindUnit, cb = false): { style: CSSProperties; body: ReactNode; className?: string } {
+export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindUnit, cb = false, opts: CellOptions = {}): { style: CSSProperties; body: ReactNode; className?: string } {
   const r = spot.rows
-  const text = cellText(row, spot, i, unit)
+  const text = cellText(row, spot, i, unit, opts)
   const col = spot.columns[i]
   switch (row.key) {
+    case "cmp": {
+      const v = cmpValue(row, spot, i)
+      const at = (k: number) => (k < 0 || k >= spot.columns.length ? null : cmpValue(row, spot, k))
+      if (row.quantity === "wind" || row.quantity === "gust") {
+        return { style: ribbon("wind", at(i - 1), v, at(i + 1), cb), body: text, className: row.quantity === "wind" ? "font-semibold" : "text-[11.5px]" }
+      }
+      if (row.quantity === "temp") return { style: filled("temperature", v, cb), body: text, className: "font-semibold" }
+      return rainBar(v, col.span_h, text, cb)
+    }
+    case "kite": {
+      const k = kiteAt(spot, i, opts.kg)
+      return { style: {}, body: text, className: k.state === "ok" ? "text-[11.5px] font-semibold" : "text-[11px] text-muted-foreground" }
+    }
+    case "breeze": {
+      const share = breezeShare(spot.sport?.breeze.levels[i])
+      return {
+        style: {}, className: "items-end",
+        body: share > 0 ? <span aria-hidden="true" className="absolute inset-x-0 bottom-1 rounded-[1px]" style={{ height: share * 8, background: LINE.dew, opacity: share === 1 ? 0.9 : 0.5 }} /> : null,
+      }
+    }
+    case "tide":
+      return { style: {}, body: <TideCell spot={spot} i={i} /> }
     case "arrow":
       return { style: {}, body: <Arrow fromDeg={r.wind_dir[i]} /> }
     case "wind":
@@ -97,19 +163,8 @@ export function cellLook(row: RowDef, spot: SpotForecast, i: number, unit: WindU
           </span>
         ),
       }
-    case "rain": {
-      const share = rainShare(r.rain[i])
-      const rate = r.rain[i] === null ? null : r.rain[i]! / col.span_h // the ramp's mm an hour
-      return {
-        style: {}, className: "items-end",
-        body: (
-          <>
-            {share > 0 && <span aria-hidden="true" className="absolute inset-x-1 bottom-0 rounded-t-[2px]" style={{ height: `${share * 100}%`, background: stepColor("rain", rate, cb) ?? LINE.bar }} />}
-            <span className="relative text-[11.5px]">{text}</span>
-          </>
-        ),
-      }
-    }
+    case "rain":
+      return rainBar(r.rain[i], col.span_h, text, cb)
     case "chance":
     case "snow":
       return { style: {}, body: text, className: "text-[11.5px] text-muted-foreground" }
