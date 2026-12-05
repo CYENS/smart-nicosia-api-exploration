@@ -32,7 +32,7 @@ import {
   type Place, type Surface, type SunHours, type Wind,
 } from "@/lib/environment/store"
 import { inspect } from "@/lib/inspector"
-import type { Basemap } from "@/lib/map/basemap"
+import { firstStreetLayer as firstStreet, type Basemap } from "@/lib/map/basemap"
 import {
   cityBuildings, firstLabelLayer, flyToBounds, getMap, onCityChange, onStyleReady, registerLayerRenderer,
   setCity3d, themedPaint, useMapUi, viewing, wantCityDetail, type LayerData,
@@ -73,7 +73,7 @@ const env = useEnvironment.getState
 // The base map's first street layer: the hillshade goes just under it, over the land and the
 // water (which would hide it), under the streets and the labels.
 function firstStreetLayer(map: MlMap) {
-  return map.getLayersOrder().find((id) => /^(night|day)\.\d+\/(tunnel|road|bridge|highway|aeroway_runway|building)/.test(id))
+  return firstStreet(map.getLayersOrder())
 }
 
 // -- where the layers sit ----------------------------------------------------------------------

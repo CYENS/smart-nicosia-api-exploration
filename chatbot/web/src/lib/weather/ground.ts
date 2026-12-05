@@ -16,7 +16,7 @@
    (lib/weather/lightning.ts). */
 import maplibregl, { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MlMap } from "maplibre-gl"
 
-import { BASE_SOURCE } from "@/lib/map/basemap"
+import { BASE_SOURCE, isBaseLayer } from "@/lib/map/basemap"
 import { apply, invert, mat4, multiply, type Mat4 } from "@/lib/weather/mat4"
 import type { Ground } from "@/lib/weather/look"
 
@@ -313,14 +313,17 @@ export class GroundLayer implements CustomLayerInterface {
 }
 
 // Wet roads by day: darker, as wet asphalt is. At night the lamps' reflections do it instead.
+// Dry, it is drawn at no opacity (which MapLibre skips) rather than hidden, so wetting the roads
+// never makes the base map's tiles be worked again.
 export function wetRoads(): maplibregl.LineLayerSpecification {
   return {
     id: WET_LAYER, type: "line", source: BASE_SOURCE, "source-layer": "transportation", minzoom: 12,
     filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service"], true, false],
-    layout: { "line-join": "round", "line-cap": "round", visibility: "none" },
+    layout: { "line-join": "round", "line-cap": "round" },
     paint: {
       "line-color": "#3a4452",
       "line-opacity": 0,
+      "line-opacity-transition": { duration: 0, delay: 0 },
       "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 12, ["match", ["get", "class"], ["motorway", "trunk", "primary"], 1.6, 0.6],
         18, ["match", ["get", "class"], ["motorway", "trunk", "primary"], 26, ["secondary", "tertiary"], 20, 12]],
     },
@@ -331,7 +334,7 @@ export function wetRoads(): maplibregl.LineLayerSpecification {
 // the 3D city, the lamps' pools, the relief) and under everything else: the labels, the walls and
 // all the twin draws. Run again whenever layers come or go below it.
 const SCENERY = /^city3d::|(^|::)lamps-(pool|bulb)$|(^|::)street-glow$|^env-(hillshade|shadows)$/
-const isBase = (id: string) => /^(night|day)\.\d+\//.test(id)
+const isBase = isBaseLayer
 
 export function placeWeather(map: MlMap, layer: GroundLayer) {
   if (!map.getLayer(WEATHER_LAYER)) map.addLayer(layer)
