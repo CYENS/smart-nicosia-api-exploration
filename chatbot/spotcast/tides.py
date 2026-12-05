@@ -196,3 +196,23 @@ def tide_words(block: dict | None, now_ms: int) -> str | None:
         bits.append(f"about {block['range_m']:.2f} m between low and high water")
     lead = f"Tide at the {block['gauge']['name']} gauge"
     return f"{lead}: {', '.join(bits)}." if bits else None
+
+
+def health(cache: Cached, now_ms: int) -> dict:
+    """How fresh the gauges are, from what the spot forecast has read of them (never asking):
+    {"state", "as_of", "note"} for the data sources panel."""
+    newest, read_at, gauges = None, None, []
+    for g in GAUGES:
+        hit = cache.peek(f"tide_{g['code']}")
+        if not hit or not hit[1]:
+            continue
+        at, rows = hit
+        gauges.append(g["name"])
+        last = int(rows[-1][0])
+        newest = last if newest is None else max(newest, last)
+        read_at = at if read_at is None else max(read_at, at)
+    if newest is None:
+        return {"state": "waiting", "as_of": None, "note": "read when a spot near a gauge is opened"}
+    age = round((now_ms - newest) / 60000)
+    state = "live" if age <= STOPPED_MIN + TTL_S // 60 else "stalled"
+    return {"state": state, "as_of": read_at, "note": f"{', '.join(gauges)}: newest reading {age} minutes old"}

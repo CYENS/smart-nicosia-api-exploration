@@ -21,8 +21,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { Entity } from "@/lib/entities"
 import { fetchSpot, fetchVerify, SpotError } from "@/lib/forecast/spot/api"
 import { showSpotOnMap } from "@/lib/forecast/spot/map-link"
-import { setFollow, setModel, setStep, setWide, useSpotChoices } from "@/lib/forecast/spot/store"
-import { wallToMs, weekdayOf } from "@/lib/forecast/spot/table"
+import { RIDER_WEIGHTS } from "@/lib/forecast/spot/sport"
+import {
+  setCompare, setFollow, setModel, setRiderKg, setSportRows, setStep, setWide, sportRowsOn, useSpotChoices,
+} from "@/lib/forecast/spot/store"
+import { compass, wallToMs, weekdayOf } from "@/lib/forecast/spot/table"
+import { sparkPath, tideLine } from "@/lib/forecast/spot/tide"
 import type { SpotForecast, Verify } from "@/lib/forecast/spot/types"
 import { setSpeedUnit, useForecast } from "@/lib/forecast/store"
 import { SPEED_UNITS, type SpeedUnit } from "@/lib/forecast/units"
@@ -49,13 +53,13 @@ type Load<T> = { status: "loading" | "ready" | "error"; data: T | null; error: s
 
 // A read keyed by what it asks for: while a new key loads, the last answer for the same spot
 // stays up (dimmed), so switching the model or the step doesn't blank the table.
-function useSpot(id: string, model: string, step: 1 | 3) {
+function useSpot(id: string, model: string, step: 1 | 3, sport = false) {
   const [n, setN] = useState(0)
-  const key = `${id}|${model}|${step}|${n}`
+  const key = `${id}|${model}|${step}|${sport}|${n}`
   const [state, setState] = useState<Load<SpotForecast> & { key: string }>({ key: "", status: "loading", data: null, error: null })
   useEffect(() => {
     const ctrl = new AbortController()
-    fetchSpot(id, model, step, ctrl.signal)
+    fetchSpot(id, model, step, ctrl.signal, sport)
       .then((data) => setState({ key, status: "ready", data, error: null }))
       .catch((e: unknown) => {
         if (ctrl.signal.aborted) return
@@ -64,7 +68,7 @@ function useSpot(id: string, model: string, step: 1 | 3) {
         setState({ key, status: "error", data: null, error: msg })
       })
     return () => ctrl.abort()
-  }, [id, model, step, key])
+  }, [id, model, step, sport, key])
   const view: Load<SpotForecast> = state.key === key ? state
     : { status: "loading", data: state.data && state.data.id === id ? state.data : null, error: null }
   return [view, useCallback(() => setN((k) => k + 1), [])] as const
@@ -83,7 +87,9 @@ function endsText(iso: string | null) {
 }
 
 function Controls({ spot, folded, idPrefix }: { spot: SpotForecast | null; folded: boolean; idPrefix: string }) {
-  const { model, step, follow } = useSpotChoices()
+  const { model, step, follow, compare, riderKg } = useSpotChoices()
+  const sportSet = useSpotChoices((s) => s.sport)
+  const sportOn = !!spot?.sport_ok && sportRowsOn(sportSet, spot.id, !!spot.sport?.tagged)
   const unit = useForecast((s) => s.speedUnit)
   const models = spot?.models ?? Object.keys(MODEL_LABELS).map((id) => ({ id, label: MODEL_LABELS[id], ends: null, hours: 0 }))
   const body = (
@@ -121,13 +127,35 @@ function Controls({ spot, folded, idPrefix }: { spot: SpotForecast | null; folde
         <Switch id={`${idPrefix}-follow`} checked={follow} onCheckedChange={(on) => setFollow(on)} size="sm" />
         <Label htmlFor={`${idPrefix}-follow`} className="text-[12.5px] font-normal">Follow the clock</Label>
       </div>
+      <div className="flex items-center gap-1.5">
+        <Switch id={`${idPrefix}-compare`} checked={compare} onCheckedChange={(on) => setCompare(on)} size="sm" data-spot-compare />
+        <Label htmlFor={`${idPrefix}-compare`} className="text-[12.5px] font-normal">Compare models</Label>
+      </div>
+      {spot?.sport_ok && (
+        <div className="flex items-center gap-1.5">
+          <Switch id={`${idPrefix}-sport`} checked={sportOn} onCheckedChange={(on) => setSportRows(spot.id, on)} size="sm" data-spot-sport />
+          <Label htmlFor={`${idPrefix}-sport`} className="text-[12.5px] font-normal">Kite and sea breeze</Label>
+        </div>
+      )}
+      {sportOn && (
+        <Select value={String(riderKg)} onValueChange={(v) => v && setRiderKg(Number(v))}>
+          <SelectTrigger size="sm" aria-label="The rider's weight, for the kite size" className="w-[7.4rem]">
+            <SelectValue>Rider {riderKg} kg</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {RIDER_WEIGHTS.map((kg) => <SelectItem key={kg} value={String(kg)}>{kg} kg</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      )}
     </div>
   )
   if (!folded) return body
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="outline" size="sm" className="w-fit" data-spot-model />}>
-        <SlidersHorizontalIcon aria-hidden="true" /> Options: {MODEL_LABELS[model]}, {step} h
+        <SlidersHorizontalIcon aria-hidden="true" /> Options: {compare ? "models compared" : MODEL_LABELS[model]}, {step} h
       </PopoverTrigger>
       <PopoverContent className="w-64">{body}</PopoverContent>
     </Popover>
@@ -186,6 +214,7 @@ function SpotBody({ spot, state, retry, phone, wide, onEscape }: {
           <SpotTable spot={spot} phone={phone} wide={wide} maxH={wide ? (phone ? 560 : 470) : undefined} onEscape={onEscape} />
         </div>
       )}
+      {spot && !spot.empty && <SecondWaveNotes spot={spot} />}
       {spot && spot.notes.length > 0 && (
         <ul className="flex flex-col gap-1 text-[12px] leading-snug text-muted-foreground">
           {spot.notes.map((n) => <li key={n}>{n}</li>)}
@@ -207,12 +236,60 @@ function SpotBody({ spot, state, retry, phone, wide, onEscape }: {
   )
 }
 
+// Under the table: the tide gauge's line, what the sport rows rest on, and why a row is missing
+// where it matters (a harbour with no gauge near, a shore with no sea temperature).
+function SecondWaveNotes({ spot }: { spot: SpotForecast }) {
+  const kg = useSpotChoices((s) => s.riderKg)
+  const compare = useSpotChoices((s) => s.compare)
+  const sportSet = useSpotChoices((s) => s.sport)
+  const now = useNow()
+  const sport = spot.sport && sportRowsOn(sportSet, spot.id, !!spot.sport.tagged) ? spot.sport : null
+  const tide = spot.tide
+  const words = tideLine(tide, now)
+  const measured = tide?.measured ?? []
+  const items: React.ReactNode[] = []
+  if (words) {
+    items.push(
+      <li key="tide" className="flex items-start gap-2">
+        {measured.length > 1 && (
+          <svg viewBox="0 0 72 18" className="mt-0.5 h-[18px] w-[72px] shrink-0 text-foreground/80" role="img"
+            aria-label={`The ${tide?.gauge?.name} gauge over the last ${Math.round((measured[measured.length - 1].ms - measured[0].ms) / 3600e3)} hours`}>
+            <line x1="0" x2="72" y1="9" y2="9" stroke="currentColor" strokeOpacity="0.15" />
+            <path d={sparkPath(measured, 72, 18)} fill="none" stroke="currentColor" strokeWidth="1.3" />
+          </svg>
+        )}
+        <span aria-live="polite">{words} The tide line in the table is modelled (the tide and the air's pressure), drawn about its mean.</span>
+      </li>,
+    )
+  }
+  if (sport) {
+    const faces = sport.faces != null ? `the shore faces ${compass(sport.faces)}${sport.faces_from === "tag" ? "" : " (from the island's outline)"}` : null
+    items.push(
+      <li key="kite">
+        Kite size: a rule of thumb for a {kg} kg rider, about 2.2 times the weight in kilograms over the wind in knots,
+        sized from the wind to halfway to the gusts. A dash is too light or too strong; "off" is wind off the land, carrying a rider out to sea.
+      </li>,
+      <li key="breeze">
+        {sport.breeze.note ?? `Sea breeze: likely (full bar) or possible (half bar) when the land is warmer than the sea, the wind aloft is light${
+          sport.breeze.aloft_models.length ? ` (from ${sport.breeze.aloft_models.map((m) => m.split(" ")[0]).join(", ")})` : " (no model gave it, so at most possible)"
+        } and the sun is out, from 2 hours after sunrise to an hour before sunset.`}{faces ? ` Here ${faces}.` : ""}
+      </li>,
+    )
+  }
+  if (compare && (spot.compare?.models.length ?? 0) >= 2) {
+    items.push(<li key="compare">Models compared from the same read of Open-Meteo: your model ({spot.model.label}) is marked in amber; each day's badge says how far apart they are.</li>)
+  }
+  if (!items.length) return null
+  return <ul className="flex flex-col gap-1 text-[12px] leading-snug text-muted-foreground">{items}</ul>
+}
+
 function SpotForecastSection({ entity }: SectionProps) {
   const g = useGeometry()
   const phone = !g.desktop
   const { model, step } = useSpotChoices()
   const wideId = useSpotChoices((s) => s.wide)
-  const [state, retry] = useSpot(entity.id, model, step)
+  const sportWanted = useSpotChoices((s) => s.sport[entity.id.toLowerCase()] === true)
+  const [state, retry] = useSpot(entity.id, model, step, sportWanted)
   const head = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const spot = state.data
