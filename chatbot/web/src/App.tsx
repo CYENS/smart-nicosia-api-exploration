@@ -49,6 +49,7 @@ import "@/lib/weather" // the weather of the clock's moment on the map: light, s
 // environment's "What's it like here?" too.
 import "@/lib/here" // "What's here?": any point of the map, its card, the click, press and Ctrl K
 import "@/components/power/sections" // the island's grid: the Outside card's section, the inspector, the peak on the clock
+import "@/components/map-light" // the Outside card's day of light: the twilights, sunrise and sunset at the clock's date
 import "@/lib/tonight" // Tonight in Nicosia: duty pharmacies, Visit Cyprus events, and open-now places
 import "@/lib/accommodation" // Accommodation search cards and stay inspector section
 import "@/lib/fabric" // urban fabric: summer ground heat, modelled 2022 population, 15-min walkability & street slopes

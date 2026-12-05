@@ -4,9 +4,10 @@
    the workspaces; what the answers drew; and your position. A sheet that leaves the map usable
    beside it: the right column on a desktop, a bottom sheet on a phone. Esc or the close button
    gives the keyboard back to whatever opened it. */
-import { MoonIcon, NavigationIcon, SquareIcon, SunIcon, SunMoonIcon, XIcon, LocateFixedIcon } from "lucide-react"
-import { useMemo, type KeyboardEvent, type ReactNode } from "react"
+import { NavigationIcon, SquareIcon, XIcon, LocateFixedIcon } from "lucide-react"
+import { type KeyboardEvent, type ReactNode } from "react"
 
+import { MapLightToggle, useLightDescription } from "@/components/map-light"
 import { useCameraAngles, set3dView } from "@/components/shell/map-controls"
 import { FromSources } from "@/components/sources/from-sources"
 import { WeatherField } from "@/components/weather-field"
@@ -18,16 +19,12 @@ import { Kbd } from "@/components/ui/kbd"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useClock } from "@/lib/clock"
 import { useGeometry } from "@/lib/geometry"
 import { closeLayers, layersHandedOff, layersOpener, setLayersGroup, useLayersSheet } from "@/lib/layers-sheet"
 import { PHONE_GAP, useLayout } from "@/lib/layout"
-import type { Basemap } from "@/lib/map/basemap"
-import { skyAt } from "@/lib/map/sky"
 import {
-  RAMP, REGISTERS_REF, fitAnswerLayer, flyRoute, fmt, forgetMyLocation, locateMe, nicosiaTime, removeLayer, setBasemapMode,
+  RAMP, REGISTERS_REF, fitAnswerLayer, flyRoute, fmt, forgetMyLocation, locateMe, removeLayer,
   stopFlight, useMapUi, type LayerSummary,
 } from "@/lib/map/engine"
 import { cap } from "@/lib/readouts"
@@ -52,34 +49,15 @@ function Section({ title, children, className }: { title: string; children: Reac
 // -- Map ----------------------------------------------------------------------------------------
 
 function MapSection() {
-  const mode = useMapUi((s) => s.basemapMode)
-  const clockAt = useClock((s) => s.at)
-  const skyNow = useMapUi((s) => s.skyNow)
-  const sky = useMemo(() => (clockAt === null ? skyNow : skyAt(new Date(clockAt))), [clockAt, skyNow])
+  const description = useLightDescription()
   const { pitch } = useCameraAngles()
   return (
     <Section title="Map">
       <FieldGroup className="gap-4">
         <Field>
-          <FieldLabel id="basemap-label">Base map</FieldLabel>
-          <ToggleGroup
-            aria-labelledby="basemap-label"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            className="w-full"
-            value={[mode]}
-            onValueChange={(v) => { if (v[0] && v[0] !== mode) setBasemapMode(v[0] as "auto" | Basemap) }}
-          >
-            <ToggleGroupItem value="auto" className="flex-1"><SunMoonIcon />Auto</ToggleGroupItem>
-            <ToggleGroupItem value="night" className="flex-1"><MoonIcon />Night</ToggleGroupItem>
-            <ToggleGroupItem value="day" className="flex-1"><SunIcon />Day</ToggleGroupItem>
-          </ToggleGroup>
-          <FieldDescription>
-            {mode === "auto"
-              ? `Follows the sun${clockAt === null ? "" : " at the clock's moment"}: ${sky.dark ? "night" : "day"} until ${nicosiaTime(sky.next.at)}`
-              : mode === "night" ? "Night, whatever the time" : "Day, whatever the time"}
-          </FieldDescription>
+          <FieldLabel id="basemap-label">Map light</FieldLabel>
+          <MapLightToggle labelledBy="basemap-label" className="w-full" />
+          <FieldDescription aria-live="polite">{description}</FieldDescription>
         </Field>
         <Field orientation="horizontal">
           <FieldContent>
