@@ -72,6 +72,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_accommodation_price_trends: "Checking seasonal accommodation prices",
   // The weather forecast over Cyprus (chatbot/tools/forecast.py).
   forecast_map: "Reading the forecast map", forecast_at: "Reading the spot forecast",
+  get_snow: "Looking for snow on Troodos",
   forecast_vs_measured: "Checking the forecast against the station",
 }
 

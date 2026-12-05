@@ -24,7 +24,7 @@ import { useClock } from "@/lib/clock"
 import {
   getMap, onStyleReady, onWeather, refreshSky, setLampWeather, shownSky,
 } from "@/lib/map/engine"
-import { GroundLayer, WET_LAYER, placeWeather, type GroundFrame } from "@/lib/weather/ground"
+import { GroundLayer, WET_LAYER, placeWeather, type Camera, type GroundFrame } from "@/lib/weather/ground"
 import {
   CLEAR, RAIN_TUNING, clearSkyFor, conditionsOf, groundFor, isClear, lampsFor, lightningFor, mixConditions, rainFor, rainTuningOf,
   sunlightFor, weatherLight, weatherSky, weatherWord, type Conditions, type RainTuning, type Weather,
@@ -238,7 +238,25 @@ lightning.area = () => {
   const p = map.getPadding()
   return { x0: (p.left ?? 0) / w, x1: 1 - (p.right ?? 0) / w, y0: (p.top ?? 0) / h, y1: 1 - (p.bottom ?? 0) / h }
 }
-const layer = new GroundLayer(frame, (c) => { rain.setCamera(c); lightning.setCamera(c) })
+// Others that draw over the map in the weather's camera (the snow, lib/snow) listen here, and
+// put their canvases in place when the weather does.
+const cameraListeners = new Set<(c: Camera) => void>()
+const placeListeners = new Set<(mapCanvas: HTMLCanvasElement) => void>()
+export function onWeatherCamera(fn: (c: Camera) => void) {
+  cameraListeners.add(fn)
+  return () => { cameraListeners.delete(fn) }
+}
+export function onWeatherPlace(fn: (mapCanvas: HTMLCanvasElement) => void) {
+  placeListeners.add(fn)
+  const map = getMap()
+  if (map?.getCanvas()?.isConnected) fn(map.getCanvas())
+  return () => { placeListeners.delete(fn) }
+}
+const layer = new GroundLayer(frame, (c) => {
+  rain.setCamera(c)
+  lightning.setCamera(c)
+  for (const fn of cameraListeners) fn(c)
+})
 let lastWet = -1
 
 function frame(): GroundFrame | null {
@@ -354,6 +372,7 @@ export function startWeatherMap() {
       const map = getMap()
       if (!map) return
       placeWeather(map, layer)
+      for (const fn of placeListeners) fn(map.getCanvas()) // under the rain
       rain.attach(map.getCanvas())
       lightning.attach(rain.canvas) // over the rain too, so a flash lights the drops
       lastWet = -1

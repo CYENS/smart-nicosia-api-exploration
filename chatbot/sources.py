@@ -769,6 +769,8 @@ TOOL_SOURCES: dict[str, tuple[str, ...]] = {
                      "model_cams_europe", "model_cams_global"),
     "forecast_at": ("open_meteo", "open_meteo_marine", "open_meteo_air", "cyprus_places", "terrain_tiles",
                     "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
+    "get_snow": ("met_stations", "twin_memory", "open_meteo_bucket", "model_ecmwf_ifs", "terrain_tiles",
+                 "cyprus_places", "open_meteo"),
     "forecast_vs_measured": ("met_stations", "twin_memory", "open_meteo_previous_runs",
                              "model_ecmwf_ifs", "model_meteofrance_arpege_europe", "model_dwd_icon_eu_native", "model_ncep_gfs013"),
     "whats_on_tonight": ("duty_pharmacies", "dls_addresses", "visit_cyprus", "openstreetmap"),
