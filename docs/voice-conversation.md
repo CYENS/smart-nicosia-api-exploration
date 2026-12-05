@@ -80,7 +80,7 @@ every number still comes from a tool.
   module), `fake.py` a deterministic stand-in for tests and checks.
 - `service.py` holds the provider, the limits (`limits.py`, per request and per person), the
   daily cap and the per-exchange ledger (`usage.py`), the admin's settings (`config.py`, kept in
-  `data/voice_settings.json`) and the names to listen for (`hints.py`).
+  `voice_settings.json` beside the twin's memory, so in Docker it is on the `data/memory` volume and a deploy keeps it) and the names to listen for (`hints.py`).
 - `livekit_agent.py` & `text.py` (optional `livekit` mode): a LiveKit Agents worker (`uv run
   chatbot-livekit dev` locally, or auto-started by `deploy/entrypoint.sh` in Docker when
   `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` are set). It uses Krisp BVC,

@@ -14,7 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from chatbot.settings import Settings, livekit_krisp
-from chatbot.voice.config import PATH, VOICE_ID, ConfigError, ConfigStore, VoiceConfig, changed
+from chatbot.voice.config import VOICE_ID, ConfigError, ConfigStore, VoiceConfig, changed, settings_path
 from chatbot.voice.hints import hints as name_hints
 from chatbot.voice.limits import VoiceLimits
 from chatbot.voice.provider import LANGUAGES, Clip, Provider, VoiceError, iso639_1
@@ -52,18 +52,18 @@ class Voice:
     def from_settings(cls, settings: Settings) -> Voice:
         if settings.voice == "fake":
             from chatbot.voice.fake import FakeProvider
-            return cls(FakeProvider(), settings, config_path=PATH)
+            return cls(FakeProvider(), settings, config_path=settings_path())
         if settings.voice == "elevenlabs":
             key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
             if not key:
-                return cls(None, settings, config_path=PATH, reason="Talking needs a speech key "
+                return cls(None, settings, config_path=settings_path(), reason="Talking needs a speech key "
                            "on the server (ELEVENLABS_API_KEY). Typing works as usual.")
             from chatbot.voice.elevenlabs import BASE_URL, ElevenLabs
             return cls(ElevenLabs(key, stt_model=settings.voice_stt_model,
                                   tts_model=settings.voice_tts_model,
                                   base_url=os.environ.get("ELEVENLABS_BASE_URL") or BASE_URL), settings,
-                       config_path=PATH)
-        return cls(None, settings, config_path=PATH,
+                       config_path=settings_path())
+        return cls(None, settings, config_path=settings_path(),
                    reason="Talking is not set up on this server. Typing works as usual.")
 
     # -- what an admin can change ----------------------------------------------------------
