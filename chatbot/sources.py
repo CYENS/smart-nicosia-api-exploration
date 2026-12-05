@@ -258,7 +258,7 @@ SOURCES: tuple[Source, ...] = (
         licence="WMO WIS2 core data: free and unrestricted, attribution requested",
         licence_url="https://wis2-gdc.weather.gc.ca/collections/wis2-discovery-metadata/items/"
                     "urn:wmo:md:cy-dom:weather.prediction.deterministic.local",
-        refresh="One run a day seen (00 UTC, ready about 06:10 UTC); asked for once an hour",
+        refresh="Two runs a day (00 and 12 UTC, ready about 06:10 and 18:10 UTC); asked for once an hour",
         credit="Model: Cyprus Department of Meteorology WRF"),
     Source(
         "model_dwd_ewam", "DWD EWAM wave model", "EWAM", "Deutscher Wetterdienst (DWD)",
