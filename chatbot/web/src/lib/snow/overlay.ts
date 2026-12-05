@@ -61,7 +61,10 @@ function attach(ctx: OverlayContext) {
     const sh = ctx.shown()
     setWorkspaceSnow({ at: ctx.moment(), model: sh.model && SNOW_MODELS.has(sh.model) ? sh.model : null })
   }
+  // Each call is numbered: a slow reply for an earlier moment never overwrites a newer one's words.
+  let asked = 0
   const words = async () => {
+    const mine = ++asked
     const sh = ctx.shown()
     const model = sh.model && SNOW_MODELS.has(sh.model) ? sh.model : null
     if (!useWeatherMap.getState().on) {
@@ -71,7 +74,7 @@ function attach(ctx: OverlayContext) {
     }
     setOverlayHint(ID, null)
     const a = await snowAnswerAt(ctx.moment(), model)
-    if (!alive) return
+    if (!alive || mine !== asked) return
     if (a?.state === "snowing") {
       const from = a.basis === "measured" ? "measured" : a.model ? `from ${a.model.label}` : null
       setOverlayLegend(ID, `Snow falls${a.snow_line_m ? ` above ${a.snow_line_m.toLocaleString("en-GB")} m` : ""}${from ? `, ${from}` : ""}`)
