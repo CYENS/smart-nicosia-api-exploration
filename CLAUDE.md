@@ -116,6 +116,13 @@ npm run build                     # writes chatbot/static (committed, see below)
   `?near=`) and `find_webcams`. The twin never stores or proxies a picture. The page side is
   `lib/webcams/` and `components/webcams/` (a Layers row under Environment, the gallery on Alt 8)
   ([docs/webcams.md](docs/webcams.md)).
+- `chatbot/snow/` is snow on Cyprus: the one rule for where snow falls (`rule.py`: the wet bulb on
+  the real ground at or below 1 °C where precipitation falls), and the answer for a moment
+  (`service.py`): measured at the mountain stations, modelled or forecast from the kept runs on the
+  terrain lattice, or unknown; `/api/snow`, `/api/snow/at`, `/api/snow/run` and the chat's
+  `get_snow`. On the page, `lib/snow/` lets flakes fall over the snowing ground at the clock's
+  moment (its own canvas, fed the weather layer's camera), with the Outside card's line, Falling
+  snow in the Weather workspace and the trial in the weather settings ([docs/snow.md](docs/snow.md)).
 - `chatbot/web/src/lib/registries/` is where page features plug in instead of editing shared
   files: workspaces (opened from the Layers sheet, Ctrl K and Alt and a number), topics (the
   chips, four at most, and sections on their cards), the Layers sheet's system layer rows,
