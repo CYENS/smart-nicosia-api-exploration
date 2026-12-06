@@ -109,7 +109,8 @@ def test_no_lightning_is_an_answer(tmp_path, fake, events):
 
 
 def test_it_is_registered_with_its_sources_and_the_prompt_names_it():
-    assert DOMAINS[-1].__name__ == "chatbot.tools.satellite"
+    names = [d.__name__ for d in DOMAINS]  # appended at the end; only the webcams' domain came after it
+    assert names[names.index("chatbot.tools.satellite") + 1:] == ["chatbot.tools.webcams"]
     assert "satellite_map" in SCHEMAS
     assert sources.TOOL_SOURCES["satellite_map"][0] == "eumetsat_view"
     src = sources.BY_ID["eumetsat_view"]
