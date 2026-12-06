@@ -62,17 +62,34 @@ were considered and not used: a paint expression that reads features (as the 3D 
 ramp does) is worked again from its tiles whenever the state changes, and the light changes many
 times a minute at dusk; plain values set where they changed are cheaper and as smooth.
 
-### Labels across the switch
+### Labels across the evening and the morning
 
 A label's letters and halo can't simply be mixed from night's (light on dark) to day's (dark on
-light): halfway, both would be the same grey. So the switch happens in three steps while the
-ground is dark, between the sun 6.5° and 4.5° down under a clear sky (around civil dusk, the "Dark
-at" of the readouts): the letters go white on night's halo, the halo goes white under the white
-letters (a bolder word on the dark ground), and the letters darken to day's. Before the switch,
-in the evening, day's halo turns from faint (or none: Liberty's road names have none) into a solid
-light one as the ground darkens. The tests measure every label's legibility (its letters against
-its halo, or the two together against the ground) at every point of the dusk: never under 4:1
-under a clear sky, 3.5:1 in any weather, and 7:1 or more away from the switch.
+light): halfway, both would be the same grey. So they go over where the ground itself is half way,
+mid-grey, where a dark letter and a light letter read about equally: when the palette is about
+half way (`day` 0.5), two to four minutes after sunset under a clear sky, earlier under cloud. "Dark
+at" in the readouts stays civil dusk; it is not the moment the labels change.
+
+- As the evening ground darkens towards the middle, day's letters deepen to near black; past it,
+  night's letters, white at first, pale to their own colour as the ground goes on to night.
+- The halo is the ground's own colour, leaned a little away from the letters (lighter under dark
+  letters, darker under light ones): a soft edge, never a plate. By full day and full night it is
+  the halo the style publishes.
+- The crossing itself takes about two minutes of the evening: the letters pass through the
+  ground's grey while their opacity dips to a quarter, so they fade out dark and back in light.
+
+The tests measure every label's legibility (its letters against its halo, or the two together
+against the ground) at every point of the day and the night outside those two minutes: 4.5:1 or
+better for place and street names in clear, overcast, downpour, dusty and foggy weather (water
+names, faint by design, 3:1), and a halo never more than 2.2:1 from the ground between full day
+and full night. The dusk of 8 December every three minutes, tilted and flat, clear and overcast,
+and over the island:
+
+![The dusk of 8 December every 3 minutes, tilted, clear](screenshots/map-light/dusk3-tilted-clear.png)
+
+![The same, overcast](screenshots/map-light/dusk3-tilted-overcast.png)
+
+![The same, flat, clear](screenshots/map-light/dusk3-flat-clear.png)
 
 ### Everything else that had a night and a day
 
@@ -142,8 +159,13 @@ moon brightens the night and cloud takes that away.
 - **Between moments the light glides**: across a played step in the step's own time (650 ms at 1×,
   81 ms at 8×), 260 ms for a move of the clock by hand, a second and a half for the live minutes.
   A jump of more than six hours is a new scene, set at once.
+- **Never faster than a second and a half**: a full swing of the palette between night and day
+  never takes less, whatever the clock's speed. Played at 8× through dusk (a whole dusk in a
+  quarter of a second of clock steps), the light trails the clock a little, moving at most a
+  fifteen-hundredth of the way each millisecond, and catches up when the clock stops or the day
+  or night it reaches holds still. At 1× a dusk takes about two seconds and is never held back.
 - **Reduced motion**: the light still follows the time (it is state, not decoration), but a jump of
-  the clock sets it at once, with no sweep.
+  the clock sets it at once, with no sweep (and no trailing: each played step is set as it comes).
 - **Compare** shows one light, the clock's main moment's (one map can only have one), and each side
   its own street lights: the lamps light up if either moment's light has them on, and each side of
   the swipe shows its own moment's lamps.
@@ -162,7 +184,7 @@ between day and night across Cyprus would be true but too narrow to see.
 ## Saying what the light is
 
 - The now line, the topic cards and the environment's sun keep "Dark at" and "Light at": civil
-  dusk and dawn, when the map has just reached its night look and the labels switch.
+  dusk and dawn, when the map has all but reached its night look.
 - The Map light control says the light at the clock's moment: "Golden hour, the sun 3° up. Dark at
   17:06".
 - The Outside card has **The day's light**: a strip of the clock's day at Nicosia with its moment
@@ -184,11 +206,15 @@ between day and night across Cyprus would be true but too narrow to see.
 ## Limits
 
 - The mobility count badges and the street rules' sign icons are images drawn for each side; they
-  change over in the middle of the switch, while the ground is dark.
+  change over in the middle of the labels' crossing.
 - The legends in panels (the 3D city's height ramp, the environment's ramps) show the side the map
   is on, not a blend.
-- Between the sun setting and the switch, day's labels wear solid light halos on the darkening
-  ground for ten minutes or so: the price of a label that reads throughout.
+- For the two minutes of the crossing the labels fade to a quarter and pass through the ground's
+  grey: they are faint, on purpose, rather than unreadable plates.
+- A moment outside the clock's reach (more than 62 days back, `#/t/2026-06-21T19:00` today) is
+  clamped to the edge of the reach, and the page's requests for it (`/api/overview`, `/api/lamps`)
+  can answer 400 because the edge has moved on a little by the time they are sent. This was so
+  before this change (the lamps were asked for whenever the sun was 6° down then, 2° up now).
 - MapLibre lights the 3D buildings with one light and a fixed ambient: no shadows, and no skylight
   on roofs.
 - City light under low cloud (the orange glow of an overcast city night) is not drawn.

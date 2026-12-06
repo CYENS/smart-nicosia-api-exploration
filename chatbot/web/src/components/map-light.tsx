@@ -49,7 +49,10 @@ export function MapLightToggle({ labelledBy, className }: { labelledBy: string; 
   const mode = useMapUi((s) => s.basemapMode)
   return (
     <ToggleGroup
+      // Named twice over: Base UI drops aria-labelledby inside a Field, so the group's own name
+      // is said outright too.
       aria-labelledby={labelledBy}
+      aria-label="Map light"
       variant="outline"
       size="sm"
       spacing={0}

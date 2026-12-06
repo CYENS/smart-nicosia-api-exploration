@@ -54,7 +54,7 @@ function MapSection() {
   return (
     <Section title="Map">
       <FieldGroup className="gap-4">
-        <Field>
+        <Field aria-labelledby="basemap-label">
           <FieldLabel id="basemap-label">Map light</FieldLabel>
           <MapLightToggle labelledBy="basemap-label" className="w-full" />
           <FieldDescription aria-live="polite">{description}</FieldDescription>
