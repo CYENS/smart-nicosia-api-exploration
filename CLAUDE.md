@@ -70,7 +70,11 @@ npm run build                     # writes chatbot/static (committed, see below)
   fields of `PROVIDERS` in `weather_forecast.py` ([docs/forecast-fields.md](docs/forecast-fields.md)).
 - `collector/interpret.py` is the one place that turns raw readings into meaning (a lamp is on
   only if it reported in the last 70 minutes, and so on). Reuse it; never reinterpret elsewhere.
-- `chatbot/web/src/lib/map/engine.ts` draws everything on the map; `lib/chat.ts` handles the
+- `chatbot/web/src/lib/map/engine.ts` draws everything on the map; `lib/map/light.ts` is its light
+  (the real sun, moon and weather of the clock's moment, continuous: no switch between day and
+  night) and `lib/map/basemap.ts` the one base map whose colours follow it; a feature with night
+  and day colours uses `themedPaint`, or `sideColour` and `onSide` for colours it works out itself
+  ([docs/map-light.md](docs/map-light.md)); `lib/chat.ts` handles the
   stream and the stage; `lib/inspector.ts` the open thing; `lib/deeplink.ts` the URL;
   `lib/clock.ts` the city clock (the moment the whole twin shows, ranges, playback, compare);
   `components/shell/` holds the calm layout (the ask bar, the topic chips and card, the now line,
