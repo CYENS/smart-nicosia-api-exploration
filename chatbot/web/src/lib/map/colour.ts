@@ -162,7 +162,7 @@ export function noTone(t: Tone) {
   return t.warm === 0 && t.blue === 0 && t.grey === 0 && t.dim === 0 && t.dust === 0 && t.fog === 0 && t.silver === 0
 }
 
-const GOLD: [number, number, number] = [1, 0.84, 0.64] // the low sun, as a multiplier of linear light
+const GOLD: [number, number, number] = [1, 0.78, 0.5] // the low sun, as a multiplier of linear light
 const DUST: Lab = toLab([0.8, 0.69, 0.49, 1])
 
 export function tone(c: RGBA, t: Tone): RGBA {
@@ -176,7 +176,7 @@ export function tone(c: RGBA, t: Tone): RGBA {
   }
   let [L, a, b] = toLab(col)
   if (t.blue > 0) { a -= 0.012 * t.blue; b -= 0.05 * t.blue; L *= 1 - 0.06 * t.blue }
-  if (t.silver > 0) { a -= 0.004 * t.silver; b -= 0.018 * t.silver; L += 0.025 * t.silver }
+  if (t.silver > 0) { a -= 0.006 * t.silver; b -= 0.024 * t.silver; L += 0.05 * t.silver }
   if (t.grey > 0) { a *= 1 - t.grey; b *= 1 - t.grey }
   if (t.dim > 0) L *= 1 - t.dim
   if (t.dust > 0) { L = lerp(L, DUST[0], t.dust * 0.5); a = lerp(a, DUST[1], t.dust); b = lerp(b, DUST[2], t.dust) }

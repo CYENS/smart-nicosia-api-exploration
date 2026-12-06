@@ -155,7 +155,7 @@ export function mapLight(sky: SkyLike, air: Air = CLEAR_AIR, held: "night" | "da
   const ink = smoothstep(INK_FROM, INK_TO, exposure)
   const shade = shadeOf(air), grey = greyOf(air)
   const tone: Tone = {
-    warm: 0.55 * smoothstep(12, 1, alt) * smoothstep(-4, 0, alt) * (1 - 0.9 * shade),
+    warm: 0.75 * smoothstep(12, 1, alt) * smoothstep(-4, 0, alt) * (1 - 0.9 * shade),
     blue: 0.8 * smoothstep(-0.5, -4, alt) * smoothstep(-13, -7, alt) * (1 - 0.7 * grey),
     grey: 0.55 * grey,
     dim: (0.2 * air.rain + 0.1 * air.storm) * (0.3 + 0.7 * day),
@@ -221,9 +221,13 @@ function colourCurve(stops: [number, string][]) {
   }
 }
 
-// The sun's colour by its height: white high up, gold, then red as it sets.
-const SUN_COLOUR = colourCurve([[-4, "#d98a7a"], [0.5, "#ff9b5e"], [3, "#ffbf82"], [9, "#ffe1b8"], [20, "#fff8ee"]])
+// The sun's colour by its height: white high up, gold low down, rose as it sets; no deeper than
+// the gold the ground takes (MapLibre multiplies the buildings' colours by it).
+const SUN_COLOUR = colourCurve([[-4, "#dcb4b2"], [0.5, "#ffd7b0"], [3, "#ffdfbd"], [9, "#ffeacf"], [20, "#fff8ee"]])
 const NIGHT_LIGHT = parseColour("#a9bdf0")!
+// A full moon high up: a paler, brighter light. (MapLibre's intensity is contrast between lit and
+// shaded faces, not brightness: the moon brightens the buildings by its colour.)
+const MOON_LIGHT = parseColour("#d4e0ff")!
 
 // MapLibre's one light, for the 3D buildings: the sun while it is up (warm when low), handing
 // over in the few degrees below the horizon to the moon (brighter the fuller it is) or, with no
@@ -232,17 +236,20 @@ export function lightFor(sky: SkyLike): Light3d {
   const { sun, moon } = sky
   const sunW = smoothstep(-6, -1, sun.altitude)
   const alt = Math.max(sun.altitude, 0.5)
-  const sunDir = toVec(sun.bearing, clamp(90 - alt, 4, 87))
+  // Never quite from the horizon: MapLibre lights a roof only from its light, with no sky above it,
+  // so a grazing sun would leave every roof dark.
+  const sunDir = toVec(sun.bearing, clamp(90 - alt, 4, 80))
   const sunI = clamp(0.28 + alt / 120, 0.3, 0.55)
   const up = smoothstep(-1, 2, moon.altitude)
   const moonDir = toVec(moon.bearing, clamp(90 - Math.max(moon.altitude, 0), 8, 86))
   const nightDir = slerp(toVec(200, 70), moonDir, up)
-  const nightI = lerp(0.13, 0.16 + 0.26 * moon.lit, up)
+  const nightI = lerp(0.13, 0.13 + 0.14 * moon.lit, up)
+  const nightColour = mix(NIGHT_LIGHT, MOON_LIGHT, up * moon.lit)
   const [azimuth, polar] = fromVec(slerp(nightDir, sunDir, sunW))
   return {
     anchor: "map",
     position: [1.4, Math.round(azimuth * 10) / 10, Math.round(polar * 10) / 10],
-    color: cssColour(mix(NIGHT_LIGHT, SUN_COLOUR(sun.altitude), sunW)),
+    color: cssColour(mix(nightColour, SUN_COLOUR(sun.altitude), sunW)),
     intensity: Math.round(lerp(nightI, sunI, sunW) * 1000) / 1000,
   }
 }

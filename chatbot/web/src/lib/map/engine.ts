@@ -337,8 +337,8 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
     state, clock, setCity3d, setBasemapMode, // and what the map draws, for the same
     // The light at any moment (an instant, or Nicosia wall time "2026-06-21T20:15"), whatever the
     // clock says, until the clock next moves; and the light on show.
-    sky: (t: number | string, ms = 0) => showSky(typeof t === "number" ? new Date(t) : nicosiaWallToDate(t), ms),
-    light: () => ({ ...lightNow, sun: shown.sun, moon: shown.moon, at: shown.at.toISOString() }),
+    sky: (t: number | string, ms = 0) => { skyPinned = true; showSky(typeof t === "number" ? new Date(t) : nicosiaWallToDate(t), ms) },
+    light: () => ({ ...lightNow, sun: shown.sun, moon: shown.moon, at: shown.at.toISOString(), air: weatherHooks.air() }),
   }
   // Zoom, the 3D view and the compass are the page's own (components/shell/map-controls.tsx);
   // the scale sits with the credits in the bottom-right corner.
@@ -394,7 +394,7 @@ export function initMap(container: HTMLElement, camera?: Camera | null) {
   // The sky moves on: every 20 seconds the light follows, gliding.
   setInterval(() => {
     setUi({ skyNow: skyAt(new Date()) })
-    if (clock.at === null) showSky(new Date(), 1500)
+    if (clock.at === null && !skyPinned) showSky(new Date(), 1500)
   }, 20e3)
   // A comparison is divided where the swipe is on screen: the camera moving moves the line
   // through the city.
@@ -623,6 +623,7 @@ export function setBasemapMode(mode: "auto" | Basemap) {
 
 let shown: Sky = skyAt(new Date())
 let lightNow: MapLight = mapLight(shown)
+let skyPinned = false // a browser check set the light's moment (__twin.sky): the live minutes leave it
 let compareLamps = 0 // the street lights at the other moment of a comparison
 const lightSinks = new Set<(l: MapLight) => void>()
 
@@ -2278,6 +2279,7 @@ function splitSoon() {
 // chart's time line follow.
 export function setClockView(at: number | null, compare: number | null, glideMs = 260) {
   const moved = at !== clock.at
+  if (moved) skyPinned = false
   clock.at = at
   clock.compare = compare
   if (!map) return
