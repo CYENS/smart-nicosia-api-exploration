@@ -98,7 +98,7 @@ test("no step anywhere: a minute of the clock moves the light only a little", ()
       const l = mapLight(sky)
       if (prev) {
         assert.ok(Math.abs(l.day - prev.day) < 0.05, `${day} +${m} min palette`)
-        assert.ok(Math.abs(l.ink - prev.ink) < 0.25, `${day} +${m} min labels`)
+        assert.ok(Math.abs(l.ink - prev.ink) < 0.8, `${day} +${m} min labels`) // the crossing is quick: two minutes
         assert.ok(Math.abs(l.lamps - prev.lamps) < 0.2, `${day} +${m} min lamps`)
       }
       const light = lightFor(sky)
@@ -252,33 +252,70 @@ test("by full day the base map is Liberty as published; by night, the console's 
   assert.equal(value(paints, "base/street-glow".slice(5), "line-opacity", day)?.toString(), ["interpolate", ["linear"], ["zoom"], 12, 0, 14, 0, 15, 0, 16, 0, 17, 0, 18, 0].toString())
 })
 
-test("labels stay readable at every point of the blend, in any weather", () => {
+// The labels as the map draws them, at a light: letters, halo, the ground under them, and the
+// letters' opacity (the share of their own they have through the crossing).
+function labelAt(paints: PaintPlan[], label: string, under: string, l: MapLight) {
+  const ground = col(value(paints, under, under === "background" ? "background-color" : "fill-color", l))
+  const text = col(value(paints, label, "text-color", l)), halo = col(value(paints, label, "text-halo-color", l))
+  const opacity = value(paints, label, "text-opacity", l) as number
+  return { ground, text, halo, opacity }
+}
+const LABELS: [string, string][] = [["label_city", "background"], ["highway-name-minor", "background"], ["water_name_point_label", "water"]]
+const WEATHERS: Air[] = [CLEAR_AIR, air(overcast), air(downpour), air(dusty), air(foggy)]
+
+test("labels read at every point of the day and the night, in any weather", () => {
   const { paints } = basePlan(STYLE)
-  const labels: [string, string][] = [["label_city", "background"], ["highway-name-minor", "background"], ["water_name_point_label", "water"]]
-  for (const a of [CLEAR_AIR, air(overcast), air(downpour), air(dusty), air(foggy)]) {
-    for (const [label, under] of labels) {
+  for (const a of WEATHERS) {
+    for (const [label, under] of LABELS) {
       let worst = Infinity, at = 0
       for (let alt = 15; alt >= -20; alt -= 0.02) {
         const l = light(alt, a)
-        const ground = col(value(paints, under, under === "background" ? "background-color" : "fill-color", l))
-        const text = col(value(paints, label, "text-color", l)), halo = col(value(paints, label, "text-halo-color", l))
+        if (l.ink > 0.04 && l.ink < 0.96) continue // the crossing itself: the letters fade out and back in
+        const { ground, text, halo } = labelAt(paints, label, under, l)
         const e = legibility(text, halo, ground)
         if (e < worst) { worst = e; at = alt }
       }
-      const need = label.startsWith("water") ? 3 : a === CLEAR_AIR ? 4 : 3.5
+      const need = label.startsWith("water") ? 3 : 4.5
       assert.ok(worst >= need, `${label} in ${JSON.stringify(a).slice(0, 40)}: ${worst.toFixed(2)} at ${at.toFixed(2)}°`)
     }
   }
 })
 
-test("the labels switch only while the ground is dark", () => {
+test("a label's halo is never a plate: it keeps close to the ground between full day and full night", () => {
+  const { paints } = basePlan(STYLE)
+  for (const a of WEATHERS) {
+    for (let alt = 15; alt >= -20; alt -= 0.05) {
+      const l = light(alt, a)
+      if (l.ground > 0.85 || l.ground < 0.03) continue // by full day and night, the halos the style publishes
+      for (const [label, under] of LABELS) {
+        const { ground, halo } = labelAt(paints, label, under === "water" ? "background" : under, l)
+        assert.ok(contrast(halo, ground) < 2.2, `${label} at ${alt.toFixed(2)}°: halo ${contrast(halo, ground).toFixed(2)}:1 against the ground`)
+      }
+    }
+  }
+})
+
+test("the labels cross over at the middle of the palette, quickly and quietly", () => {
   const { paints } = basePlan(STYLE)
   for (let alt = 10; alt >= -20; alt -= 0.05) {
     const l = light(alt)
     if (l.ink <= 0 || l.ink >= 1) continue
-    assert.ok(l.exposure >= INK_FROM && l.exposure <= INK_TO)
-    const ground = col(value(paints, "background", "background-color", l))
-    assert.ok(luminance(ground) < 0.02, `ground ${luminance(ground)} at ${alt}`)
+    assert.ok(l.ground >= INK_FROM && l.ground <= INK_TO)
+    const { opacity } = labelAt(paints, "label_city", "background", l)
+    if (l.ink > 0.3 && l.ink < 0.7) assert.ok(opacity < 0.5, "the letters fade as they cross")
+  }
+  // A minute or two of the evening, a few minutes after sunset, in December and in June.
+  for (const d of ["2026-12-21", "2026-06-21"]) {
+    let from = 0, to = 0
+    for (let s = 12 * 3600; s < 24 * 3600; s += 10) {
+      const l = mapLight(skyAt(new Date(wall(`${d}T00:00`).getTime() + s * 1000)))
+      if (!from && l.ink < 1) from = s
+      if (!to && l.ink <= 0) { to = s; break }
+    }
+    const sunset = dayTimes(wall(`${d}T12:00`)).sunset!
+    const after = (wall(`${d}T00:00`).getTime() + from * 1000 - sunset.getTime()) / 60e3
+    assert.ok(to - from <= 240, `${d}: the crossing takes ${(to - from) / 60} minutes`)
+    assert.ok(after > 0 && after < 15, `${d}: it starts ${after.toFixed(1)} minutes after sunset`)
   }
 })
 

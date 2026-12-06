@@ -60,6 +60,17 @@ export function skyAt(at: Date, lat = LAT, lon = LON): Sky {
   }
 }
 
+// The sun and the moon alone, for the light at many moments in a row (no times of the day).
+export function sunMoonAt(at: Date, lat = LAT, lon = LON) {
+  const s = SunCalc.getPosition(at, lat, lon)
+  const m = SunCalc.getMoonPosition(at, lat, lon)
+  const ill = SunCalc.getMoonIllumination(at)
+  return {
+    sun: { altitude: s.altitude * DEG, bearing: bearing(s.azimuth) },
+    moon: { altitude: m.altitude * DEG, bearing: bearing(m.azimuth), lit: ill.fraction },
+  }
+}
+
 // A value made for each part of the day, at the sky's place between them.
 export function byTone<T>(sky: { tone: number }, table: Record<Period, T>, mix: (a: T, b: T, t: number) => T): T {
   const p = Math.min(3, Math.max(0, sky.tone))

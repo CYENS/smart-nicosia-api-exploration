@@ -184,35 +184,50 @@ export function tone(c: RGBA, t: Tone): RGBA {
   return fromLab([L, a, b], col[3])
 }
 
-// -- labels across the switch between night and day ---------------------------------------------------
+// -- labels across the evening and the morning ------------------------------------------------------
 
 // A label's letters and halo can't simply be mixed from night's (light on dark) to day's (dark on
-// light): halfway, both would be the same grey. So the switch goes in three steps, with the
-// ground dark: the letters go white (still on night's halo), the halo goes white under the white
-// letters (a bolder word against the dark ground), and then the letters darken to day's. Each
-// step keeps one edge sharp. `k` is 0 at night and 1 by day.
-export const LETTERS = "#f6f9fc" // the white the letters and halo pass through
+// light): halfway both would be the same grey. So they go over where the ground itself is half
+// way, mid-grey, a few minutes after sunset, and quickly:
+// - as the evening ground darkens towards that, day's letters deepen to near black; past it, as it
+//   darkens on towards night, night's letters, white at first, pale to their own colour;
+// - the halo is the ground's own colour, leaned a little away from the letters (lighter under dark
+//   letters, darker under light ones): a soft edge, never a plate. By full day and full night it is
+//   the halo the style publishes;
+// - the crossing itself takes a minute or two of the evening, the letters passing through the
+//   ground's grey while their opacity dips (`labelFade`), so they fade out dark and back in light.
+// `ink` is 0 at night and 1 by day, `ground` how light the ground is (0 navy, 1 cream), and
+// `groundColour` the ground's colour now (lib/map/light.ts).
+export type LabelLight = { ink: number; ground: number; groundColour: RGBA }
+
 const WHITE: RGBA = [246 / 255, 249 / 255, 252 / 255, 1]
+const NEAR_BLACK: RGBA = [10 / 255, 13 / 255, 19 / 255, 1]
+const smooth = (e0: number, e1: number, v: number) => { const t = clamp01((v - e0) / (e1 - e0)); return t * t * (3 - 2 * t) }
+const opaque = (c: RGBA): RGBA => [c[0], c[1], c[2], 1]
 
-const third = (k: number, i: number) => clamp01(k * 3 - i)
-
-export function inkText(night: RGBA, day: RGBA, k: number): RGBA {
-  if (k <= 1 / 3) return mix(night, WHITE, third(k, 0))
-  if (k < 2 / 3) return WHITE
-  return mix(WHITE, day, third(k, 2))
+export function labelText(night: RGBA, day: RGBA, L: LabelLight): RGBA {
+  const deep = smooth(0.85, 0.4, L.ground)
+  const pale = smooth(0.02, 0.15, L.ground)
+  const d = deep > 0 ? mix(day, NEAR_BLACK, deep) : day
+  const n = pale > 0 ? mix(night, WHITE, pale) : night
+  if (L.ink >= 1) return d
+  if (L.ink <= 0) return n
+  return mix(n, d, L.ink)
 }
 
-// `ground` is how light the map's ground is (lib/map/light.ts `ground`): as the ground darkens
-// in the evening, day's halo (often faint, or none: Liberty's road names have none, relying on
-// the light ground) turns into a solid light one, so day's dark letters keep their edge on the
-// darkening map until the switch.
-export function inkHalo(night: RGBA, day: RGBA, k: number, ground = 1): RGBA {
-  if (k <= 1 / 3) return night
-  const dusk = 1 - clamp01((ground - 0.7) / 0.28)
-  const dayHalo = dusk > 0 ? mix(day, WHITE, dusk * dusk * (3 - 2 * dusk)) : day
-  const white: RGBA = [WHITE[0], WHITE[1], WHITE[2], Math.max(dayHalo[3], night[3])]
-  if (k < 2 / 3) return mix(night, white, third(k, 1))
-  return mix(white, dayHalo, third(k, 2))
+export function labelHalo(night: RGBA, day: RGBA, L: LabelLight): RGBA {
+  const lean = 0.5 * Math.abs(2 * L.ink - 1)
+  const pole = L.ink >= 0.5 ? WHITE : opaque(night)
+  const soft = mix(opaque(L.groundColour), pole, lean)
+  const byDay = smooth(0.88, 1, L.ground), byNight = smooth(0.03, 0, L.ground)
+  if (byDay > 0 && L.ink >= 1) return mix(soft, day, byDay)
+  if (byNight > 0 && L.ink <= 0) return mix(soft, night, byNight)
+  return soft
+}
+
+// The letters' opacity through the crossing, as a share of their own: a short dip to a quarter.
+export function labelFade(ink: number) {
+  return 1 - 3 * ink * (1 - ink)
 }
 
 // Which side of the switch a pair of colours is on: letters (light at night, dark by day), a

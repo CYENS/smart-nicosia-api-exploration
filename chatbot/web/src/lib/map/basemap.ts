@@ -1,6 +1,6 @@
 import type { StyleSpecification, LayerSpecification } from "maplibre-gl"
 
-import { cssColour, inkHalo, inkOf, inkText, mix, parseColour, tone, type RGBA } from "./colour.ts"
+import { cssColour, inkOf, labelFade, labelHalo, labelText, mix, parseColour, tone, type RGBA } from "./colour.ts"
 import type { MapLight } from "./light.ts"
 
 /* The base map: one map whose colours follow the light (lib/map/light.ts), from Night (the
@@ -145,6 +145,7 @@ export type PaintPlan = {
   night: unknown
   day: unknown // as published: a value, or an expression of the zoom
   how: "colour" | "number" | "fade" | "lamps"
+  dip?: boolean // a label's letters: their opacity dips as they cross between night's and day's
 }
 
 export type BasePlan = { layers: LayerSpecification[]; paints: PaintPlan[] }
@@ -168,10 +169,14 @@ export function basePlan(style: StyleSpecification): BasePlan {
     if (l === STREET_GLOW) {
       paints.push({ layer: id, prop: "line-opacity", night: 0, day: 0, how: "lamps" })
     } else {
-      for (const [prop, night] of Object.entries(ruleFor(l))) {
+      const rule = ruleFor(l)
+      // Every label's letters fade out and back in as they cross from day's to night's.
+      if ("text-color" in rule && !("text-opacity" in rule)) rule["text-opacity"] = { fade: 1 }
+      for (const [prop, night] of Object.entries(rule)) {
         const day = paint[prop] ?? defaultOf(prop)
         if (day === undefined) continue
-        if (typeof night === "object") paints.push({ layer: id, prop, night: night.fade, day, how: "fade" })
+        const dip = prop === "text-opacity" && "text-color" in rule
+        if (typeof night === "object") paints.push({ layer: id, prop, night: night.fade, day, how: "fade", dip })
         else if (typeof night === "number") paints.push({ layer: id, prop, night, day, how: "number" })
         else paints.push({ layer: id, prop, night, day, how: "colour" })
       }
@@ -200,15 +205,15 @@ function eachOutput(value: unknown, f: (v: unknown) => unknown): unknown {
 // (`ink`); the rest goes with the palette (`day`) and takes the light's colour (`tone`).
 export function lightColour(night: RGBA, day: RGBA, light: MapLight, prop = ""): RGBA {
   const ink = inkOf(night, day, prop)
-  if (ink === "text") return inkText(night, day, light.ink)
-  if (ink === "halo") return inkHalo(night, day, light.ink, light.ground)
+  if (ink === "text") return labelText(night, day, light)
+  if (ink === "halo") return labelHalo(night, day, light)
   return tone(mix(night, day, light.day), light.tone)
 }
 
 export function paintAt(p: PaintPlan, light: MapLight, streets = 1): unknown {
   if (p.how === "lamps") return ["interpolate", ["linear"], ["zoom"], ...STREET_GLOW_OPACITY.map((v, i) => (i % 2 ? Math.round(v * streets * light.lamps * 1000) / 1000 : v))]
   if (p.how === "fade") {
-    const k = lerp(p.night as number, 1, light.day)
+    const k = lerp(p.night as number, 1, light.day) * (p.dip ? labelFade(light.ink) : 1)
     return eachOutput(p.day, (v) => (typeof v === "number" ? Math.round(v * k * 1000) / 1000 : v))
   }
   if (p.how === "number") {
