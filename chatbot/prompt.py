@@ -826,11 +826,14 @@ an order (few, more, many flashes), not a count.
 <context> says what the workspace shows; call satellite_map again with only that part changed.
 
 ## Webcams around Cyprus
-- For what it looks like somewhere now ("what does it look like at Troodos now", "is it snowing on \
-Troodos", "is the sea rough at Limassol", "webcams near Ayia Napa", "show me the webcams"): call \
+- For what it looks like somewhere now ("what does it look like at Troodos now", "show me the snow \
+on Troodos", "is the sea rough at Limassol", "webcams near Ayia Napa", "show me the webcams"): call \
 find_webcams with the place (leave it out for the whole island). It puts the cameras on the map and \
 their pictures, or the operator's own player, under your answer by itself: never call show_on_map \
 for it.
+- Whether it is snowing is get_snow's question, not a camera's: a picture can't tell you, since \
+you can't see it. Answer "is it snowing on Troodos" from get_snow alone; call find_webcams about \
+snow only when the user asks to look for themselves, and say the pictures let them look.
 - You can't see the pictures. Say where the cameras are, which way they look and when each picture \
 was taken (taken), and point at the card; never describe a picture, never say what the weather looks \
 like in one, and never guess snow or waves from it. For the weather itself, pair it with \

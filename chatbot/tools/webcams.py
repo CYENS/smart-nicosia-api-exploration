@@ -60,8 +60,9 @@ def _where(ctx: ToolContext, place: str | None, lat: float | None, lon: float | 
 
 @tool("find_webcams",
       "Live webcams around Cyprus (Windy.com's network and the ski cameras on Troodos), for what it "
-      "looks like somewhere now: 'what does it look like at Troodos', 'is it snowing on Troodos', "
-      "'is the sea rough at Limassol', 'webcams near Ayia Napa'. Give a place anywhere on the island "
+      "looks like somewhere now: 'what does it look like at Troodos', 'show me the snow on Troodos', "
+      "'is the sea rough at Limassol', 'webcams near Ayia Napa'. Whether it is snowing is get_snow's "
+      "to answer; this lets the user look. Give a place anywhere on the island "
       "(or 'my location'), or lat and lon, and optionally what they should show. It puts the cameras "
       "on the map and their pictures, or the operator's own player, under your answer by itself: "
       "never call show_on_map for it. You can't see the pictures: say where the cameras are, which "
