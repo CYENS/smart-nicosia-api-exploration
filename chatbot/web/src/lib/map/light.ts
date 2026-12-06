@@ -114,13 +114,15 @@ export function luxOf(sky: SkyLike, air: Air = CLEAR_AIR) {
 // Exposure, by log10 lux: a moonless night 0, a full moon 0.1, civil dusk 0.2, the sun 3° down
 // 0.45, sunset 0.78, the sun 5° up and higher 1.
 const EXPOSURE = curve([[-3.2, 0], [-2.1, 0.04], [-0.6, 0.1], [0.53, 0.2], [1.6, 0.45], [2.8, 0.78], [3.65, 1]])
-// The share of the way from the night palette to the day palette, by exposure: the ground stays
-// dark (the night palette lifted a touch) until the labels have switched, then lightens.
+// The share of the way from the night palette to the day palette, by exposure: most of it in the
+// twenty minutes after sunset, the night palette lifted a touch by a full moon.
 const DAY = curve([[0, 0], [0.1, 0.02], [0.28, 0.05], [0.47, 0.3], [0.78, 0.8], [1, 1]])
-// The labels' switch, by exposure: under a clear sky between the sun 6.5° and 4.5° down, around
-// civil dusk (the "Dark at" of the readouts).
-export const INK_FROM = 0.16
-export const INK_TO = 0.28
+// The labels go over where the ground is half way between night's navy and day's cream in
+// lightness, mid-grey, where dark letters and light letters read about equally: from `ground` 0.24
+// down to 0.15, two minutes of the evening a few minutes after sunset under a clear sky,
+// earlier under cloud (lib/map/colour.ts `labelText`). "Dark at" in the readouts stays civil dusk.
+export const INK_FROM = 0.15
+export const INK_TO = 0.24
 
 export type MapLight = {
   lux: number
@@ -130,6 +132,7 @@ export type MapLight = {
   lamps: number // the street lights that are on, 0 to 1
   moonlit: number // how much a clear moon lights the night, 0 to 1
   ground: number // how light the base map's ground is, 0 (night's navy) to 1 (day's cream)
+  groundColour: RGBA // the ground's colour now, for halos that follow it
   tone: Tone // the colour of the light
   held: "night" | "day" | null // the reader holds the map on Night or Day
 }
@@ -149,10 +152,9 @@ export function mapLight(sky: SkyLike, air: Air = CLEAR_AIR, held: "night" | "da
   const moonlit = clamp01(moonClear / 0.2) * smoothstep(-6, -12, alt)
   if (held) {
     const d = held === "day" ? 1 : 0
-    return { lux, exposure: d, day: d, ink: d, lamps, moonlit: 0, ground: d, tone: NO_TONE, held }
+    return { lux, exposure: d, day: d, ink: d, lamps, moonlit: 0, ground: d, groundColour: d ? DAY_GROUND : NIGHT_GROUND, tone: NO_TONE, held }
   }
   const day = clamp01(DAY(exposure))
-  const ink = smoothstep(INK_FROM, INK_TO, exposure)
   const shade = shadeOf(air), grey = greyOf(air)
   const tone: Tone = {
     warm: 0.75 * smoothstep(12, 1, alt) * smoothstep(-4, 0, alt) * (1 - 0.9 * shade),
@@ -164,9 +166,10 @@ export function mapLight(sky: SkyLike, air: Air = CLEAR_AIR, held: "night" | "da
     fogL: lerp(0.4, 0.86, day),
     silver: 0.9 * moonlit * (1 - day),
   }
-  const g = luminance(toneColour(mix(NIGHT_GROUND, DAY_GROUND, day), tone))
-  const ground = clamp01((g - luminance(NIGHT_GROUND)) / (luminance(DAY_GROUND) - luminance(NIGHT_GROUND)))
-  return { lux, exposure, day, ink, lamps, moonlit, ground, tone, held: null }
+  const groundColour = toneColour(mix(NIGHT_GROUND, DAY_GROUND, day), tone)
+  const ground = clamp01((luminance(groundColour) - luminance(NIGHT_GROUND)) / (luminance(DAY_GROUND) - luminance(NIGHT_GROUND)))
+  const ink = smoothstep(INK_FROM, INK_TO, ground)
+  return { lux, exposure, day, ink, lamps, moonlit, ground, groundColour, tone, held: null }
 }
 
 // The base map's ground at night (the console's navy) and by day (Liberty's cream).

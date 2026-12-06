@@ -31,7 +31,7 @@ export function Row({ label, description, id, labelId, disabled, children }: {
   label: string; description: ReactNode; id?: string; labelId?: string; disabled?: boolean; children: ReactNode
 }) {
   return (
-    <Field orientation="responsive" data-disabled={disabled || undefined} className="gap-x-6 gap-y-2.5">
+    <Field orientation="responsive" data-disabled={disabled || undefined} aria-labelledby={labelId} className="gap-x-6 gap-y-2.5">
       <FieldContent>
         <FieldLabel htmlFor={id} id={labelId}>{label}</FieldLabel>
         <FieldDescription aria-live="polite">{description}</FieldDescription>

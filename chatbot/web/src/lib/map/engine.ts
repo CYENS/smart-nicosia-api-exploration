@@ -11,9 +11,9 @@ import {
   compileGeometry, geometryFitBounds, geometryPart, geometryReadout,
   type AnswerFeature, type GeometryDetails, type Playback,
 } from "@/lib/map/answer-geometry"
-import { cssColour, inkHalo, inkOf, inkText, mix, parseColour } from "@/lib/map/colour"
+import { cssColour, inkOf, labelHalo, labelText, mix, parseColour } from "@/lib/map/colour"
 import { CLEAR_AIR, LAMPS_FROM_ALTITUDE, lightFor, mapLight, skyFor, type Air, type MapLight } from "@/lib/map/light"
-import { nicosiaWallToDate, skyAt, type Sky } from "@/lib/map/sky"
+import { nicosiaWallToDate, skyAt, sunMoonAt, type Sky } from "@/lib/map/sky"
 import { isLocalId, kindOfId, type MapItemRef } from "@/lib/entities"
 import { parsePlotInstant, stepInstant } from "@/lib/plot-time"
 import { cityBuildingId, clickableLayer, handleEmptyClick, resolveClick, type InspectTarget } from "@/lib/registries/map-clicks"
@@ -546,8 +546,10 @@ function themedValue(prop: string, v: Record<Basemap, any>): any {
 
 function themedColour(n: ReturnType<typeof parseColour> & object, d: typeof n, prop: string, L: MapLight) {
   const ink = inkOf(n, d, prop)
-  if (ink === "text") return inkText(n, d, L.ink)
-  if (ink === "halo") return inkHalo(n, d, L.ink, L.ground)
+  // Letters (and lines drawn like them) as the map's labels; a label's halo follows the ground;
+  // a casing or a marker's stroke goes over with the labels, quickly.
+  if (ink === "text") return labelText(n, d, L)
+  if (ink === "halo") return prop === "text-halo-color" || prop === "icon-halo-color" ? labelHalo(n, d, L) : mix(n, d, L.ink)
   return mix(n, d, L.day)
 }
 
@@ -651,8 +653,8 @@ export function sideColour(night: string, day: string, role: "text" | "halo" | "
   const n = parseColour(night), d = parseColour(day)
   if (!n || !d) return sideShare() < 0.5 ? night : day
   const k = sideShare()
-  if (role === "text") return cssColour(inkText(n, d, k))
-  if (role === "halo") return cssColour(inkHalo(n, d, k, lightNow.ground))
+  if (role === "text") return cssColour(labelText(n, d, { ...lightNow, ink: k }))
+  if (role === "halo") return cssColour(labelHalo(n, d, { ...lightNow, ink: k }))
   return cssColour(mix(n, d, k))
 }
 
@@ -675,8 +677,13 @@ function notifySide() {
 
 const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 const GLIDE_MAX_MS = 6 * 3600e3 // a longer jump of the clock is a new scene: set at once
-let glide: { from: number; to: number; start: number; ms: number } | null = null
+// A full swing of the palette between night and day never quicker than this: played fast, the
+// light trails the clock a little through dusk and dawn rather than flash, and catches up when
+// the clock stops (or the day or night it reaches holds still).
+const SWING_MS = 1500
+let glide: { to: number; speed: number } | null = null // speed: clock ms per real ms
 let glideRaf = 0
+let glideAt = 0
 
 // Show the sky at a moment, gliding there from the moment on show over `ms` (0: at once).
 function showSky(at: Date, ms = 260) {
@@ -688,17 +695,36 @@ function showSky(at: Date, ms = 260) {
     setShown(at)
     return
   }
-  glide = { from, to, start: performance.now(), ms }
-  if (!glideRaf) glideRaf = requestAnimationFrame(glideStep)
+  glide = { to, speed: Math.abs(to - from) / ms }
+  if (!glideRaf) { glideAt = performance.now(); glideRaf = requestAnimationFrame(glideStep) }
 }
 
 function glideStep(now: number) {
   glideRaf = 0
   const g = glide
   if (!g) return
-  const t = Math.min(1, (now - g.start) / g.ms)
-  setShown(new Date(g.from + (g.to - g.from) * t))
-  if (t < 1) glideRaf = requestAnimationFrame(glideStep)
+  const dt = Math.min(100, Math.max(1, now - glideAt))
+  glideAt = now
+  const cur = shown.at.getTime()
+  let next = cur + Math.sign(g.to - cur) * Math.min(Math.abs(g.to - cur), g.speed * dt)
+  // The floor on the light's pace: the palette moves at most dt / SWING_MS of its way a frame.
+  const mode = useMapUi.getState().basemapMode
+  if (mode === "auto") {
+    const air = weatherHooks.air()
+    const dayAt = (t: number) => mapLight(sunMoonAt(new Date(t)), air).day
+    const most = dt / SWING_MS
+    if (Math.abs(dayAt(next) - lightNow.day) > most) {
+      let lo = cur, hi = next
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2
+        if (Math.abs(dayAt(mid) - lightNow.day) > most) hi = mid
+        else lo = mid
+      }
+      next = lo
+    }
+  }
+  setShown(new Date(next))
+  if (next !== g.to) glideRaf = requestAnimationFrame(glideStep)
   else glide = null
 }
 
