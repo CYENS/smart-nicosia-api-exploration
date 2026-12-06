@@ -105,6 +105,24 @@ under a clear sky, 3.5:1 in any weather, and 7:1 or more away from the switch.
   per part of the day; they are now blended along the sky's `tone`, a continuous version of the
   four parts.
 
+### The satellite and the forecast models
+
+The Satellite layer's pictures (Meteosat, visible and infrared) are drawn as measured, with their
+own sun: Visible shows the day's colours, the line between day and night as it crosses the region
+and the city lights at night. The map's light never tints them. The base map under them is lit for
+the same clock moment (the Weather workspace's clock steps by the pictures), so the two agree to
+within a picture's age, ten minutes (about twenty live): never a day map under a night picture, or
+the reverse. Over the island the picture covers the base map inside its box; it thins from zoom 11
+and is gone by 14, where the city's own light takes over. The infrared's grey by day (so its
+white cloud still reads on the light ground) now follows the palette's share of day: full white at
+night, 0.58 of its brightness by full day, smoothly through dusk, where it used to flip with the
+base map. In the Weather workspace the map's own weather is held back (wave 3's decision: one
+place's weather would contradict the island's forecast), so there the light is the sun's and the
+moon's alone. The forecast models' fields, the Cyprus Met WRF among them, all lighten a touch by
+day in the same way.
+
+![Visible and infrared at night](screenshots/map-light/satellite.png)
+
 ## The weather's part
 
 The weather of the clock's moment (measured now and in the past, forecast ahead) is eased in as it
